@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""The memory map: a local web page that shows what amoire remembers and how it hangs together.
+
+  python3 app.py            opens http://127.0.0.1:4747; Ctrl-C stops it
+  python3 app.py --no-open  the same without opening the browser
+
+It reads the graph in data/graph, the memory itself, and never writes. The page listens on this Mac only.
+Your own questions in Cypher: python3 memory.py ask "MATCH ..."
+"""
+import http.server, json, re, signal, sys, webbrowser
+from pathlib import Path
+
+import memory, server
+
+ROOT = Path(__file__).resolve().parent
+PORT = 4747
+GROUPS = {**dict.fromkeys(memory.LESSONS, "lesson"), "verdict": "verdict"}  # everything else is "fact"
+
+
+# ---- what the map shows ----
+
+def graph():
+    """(nodes, links) of every project, as plain dicts. Same records as recall shows: no sealed guess, nothing retired."""
+    nodes, links, ids = {}, [], {}
+    for name in memory.names():
+        rs = server.records(name)
+        if not rs: continue
+        hub = f"project:{name}"; nodes[hub] = {"key": hub, "label": "Project", "group": "hub", "kind": "project", "title": name, "project": name}
+        for r in rs:
+            kind = r.get("type") or r.get("kind") or "fact"; key = f"{name}:{r['id']}"; ids[key] = r
+            what = str(r.get("what") or "")
+            n = {"key": key, "label": "Record", "group": GROUPS.get(kind, "fact"), "kind": kind, "id": r["id"], "project": name, "title": str(r.get("tag") or (what if len(what) < 60 else what[:57] + "…")), "what": what}
+            for k in ("lesson", "ask", "said", "date", "part", "status", "score", "via"):
+                if r.get(k) not in (None, ""): n[k] = r[k] if isinstance(r[k], (str, int, float)) else json.dumps(r[k], ensure_ascii=False)
+            nodes[key] = n; over = hub
+            if r.get("part"):
+                over = f"part:{name}/{r['part']}"
+                if over not in nodes:
+                    nodes[over] = {"key": over, "label": "Part", "group": "hub", "kind": "part", "title": str(r["part"]), "project": name}; links.append((over, "PART_OF", hub))
+            links.append((key, "PART_OF", over))
+    for key, r in ids.items():
+        for rel, target in r.get("links") or []:
+            to = f"{key.split(':')[0]}:{target}"; rel = re.sub(r"\W", "_", rel).upper()
+            if to in ids and to != key and (key, rel, to) not in links: links.append((key, rel, to))
+    return sorted(nodes.values(), key=lambda n: n["key"]), sorted(links)
+
+
+# ---- the page ----
+
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def send(self, code, body, kind="application/json"):
+        body = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                     ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")): self.send_header(k, v)
+        self.end_headers(); self.wfile.write(body)
+
+    def do_GET(self):
+        if self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"): return self.send(403, {"error": "local use only"})  # a website that points its name at this Mac
+        if self.path == "/": return self.send(200, (ROOT / "web/index.html").read_bytes(), "text/html")
+        if self.path != "/api/graph": return self.send(404, {"error": "not found"})
+        try: nodes, links = graph()
+        except (Exception, SystemExit) as e: return self.send(503, {"state": "failed", "error": str(e)})
+        self.send(200, {"nodes": nodes, "links": links})
+
+
+def main():
+    memory.own_python()
+    try: web = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    except OSError: sys.exit(f"Port {PORT} is taken. The map may already be open: http://127.0.0.1:{PORT}")
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    print(f"Memory map: http://127.0.0.1:{PORT}   (Ctrl-C stops it)", flush=True)
+    if "--no-open" not in sys.argv: webbrowser.open(f"http://127.0.0.1:{PORT}")
+    try: web.serve_forever()
+    except KeyboardInterrupt: pass
+    finally: print("stopped")
+
+
+if __name__ == "__main__": main()
