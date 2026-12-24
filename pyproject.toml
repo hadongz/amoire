@@ -25,7 +25,16 @@ bypass-selection = true
 
 [tool.hatch.build.targets.wheel.force-include]
 "cli.py" = "amoire/cli.py"
+"settings.py" = "amoire/settings.py"
+"records.py" = "amoire/records.py"
+"worth.py" = "amoire/worth.py"
+"store.py" = "amoire/store.py"
+"lookup.py" = "amoire/lookup.py"
+"report.py" = "amoire/report.py"
 "memory.py" = "amoire/memory.py"
+"tools.py" = "amoire/tools.py"
 "server.py" = "amoire/server.py"
+"skills/job.md" = "amoire/skills/job.md"
+"skills/feedback.md" = "amoire/skills/feedback.md"
 "app.py" = "amoire/app.py"
 "web/index.html" = "amoire/web/index.html"

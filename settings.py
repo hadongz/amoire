@@ -1,0 +1,68 @@
+"""Where things are, what may be written in a record, and the limits. The paths and the per-project tables are read as settings.NAME at the moment of use, never imported by name: tests replace them."""
+import json, os, re, subprocess, sys
+from pathlib import Path
+
+HOME = Path.home()
+HERE = Path(__file__).resolve().parent
+CHECKOUT = (HERE / "requirements.txt").exists()  # not in the installed package, whose folder an upgrade wipes
+STORE = Path(os.environ.get("AMOIRE_DATA") or (HERE / "data" if CHECKOUT else HOME / ".amoire")).expanduser() / "graph"  # AMOIRE_DATA: another data folder, such as a temporary one for the tests
+COMMAND = f"{'python3' if CHECKOUT else sys.executable} {HERE / 'memory.py'}"  # what we tell agents to type
+DATA = STORE.parent / "projects"  # the plain copies
+BACKUP = DATA.parent / "backup"
+try: SETTINGS = json.loads((STORE.parent / "settings.json").read_text(encoding="utf-8"))
+except FileNotFoundError: SETTINGS = {}
+except ValueError as e: sys.exit(f"{STORE.parent / 'settings.json'} is not valid JSON: {e}")
+MIRROR = {n: Path(s["copy"]).expanduser() for n, s in SETTINGS.items() if s.get("copy")}  # one more copy after every save, so that project's git backs it up
+SHARED = "shared"
+KINDS = {"idea": "i", "event": "e", "fact": "f", "rule": "r", "lesson": "l", "trait": "t"}  # a trait: how the user tends to react to work
+TYPES = ["verdict", "fault", "review", "test", "score"]  # and "prediction", written only by predict
+LESSONS = {"idea", "lesson", "rule"}  # what to do differently; every other kind is something that happened or is true
+AREAS = {n: s["areas"] for n, s in SETTINGS.items() if s.get("areas")}  # a project not named here may use any words
+CALLED = {n: s["part"] for n, s in SETTINGS.items() if s.get("part")}  # what a project calls a part, in its copies and as an option of this command
+SOURCES = ["user", "limit", "paper", "measured", "ours", "guess"]
+OUTCOMES = ["approved", "liked", "rejected", "open", "edited"]
+STATUS = ["waiting", "approved", "rejected", "kept", "reverted"]
+RELS = {"caused_by": "caused", "missed_by": "missed", "proven_by": "proves", "replaces": "replaced by", "about": "see also", "helped_by": "helped", "helps": "helped by", "against": "pulls against", "misled_by": "misled"}
+NO_MARK = "did the user give a number? Then {0}. If not, read their reply and give {1} from 0 to 10, with {2}: the words it rests on (delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts over 1 to 3). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
+SETTLE = ("not saved: these older records are close to this one. Put each under {0} (outdated; carry over what still holds, for it is no longer shown), {1} (wrong only on this point; it stays, with a note) "
+          "or {2} (both hold):")
+REACH = ("does it hold outside this project? Test it: say it without this project's words. Would it still change a step in a different kind of work? "
+         "If yes: {0}, the lesson said that way, and {1}, the sign in a job that it applies. If no, or you can't name such a job: {2}, the reason")
+FAR = re.compile(r"[\w.-]+:[eifrl]\d+")  # a record of another project, as project:id
+EVIDENCE = {"proven_by", "about"}  # what a fact or lesson rests on; it may be a verdict of another project
+MIN_WORDS = 2  # guess: a lesson from another project shows only when at least this many words of the job match it
+ALIKE = 0.6  # guess: share of the shorter record's longer words that the other one also has, for sleep to show a pair
+MAX_CORE = 5  # guess: per project. Core memories are always shown, and a weak model does worse with much than with a little (IBM, arXiv 2611.26361)
+CLOSE = 0.15  # share of rare words from which an older record counts as close to a new one. Measured on 89 past saves, with LINKED: 14 stopped, 6 of 6 outdated ones found
+LINKED = 0.05  # the same for two facts that rest on the same record: they can be about one thing and hardly share a word
+MAX_CLOSE = 3  # guess: more is a reading list, not a question
+CORE_FROM = 0.2  # guess: from this strength on, a verdict that taught something becomes a core memory by itself. 0.15 would have let in 16 of 73 past verdicts, before asking what they taught
+EXPECT = 5  # guess: without a sealed guess, we expected the average of this many earlier scores; at least 3
+IDLE_PARTS = 2  # guess: a rule unused on this many later parts is shown to the user, never deleted
+
+
+def project(folder):
+    """The name of the git repository (a worktree counts as its main one), else the folder under ~/Projects, else the folder."""
+    folder = Path(folder).resolve()
+    git = lambda *a: subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", *a], capture_output=True, text=True).stdout.strip()
+    try: common, top = git("--git-common-dir"), git("--show-toplevel")
+    except OSError: common = top = ""
+    if common and Path(common).name == ".git": root = Path(common).parent
+    elif top: root = Path(top)  # a submodule
+    else:
+        base = HOME / "Projects"
+        root = base / folder.relative_to(base).parts[0] if base in folder.parents else folder
+    return None if root in (HOME, Path("/")) else clean(root.name)
+
+
+def clean(name): return re.sub(r"[^\w.-]+", "-", name.strip().lower()).strip(".-") or None
+def file(name): return DATA / f"{name}.jsonl"
+
+
+def own_python():
+    """Relate lives in .venv; whoever starts us with another Python lands there."""
+    try: import relate  # noqa: F401
+    except ImportError:
+        venv = Path(__file__).resolve().parent / ".venv"
+        if (venv / "bin/python").exists() and Path(sys.prefix) != venv: os.execv(venv / "bin/python", [str(venv / "bin/python"), *sys.argv])
+        sys.exit(f"The graph database is not installed. In {venv.parent} run:\n  uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt")

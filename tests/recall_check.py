@@ -3,7 +3,7 @@ lesson it is linked to is among those shown. Read only. A past event is not a re
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1])); import server
-P = sys.argv[1]; rs = server.records(P); lesson = lambda r: r["kind"] in server.memory.LESSONS
+P = sys.argv[1]; rs = server.visible(P); lesson = lambda r: r["kind"] in server.settings.LESSONS
 for field in ("tag", "what"):
     n = links = words = 0
     for e in rs:

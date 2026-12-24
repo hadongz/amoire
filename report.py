@@ -1,0 +1,157 @@
+"""Everything that prints: ideas, the starter set, one record, the tidy-up report, the numbers."""
+import argparse, collections, re, sys
+
+import lookup, records, settings, worth
+
+OLD = {"tag": "(retired or replaced since)"}  # an idea that an old guess still names
+
+
+def ideas(recs, area=None, examples=4, once=False):
+    """once: a case that shows several ideas is told under the first and only named under the others."""
+    by = {r["id"]: r for r in recs}; told = set()
+    def case(c):
+        if once and c["id"] in told: return c["id"]
+        told.add(c["id"]); return f"{c['id']} {c.get('gist') or c['tag']}"
+    for r in recs:
+        if r["kind"] != "idea" or (area and area not in r["for"] and "all" not in r["for"]): continue
+        got = sorted((by[c] for c in records.cases(r, by)), key=lambda c: c["date"], reverse=True)
+        near = [c for c in got if not area or area in c["for"]] or got
+        ok = [c for c in near if c.get("case") == "right"]; no = [c for c in near if c not in ok]
+        word = lambda cs: "; ".join(map(case, cs[:examples]))
+        print(f"- {r['id']} **{r['tag']}** {r['what']}\n  Ask: {r['ask']}\n  Seen {len(got)}x. Went wrong: {word(no) or '-'}" + (f"\n  Went right: {word(ok)}" if ok else ""))
+
+
+def near(recs, i):
+    """Ideas one step from i: linked by hand, or seen together in one incident (those grow by themselves as feedback is saved)."""
+    by = {r["id"]: r for r in recs}; me = by[i]; mine = set(records.cases(me, by)); out = {}
+    for r in (r for r in recs if r["kind"] == "idea" and r["id"] != i):
+        why = [w for a, b, w in ((me, r, "this helps it"), (r, me, "it helps this")) if ["helps", b["id"]] in a.get("links", [])]
+        if ["against", r["id"]] in me.get("links", []) or ["against", i] in r.get("links", []): why.append("PULLS AGAINST: don't overdo the fix")
+        both = [f"{c} {by[c]['tag']}" for c in records.cases(r, by) if c in mine]
+        if both: why.append(f"seen together {len(both)}x: " + "; ".join(both[:3]))
+        if why: out[r["id"]] = why
+    return out
+
+
+def chain(recs, i):
+    by = {r["id"]: r for r in recs}
+    if by.get(i, {}).get("kind") != "idea": sys.exit(f"{i} is not an idea")
+    print(f"{i} {by[i]['tag']}\n  Ask: {by[i]['ask']}"); first = near(recs, i); seen = {i, *first}
+    for a, why in sorted(first.items(), key=lambda x: -len(x[1])):
+        print(f"  -> {a} {by[a]['tag']}  ({' | '.join(why)})\n       Ask: {by[a]['ask']}")
+        for b, w in near(recs, a).items():
+            if b not in seen: seen.add(b); print(f"       -> {b} {by[b]['tag']}  ({' | '.join(w)})")
+
+
+def sleep(recs):
+    """Reports, never changes. Each line is a question for the user or a link to add."""
+    word = lambda r: {w for w in re.findall(r"\w+", " ".join(str(r.get(k, "")) for k in ("tag", "what", "said", "gist")).lower()) if len(w) > 3}
+    pool = [(r, word(r)) for r in recs if r.get("type") not in ("review", "prediction")]; pairs = []
+    for n, (a, x) in enumerate(pool):
+        for b, y in pool[n + 1:]:
+            if (a["kind"], a.get("type"), a.get("part")) == (b["kind"], b.get("type"), b.get("part")) and min(len(x), len(y)) >= 4 \
+                    and ["replaces", b["id"]] not in a.get("links", []) and ["replaces", a["id"]] not in b.get("links", []):
+                same = len(x & y) / min(len(x), len(y))
+                if same >= settings.ALIKE: pairs.append((same, a, b))
+    print("## Look-alikes: read both with get. Merge only if they are the same incident; two cases of one idea stay two")
+    for same, a, b in sorted(pairs, key=lambda x: -x[0]): print(f"- {same:.0%}  {a['id']} {a['tag']}  |  {b['id']} {b['tag']}")
+    if not pairs: print("none")
+    tied = {to for r in recs for _, to in r.get("links", [])} | {r["id"] for r in recs if r.get("links")}
+    lost = [r for r in recs if r.get("type") in ("verdict", "fault", "test") and r["id"] not in tied and r.get("outcome") not in ("approved", "liked")]
+    print("\n## Lessons under no idea (plain approvals and review counts left out: they need none)"); [print(records.line(r)) for r in lost] or print("none")
+    print("\n## Led us wrong: ask the user whether to retire, reword or keep"); by = {r["id"]: r for r in recs}; n = 0
+    wrong = collections.defaultdict(list)
+    for r in recs:
+        for rel, to in r.get("links", []):
+            if rel == "misled_by" and to in by: wrong[to].append(r["id"])
+        if r.get("status") == "reverted": wrong[r["id"]].append("reverted by the user")
+    for i, why in wrong.items(): print(f"- {i} {by[i]['tag']}: {', '.join(why)}")
+    if not wrong: print("none recorded")
+    cry = collections.Counter(i for p in recs if p.get("status") == "revealed" for i in worth.outcome(p, recs)["false"])
+    for i, k in cry.items():
+        if k > 1: print(f"- {i} {by.get(i, OLD)['tag']}: we expected this complaint {k}x and the user did not raise it. We may lean on it too much; that doesn't make the idea wrong")
+
+
+def reveal(p, recs):
+    by = {r["id"]: r for r in recs}; o = worth.outcome(p, recs); g = p["guess"]; sure = {c["idea"]: c for c in g["complaints"]}
+    print(f"{p['id']} {p['what']}\n  score: guessed {g['score']:g}, user {'gave none' if o['score'] is None else format(o['score'], 'g')}" + (f", read from their reply as about {o['read']:g}" if o["read"] is not None else "") + (f" ('same as last time' would say {o['last']:g})" if o["last"] is not None else ""))
+    for k, name in (("hit", "expected"), ("false", "guessed, not raised")):
+        for i in o[k]: print(f"  {name}: {i} {by.get(i, OLD)['tag']}: {sure[i]['what']} ({sure[i]['sure']:g} % sure)")
+    for i in o["surprise"]: print(f"  SURPRISE: {i} {by[i]['tag']}. " + ("Seen once: a maybe, not a rule." if len(worth.surprises(recs)[i]) < 2 else f"Surprised us {len(worth.surprises(recs)[i])}x: a blind spot, tell the user."))
+    if g.get("why"): print(f"  why: {g['why']}")
+
+
+def show(r, recs):
+    print(records.line(r))
+    for f in ("date", "at", "what", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "felt", "felt_why", "seen", "unused", "corrects", "core", "general", "when", "only_here", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
+        if r.get(f) not in (None, "", []): print(f"    {f}: {r[f]}")
+    if r["id"] in (late := records.corrected(recs)): print(f"    corrected since by: {late[r['id']]}")
+    if not r.get("core") and r["id"] in worth.cores(records.live(recs)): print(f"    core: chosen by itself, strength {worth.strengths(records.live(recs))[r['id']]:.2f}")
+    n = worth.results(recs).get(r["id"])
+    if n: print(f"    results: helped {n[0]}, misled {n[1]}")
+    by = {x["id"]: x for x in recs}
+    for rel, to in r.get("links", []): print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
+    for x in recs:
+        for rel, to in x.get("links", []):
+            if to == r["id"]: print(f"    {settings.RELS[rel]} <- {x['id']}  {x['tag']}")
+
+
+def brief(recs, a):
+    mine = lookup.pick(recs, argparse.Namespace(area=a.area))
+    live = [r for r in mine if r["kind"] == "rule" and r["status"] in ("approved", "kept")]
+    print(f"# Memory for {a.area or 'every area'}" + (f", {a.part}" if a.part else ""))
+    core, by = worth.cores(recs), {r["id"]: r for r in recs}
+    if core: print("\n## Core memories: they hold for every job")
+    for r in map(by.get, core): print(f"- {r['id']} {r['what']}" + (f" User: {r['said']}" if r.get("said") else "") + (f" Lesson: {r['lesson']}" if r.get("lesson") else "") + (f" Taught: {'; '.join(f'{i} ' + by[i]['tag'] for i in core[r['id']])}" if core[r["id"]] else ""))
+    print("\n## General ideas: ask each question of the whole work, start to end"); ideas(recs, a.area)
+    single = [r for r in mine if r["kind"] == "lesson"]
+    if single: print("\n## Lessons from single cases"); [print(f"- {r['id']} {r['what']}") for r in single]
+    print("\n## Rules"); [print(f"- {r['id']} {r['what']}") for r in live] or print("- none approved yet")
+    print("\n## Facts"); [print(f"- {r['id']} {r['what']} ({r['source']})" + (f" Corrected since by: {r['later']}" if r.get("later") else "")) for r in mine if r["kind"] == "fact" and not any(rel == "about" and to.startswith("i") for rel, to in r.get("links", []))]
+    ev = [r for r in mine if r["kind"] == "event" and r.get("type") in ("verdict", "fault", "test")]
+    def section(title, rs):
+        if rs: print(f"\n## {title}"); [print(records.line(r)) for r in rs]
+    by = {r["id"]: r for r in recs}; odd = worth.surprises(recs, a.area)
+    if odd: print("\n## Blind spots: the user raised these and we had not predicted them. Check them first"); [print(f"- {i} {by[i]['tag']} ({len(ps)}x: {', '.join(p['id'] for p in ps)}). Ask: {by[i]['ask']}") for i, ps in odd.items()]
+    if a.part: section("Said about this part", [r for r in ev if r.get("part") == a.part and r["type"] != "fault"])
+
+
+def parts(recs):
+    return list(dict.fromkeys(r["part"] for r in sorted(recs, key=lambda r: r["date"]) if r.get("part")))
+
+
+def idle(recs):
+    vs = parts(recs); out = []
+    for r in recs:
+        if r["kind"] == "rule" and r["status"] in ("approved", "kept"):
+            last = max([vs.index(v) for v in r.get("used", []) + [r.get("part")] if v in vs], default=-1)
+            if len(vs) - 1 - last >= settings.IDLE_PARTS: out.append(r)
+    return out
+
+
+def stats(recs):
+    print(f"{'part':14s} {'score':>12s} {'verdicts':>8s} {'rejected':>8s} {'reviews':>7s} {'found':>8s} {'missed':>9s} {'catch rate':>10s}")
+    for v in parts(recs):
+        m = [r for r in recs if r.get("part") == v]; ver = [r for r in m if r.get("type") == "verdict"]; rev = [r for r in m if r.get("type") == "review"]
+        known = [r["fails"] for r in rev if r.get("fails") is not None]; missed = sum(r.get("type") == "fault" for r in m)
+        rate = f"{sum(known) / (sum(known) + missed):.0%}" if known and sum(known) + missed else "-"
+        sc = [f"{r['score']:g}" for r in m if r.get("score") is not None]
+        print(f"{v:14s} {' > '.join(sc) or '-':>12s} {len(ver):8d} {sum(r['outcome'] == 'rejected' for r in ver):8d} {len(rev) or '-':>7} {sum(known) if known else '-':>8} {missed:9d} {rate:>10s}")
+    print("found = faults our own checks found; missed = faults only the user found; catch rate = found / both. '-' = rounds not logged with counts.")
+    c = collections.Counter(to for r in recs for rel, to in r.get("links", []) if rel == "missed_by")
+    print("\nfaults each check let through: " + (", ".join(f"{k[6:]} {n}" for k, n in c.most_common()) or "none"))
+    rules = [r for r in recs if r["kind"] == "rule"]; s = collections.Counter(r["status"] for r in rules)
+    print("rules: " + (", ".join(f"{k} {n}" for k, n in s.items()) or "none"))
+    done = s["kept"] + s["reverted"] + s["rejected"]
+    print(f"proposals that survived: {s['kept']} of {done} decided on a later part" if done else "proposals that survived: none judged yet")
+    ps = [(p, worth.outcome(p, recs)) for p in recs if p.get("status") == "revealed"]; n = {k: sum(len(o[k]) for _, o in ps) for k in ("hit", "surprise", "false")}
+    print(f"\npredictions: {len(ps)} revealed, {sum(p.get('status') == 'sealed' for p in recs)} sealed" + (f"; complaints expected {n['hit']}, surprises {n['surprise']}, guessed but not raised {n['false']}" if ps else ""))
+    user = lambda o: o["score"] if o["score"] is not None else "-" if o["read"] is None else "- (read as {:g})".format(o["read"])
+    for p, o in ps: print(f"  {p['id']} {p['part']} {p['what']}: guessed {p['guess']['score']:g}, user {user(o)}, last time {o['last'] if o['last'] is not None else '-'}; expected {len(o['hit'])}, surprises {len(o['surprise'])}, not raised {len(o['false'])}")
+    both = [(abs(p["guess"]["score"] - o["score"]), abs(o["last"] - o["score"])) for p, o in ps if None not in (o["score"], o["last"])]
+    if both: print(f"  average score error: ours {sum(a for a, _ in both) / len(both):.1f}, 'same as last time' {sum(b for _, b in both) / len(both):.1f} ({len(both)} scored). Ours must be the smaller one, or the memory isn't helping us predict.")
+    read = [(abs(p["guess"]["score"] - o["read"]), abs(o["last"] - o["read"])) for p, o in ps if None not in (o["read"], o["last"])]
+    if read: print(f"  the same by our own reading of the reply: ours {sum(a for a, _ in read) / len(read):.1f}, 'same as last time' {sum(b for _, b in read) / len(read):.1f} ({len(read)} read). A hint only: we made both the guess and the reading.")
+    vs = [(r, collections.Counter(rel for rel, _ in {tuple(l) for l in r.get("links", [])}), len(r.get("unused", []))) for r in recs if r.get("type") == "verdict"]; good, bad = (sum(k[x] for _, k, _ in vs) for x in ("helped_by", "misled_by"))
+    print(f"lessons accounted for: helped {good}, misled {bad}, unused {sum(u for _, _, u in vs)}, in {sum(bool(u or k['helped_by'] or k['misled_by']) for _, k, u in vs)} of {len(vs)} verdicts")
+    for r in idle(recs): print(f"idle rule, ask the user: {records.line(r)}")

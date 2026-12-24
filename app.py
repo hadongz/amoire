@@ -10,11 +10,11 @@ Your own questions in Cypher: python3 memory.py ask "MATCH ..."
 import http.server, json, re, signal, sys, webbrowser
 from pathlib import Path
 
-import memory, server
+import records, server, settings, store, worth
 
 ROOT = Path(__file__).resolve().parent
 PORT = 4747
-GROUPS = {**dict.fromkeys(memory.LESSONS, "lesson"), "verdict": "verdict"}  # everything else is "fact"
+GROUPS = {**dict.fromkeys(settings.LESSONS, "lesson"), "verdict": "verdict"}  # everything else is "fact"
 
 
 # ---- what the map shows ----
@@ -22,16 +22,17 @@ GROUPS = {**dict.fromkeys(memory.LESSONS, "lesson"), "verdict": "verdict"}  # ev
 def graph():
     """(nodes, links) of every project, as plain dicts. Same records as recall shows: no sealed guess, nothing retired."""
     nodes, links, ids = {}, [], {}
-    for name in memory.names():
-        rs = server.records(name)
+    for name in store.names():
+        raw = store.load(name); rs = records.shown(raw); core = worth.cores(records.live(raw))
         if not rs: continue
         hub = f"project:{name}"; nodes[hub] = {"key": hub, "label": "Project", "group": "hub", "kind": "project", "title": name, "project": name}
         for r in rs:
             kind = r.get("type") or r.get("kind") or "fact"; key = f"{name}:{r['id']}"; ids[key] = r
             what = str(r.get("what") or "")
             n = {"key": key, "label": "Record", "group": GROUPS.get(kind, "fact"), "kind": kind, "id": r["id"], "project": name, "title": str(r.get("tag") or (what if len(what) < 60 else what[:57] + "…")), "what": what}
-            for k in ("lesson", "ask", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "core", "general", "when", "only_here", "via"):
+            for k in ("lesson", "ask", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "core", "general", "when", "only_here", "later", "via"):
                 if r.get(k) not in (None, ""): n[k] = r[k] if isinstance(r[k], (str, int, float)) else json.dumps(r[k], ensure_ascii=False)
+            if r["id"] in core: n.setdefault("core", "chosen by itself: strong, unexpected and it taught something")
             nodes[key] = n; over = hub
             if r.get("part"):
                 over = f"part:{name}/{r['part']}"
@@ -70,7 +71,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
 
 def main():
-    memory.own_python()
+    settings.own_python()
     try: web = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H)
     except OSError: sys.exit(f"Port {PORT} is taken. The map may already be open: http://127.0.0.1:{PORT}")
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))

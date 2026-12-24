@@ -1,12 +1,16 @@
 # amoire
 A memory for AI agents that has to change what they do, not only be readable. `README.md` says how it works.
 
-- `memory.py`: the graph, all rules about records, and the command. `server.py`: the same over MCP. `app.py` + `web/`: the map.
+- `settings.py`: paths, allowed words, limits. `records.py`: the rules about records. `worth.py`: how strong a verdict was, what a lesson was worth. `store.py`: the graph, its copies and the lock, the only file that knows Relate. `lookup.py`: finding records. `report.py`: everything that prints.
+- On top of those: `memory.py`, the command; `server.py`, the MCP tools, with `tools.py` (what the apps are told) and `skills/` (steps sent along with a reply); `app.py` + `web/`, the map.
+- Imports go one way: settings, then records and worth, store, lookup, report, then the programs. Read paths as `settings.NAME` when they are used, never `from settings import NAME`: the tests replace them. A new file must also be named in `pyproject.toml`.
 - Decisions, measurements and open points are in the memory itself, not in files: call amoire's `recall` with `full: true`, or `python3 memory.py brief`.
 
 Rules
 - `data/` holds the user's own words. Never commit it, never send it to an outside service.
 - Nothing about a user's projects in code, tests, docs or commit messages. What differs per project goes in `data/settings.json`.
 - Evidence before code: a feature needs a real case that it would have changed.
-- Never test on the real memory: tests set `memory.STORE` and the other paths to a temporary folder.
+- Never test on the real memory: set `AMOIRE_DATA` to a temporary folder before the first import, as the tests do.
+- Every app gets the same: nothing may need a feature that only some apps have. MCP tools are the common ground.
+- `skills/` stays general: no project, no record, no quote. What a memory taught may shape a step, but is not told there.
 - Label numbers: measured, calculated, from a paper, or guess.

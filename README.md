@@ -2,15 +2,16 @@
 
 A stand-alone memory and reasoning app for AI agents, for any kind of project. What you said about their work, the lessons from it and the facts that stay true are kept in one graph on your own computer, shared by every agent app you connect, separate for each project.
 
-- **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned.
-- **remember**: the agent saves your verdict in your exact words, a fact, or a lesson, and links them to each other.
-- **Reason**: lessons grow into general ideas, each with a question the agent must ask of its work, and it can guess your verdict before you give it.
-- **Results count**: a lesson that helped moves up, one that misled moves down, for every model alike, whoever wrote it.
-- **Core memories**: the few moments you choose to keep in view for every job.
+- **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned, and a few general steps to think through before it acts.
+- **guess**: it seals a guess of your verdict before you give it. Where the two differ, the memory lacks something.
+- **feedback**: when you comment on the work, it gets the general ideas behind earlier feedback, each with a question to ask of the whole work, before it fixes anything.
+- **remember**: it saves your verdict in your exact words, a fact, a lesson or an idea, and links them to each other.
+- **Results count**: with each verdict the agent must say which of the lessons it was shown helped, misled or went unused. One that helped moves up, one that misled moves down, for every model alike, whoever wrote it.
+- **Core memories**: the few moments that were strong, unexpected and taught something. amoire picks them by itself and keeps them in view for every job.
 - **A map** of everything it knows, in your browser.
 - **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
 
-Works with any agent app that can start a local MCP server (stdio).
+Works the same with any agent app that can start a local MCP server (stdio) and call its tools. It needs no shell, no skills or hooks of the app, and no particular model.
 
 ## Install
 Needs Python 3.9 or newer. Two ways:
@@ -40,36 +41,36 @@ claude mcp add amoire -s user -- python3 "$PWD/server.py"
   "servers": {
     "amoire": {
       "type": "local",
-      "command": ["python3", "/full/path/to/amoire/server.py", "--client", "opencode"]
+      "command": ["python3", "/full/path/to/amoire/server.py"]
     }
   }
 }
 ```
-Add `"--hide-said"` to the command if `recall` should leave out your literal words, for example because the model there is another company's.
+Add `"--hide-said"` to the command if the replies should leave out your literal words, for example because the model there is another company's.
 
-**GitHub Copilot** (not tested yet), in `~/.copilot/mcp-config.json`:
+**GitHub Copilot**, in `~/.copilot/mcp-config.json`:
 ```json
 {
   "mcpServers": {
     "amoire": {
       "type": "stdio",
       "command": "python3",
-      "args": ["/full/path/to/amoire/server.py", "--client", "copilot"],
+      "args": ["/full/path/to/amoire/server.py"],
       "tools": ["*"]
     }
   }
 }
 ```
 
-**Any other app**: add a local (stdio) MCP server with the command `python3 /full/path/to/amoire/server.py --client NAME`. `NAME` is any word for the app; it is noted on each record. Three things to check:
+**Any other app**: add a local (stdio) MCP server with the command `python3 /full/path/to/amoire/server.py`. The app's own name is noted on each record; `--client NAME` overrules it. Three things to check:
 - The app must start the server in the project's folder. Ask the agent to call `recall`: the first line should name your project. If it says `Project: none`, set the server's working folder (often `cwd`).
-- Some apps may not pass on the instructions amoire sends. Then add to the file your agent reads, such as `AGENTS.md`: "Call amoire's `recall` before starting a task, and `remember` when I judge the work."
+- Some apps may not pass on the instructions amoire sends. Then add to the file your agent reads, such as `AGENTS.md`: "Call amoire's `recall` before starting a task, `feedback` when I comment on the work, and `remember` when I judge it."
 - An app that runs in the cloud can't reach a memory on your computer.
 
 Open a new session afterwards. Moving the folder means changing these paths.
 
 ## Use
-Just work. The agent is told to call `recall` before a job you will judge, and `remember` when you judge it. You can also say "remember that ..." or "what do you know about ...".
+Just work. The agent is told to call `recall` before a job you will judge, `feedback` before it fixes what you commented on, and `remember` when you judge it. You can also say "remember that ..." or "what do you know about ...".
 
 | | |
 |---|---|
@@ -83,14 +84,16 @@ A project is recognised by the name of its git repository. Two repositories with
 Each memory keeps the time it was saved. Ones from before that was added have only their day.
 
 ## Reasoning
-amoire has no model of its own: the agent does the thinking, amoire gives it the structure and keeps the results.
+amoire has no model of its own: the agent does the thinking, amoire gives it the structure and keeps the results. All of it works through the four tools. The steps that come with `recall` and `feedback` are in `skills/`: general ones, the same for everyone, never written from your memory. Change them there if you like.
+
+The same from the command line, and what only you decide:
 
 | | |
 |---|---|
 | `memory.py feedback "your words"` | from your feedback to the general ideas behind it, each with its question, and the closest past cases |
 | `memory.py chain ID` | from one idea to the ideas it helps or works against, two steps |
 | `memory.py predict`, then `reveal` | the agent seals a guess before you judge; comparing it with your verdict shows what the memory lacks |
-| `memory.py sleep` | a report of look-alikes, cases that taught no general idea yet, and memories that led to bad results. It changes nothing |
+| `memory.py sleep` | what tidying at a save does not cover: a report of look-alikes, cases that taught no general idea yet, and memories that led to bad results. It changes nothing |
 
 An idea needs two cases, or your own word. A rule must say what would prove it wrong, and only you approve or reject it.
 
@@ -98,9 +101,10 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 - The memory is a graph in [Relate](https://pypi.org/project/relate-db/), in `data/graph`. No server: each save or lookup opens it for a moment. Many can read at once, writers wait for each other.
 - `recall` finds what happened before with full-text search, then follows the links to the lessons it taught, because a lesson rarely uses the words of the job.
 - You gave no score? The agent reads your reply and saves its own reading, marked as such, never as your number.
-- How strong a moment was = how good or bad it was × how unexpected. It only decides what gets attention: strong ones are suggested to you as a core memory (`memory.py core`), at most 5 per project. Whether a lesson is trusted depends on its results.
+- How strong a moment was = how good or bad it was × how unexpected. It only decides what gets attention: a strong one that also taught a lesson or idea becomes a core memory by itself, at most 5 per project, and the agent tells you. `memory.py core ID` adds one yourself, and with `--off` takes one off for good. Whether a lesson is trusted depends on its results.
+- It tidies itself when something new is saved. If older records are close to the new one, by their rarer words or because both rest on the same record, the agent must first say whether each is replaced (no longer shown), corrected (still shown, with a pointer to what is right now) or still true. Nothing is deleted, nothing fades just because it is old, and your own words give way only to something you said.
 - How you tend to react to work is kept for all projects, once two verdicts show it or you said it.
-- Projects stay apart, except for lessons marked general. Whoever saves a lesson must decide: say it without the project's words, with *when* it applies, or give the reason it stays. Other projects see only that general text, at most 2 per `recall`, and only when at least two words of the job match. A verdict anywhere can mark them as helped or misled. On the map, dashed lines join them to one mark, "General lessons": available everywhere, not used everywhere.
+- Projects stay apart, except for lessons and ideas marked general. Whoever saves one must decide: say it without the project's words, with *when* it applies, or give the reason it stays. Other projects see only that general text, at most 2 per `recall`, and only when at least two words of the job match. A verdict anywhere can mark them as helped or misled. On the map, dashed lines join them to one mark, "General lessons": available everywhere, not used everywhere.
 - A fact or lesson may rest on a verdict from another project, written `project:id`. The map draws that link; `recall` in the other project does not follow it.
 - A save counts only after it is read back the same. Your verdicts can't be altered or removed by a save.
 - After each save a plain copy is written to `data/projects`, and one a day is kept in `data/backup`. If the graph ever breaks: `python3 memory.py rebuild`.
@@ -121,6 +125,10 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 
 ## Tests
 `.venv/bin/python -m unittest tests.test_server`
+
+They use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for the command, the server and the map: another memory, apart from yours.
+
+Two checks read your own memory and change nothing: `tests/recall_check.py PROJECT` (does recall bring the right lesson?) and `tests/skills_check.py` (are the texts in `skills/` still general?).
 
 ## Licence
 [MIT](https://opensource.org/license/mit)
