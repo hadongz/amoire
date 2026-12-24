@@ -74,10 +74,13 @@ Just work. The agent is told to call `recall` before a job you will judge, and `
 | | |
 |---|---|
 | `python3 app.py` | the map, at http://127.0.0.1:4747 |
+| `python3 memory.py list` | your memories with day and time, newest first; `--oldest` turns it around, `--all` takes every project. In the map: **List**, then click the date column |
 | `python3 memory.py --help` | everything else: search, general ideas, rules, sealed guesses, tidying up |
 | `python3 memory.py ask "MATCH (l:Lesson)-[:PROVEN_BY]->(v:Verdict) RETURN l.title, count(v) AS n ORDER BY n DESC"` | your own question to the graph, in Cypher, read only |
 
 A project is recognised by the name of its git repository. Two repositories with the same name share a memory.
+
+Each memory keeps the time it was saved. Ones from before that was added have only their day.
 
 ## Reasoning
 amoire has no model of its own: the agent does the thinking, amoire gives it the structure and keeps the results.

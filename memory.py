@@ -11,6 +11,7 @@ The user gave feedback? Start here, before touching the work:
 Look something up (tags first, then open only what fits; three lookups per job at most):
   memory.py brief --for design [--part checkout]     starter set for a job: rules and facts in full, events as tags
   memory.py tags  [--cue C]... [--for A] [--kind K] [--type T] [--part V]     one line per record
+  memory.py list  [--oldest] [--all] [--limit N] [--for A] [--kind K] [--type T] [--part V]     with day and time, newest first; 20 unless --limit (0: no limit); --all: every project
   memory.py said  --for design                        every verdict for that area in the user's exact words, nothing summarised
   memory.py find  "words"                             full-text search, one line per record
   memory.py get   ID...                               whole records, plus everything linked to or from them
@@ -52,7 +53,7 @@ Look after it:
   memory.py rebuild   Relate's files are broken: set them aside and build the graph again from the copies, all projects
 Ask the graph:
   memory.py ask "MATCH (l:Lesson)-[:PROVEN_BY]->(v:Verdict) RETURN l.title, count(v) AS n ORDER BY n DESC"     Cypher, read only, all projects
-                      (:Record:Lesson|Verdict|Fact {id, project, kind, title, what, said, date, part, areas, ...}), (:Project {name}), (:Part {name, project})
+                      (:Record:Lesson|Verdict|Fact {id, project, kind, title, what, said, date, at, part, areas, ...}), (:Project {name}), (:Part {name, project})
                       PART_OF PROVEN_BY ABOUT HELPS AGAINST REPLACES CAUSED_BY MISSED_BY HELPED_BY MISLED_BY
   The map: python3 app.py
 
@@ -292,6 +293,10 @@ def change(name, fn, adopt=False):
         fcntl.flock(lock, fcntl.LOCK_EX); c = connect(read=False)
         try:
             old = get(c, name); recs = copy.deepcopy(old); out = fn(recs)
+            if not adopt:  # a copy that is taken over keeps the times it has
+                was = {r["id"] for r in old}; now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+                for r in recs:
+                    if r.get("id") not in was: r["at"] = now
             bad = problems(recs, name) + rewritten(old, recs)
             if not adopt:
                 bad += [f"{p} differs from amoire in {', '.join(odd[:8])}: something else wrote there. Ask the user which one is right: `memory.py adopt` takes that copy over, `memory.py mirror` writes ours over it" for p, odd in foreign(c, name, old)]
@@ -335,6 +340,17 @@ def rebuild():
     if STORE.exists(): aside = STORE.with_name(f"graph-broken-{datetime.datetime.now():%Y%m%d-%H%M%S}"); STORE.rename(aside)
     for p in sorted(DATA.glob("*.jsonl")): print(f"{p.stem}: {adopt(p.stem)} records")
     if aside: print(f"the old graph is in {aside}")
+
+
+def when(r):
+    """Day and local time. Only the day for a record from before times were kept (2026-12-24), or one saved later than the day it is about."""
+    t = datetime.datetime.fromisoformat(r["at"]).astimezone() if r.get("at") else None
+    return f"{t:%Y-%m-%d %H:%M}" if t and t.date().isoformat() == r["date"] else r["date"]
+
+
+def newest(recs):
+    """Last first. Equal times, or none: the one saved later first."""
+    return [r for _, r in sorted(enumerate(recs), key=lambda x: (x[1]["date"], x[1].get("at", ""), x[0]), reverse=True)]
 
 
 def shown(recs):
@@ -556,7 +572,7 @@ def line(r):
 
 def show(r, recs):
     print(line(r))
-    for f in ("date", "what", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "felt", "felt_why", "seen", "core", "general", "when", "only_here", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
+    for f in ("date", "at", "what", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "felt", "felt_why", "seen", "core", "general", "when", "only_here", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
         if r.get(f) not in (None, "", []): print(f"    {f}: {r[f]}")
     n = results(recs).get(r["id"])
     if n: print(f"    results: helped {n[0]}, misled {n[1]}")
@@ -663,6 +679,7 @@ def main():
         q.add_argument("--for", dest="area"); q.add_argument(*PART); return q
     b = filt(s.add_parser("brief")); fb = filt(s.add_parser("feedback")); fb.add_argument("words")
     t = filt(s.add_parser("tags")); t.add_argument("--cue", action="append"); t.add_argument("--kind", choices=KINDS); t.add_argument("--type", choices=TYPES)
+    n = filt(s.add_parser("list")); n.add_argument("--kind", choices=KINDS); n.add_argument("--type", choices=TYPES); n.add_argument("--oldest", action="store_true"); n.add_argument("--all", action="store_true"); n.add_argument("--limit", type=int, default=20)
     filt(s.add_parser("said")); s.add_parser("find").add_argument("q"); s.add_parser("get").add_argument("ids", nargs="+")
     a = s.add_parser("add"); a.add_argument("kind", choices=KINDS); a.add_argument("--for", dest="area")
     for f in ("tag", "what"): a.add_argument("--" + f, required=True)
@@ -693,6 +710,13 @@ def main():
         except ValueError as e: sys.exit(str(e))
         return
     name = clean(o.project) if o.project else project(os.getcwd())
+    if o.cmd == "list" and (o.all or name):
+        if o.limit < 0: p.error("--limit is 0 or more")
+        got = newest([{**r, "from": n} for n, rs in load_all().items() if o.all or n == name for r in pick(shown(rs), o)])
+        if o.oldest: got.reverse()
+        cut = got[:o.limit or None]; [print(f"{when(r):<16}  {r['from'] + ':' if o.all else ''}{line(r)}") for r in cut] or print("nothing")
+        if len(cut) < len(got): print(f"{len(cut)} of {len(got)}; --limit 0 shows all")
+        return
     if not name: p.error("which project? Go to its folder, or give --project NAME")
     if o.cmd == "adopt": print(f"{adopt(name)} records in {name}"); return
     if o.cmd == "mirror": change(name, lambda rs: None, adopt=True); print("\n".join(map(str, copies(name)))); return

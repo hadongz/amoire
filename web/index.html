@@ -50,7 +50,11 @@ const H=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k.sta
 const KINDS={lesson:"Lessons",verdict:"Your verdicts",fact:"Facts and checks"}
 const WORDS={PROVEN_BY:["Comes from","Taught"],ABOUT:["About","Mentioned by"],HELPS:["Helps","Helped by"],AGAINST:["Pulls against","Pulls against"],REPLACES:["Replaces","Replaced by"],MISSED_BY:["Missed by","Missed"],HELPED_BY:["Helped by","Helped"],MISLED_BY:["Misled by","Misled"],SEEN_IN:["Seen in","Shows how you react"],GENERAL:["Every project can recall it","Every project can recall"],PART_OF:["Part of","Contains"]}
 const real=t=>t!="PART_OF"&&t!="GENERAL"  // links that say what a memory rests on or did
-let nodes=[],links=[],by=new Map(),near=new Map(),sel=null,cam={x:0,y:0,k:1},raw="",show={lesson:true,verdict:true,fact:true}
+let nodes=[],links=[],by=new Map(),near=new Map(),sel=null,cam={x:0,y:0,k:1},raw="",show={lesson:true,verdict:true,fact:true},oldest=false
+
+// Day and local time; only the day when no time was kept or it is about an earlier day. Same rule as memory.when
+const when=n=>{if(!n.at)return n.date;const d=new Date(n.at),p=x=>String(x).padStart(2,"0"),day=`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;return day==n.date?`${day} ${p(d.getHours())}:${p(d.getMinutes())}`:n.date}
+const newer=(a,b)=>(b.date||"").localeCompare(a.date||"")||(b.at||"").localeCompare(a.at||"")||b.key.localeCompare(a.key,undefined,{numeric:true})
 
 const shape=(g,r)=>g=="verdict"?S("rect",{x:-r*.9,y:-r*.9,width:r*1.8,height:r*1.8,rx:2}):g=="fact"?S("path",{d:`M0 ${-r*1.15}L${r*1.1} ${r*.8}L${-r*1.1} ${r*.8}Z`}):S("circle",{r})
 const icon=(g,core)=>{const s=S("svg",{width:13,height:13,viewBox:"-7 -7 14 14","aria-hidden":"true"}),m=shape(g,5.5);m.setAttribute("class",g);s.append(m);if(core)s.append(S("circle",{r:6,class:"ring",style:"stroke-width:1.5"}));return s}
@@ -104,7 +108,7 @@ function zoom(f,x,y){const r=$("map").getBoundingClientRect();x??=r.width/2;y??=
 
 function mark(n){const set=n&&new Set([n,...near.get(n.key).map(x=>x[0])]);for(const m of nodes){m.el.classList.toggle("dim",!!set&&!set.has(m));m.el.classList.toggle("sel",m==sel)}
   for(const l of links){const on=!!n&&(l.a==n||l.b==n);l.el.classList.toggle("on",on&&l.type!="PART_OF");l.el.classList.toggle("dim",!!n&&!on)}}
-function tip(n,e){const r=$("stage").getBoundingClientRect(),t=$("tip");t.replaceChildren(H("b",{},n.title),H("small",{},[n.kind,n.date].filter(Boolean).join(" · ")));t.hidden=false
+function tip(n,e){const r=$("stage").getBoundingClientRect(),t=$("tip");t.replaceChildren(H("b",{},n.title),H("small",{},[n.kind,when(n)].filter(Boolean).join(" · ")));t.hidden=false
   t.style.left=Math.min(e.clientX-r.left+14,r.width-t.offsetWidth-8)+"px";t.style.top=Math.min(e.clientY-r.top+14,r.height-t.offsetHeight-8)+"px"}
 
 function grab(e,n){e.stopPropagation();e.preventDefault();const x=e.clientX,y=e.clientY,s=n?{x:n.x,y:n.y}:{...cam};let moved=false;$("map").setPointerCapture(e.pointerId);$("map").classList.add("drag")
@@ -120,8 +124,8 @@ function apply(){
   for(const n of nodes)n.el.style.display=n.on?"":"none";for(const l of links)l.el.style.display=l.a.on&&l.b.on?"":"none"
   if(sel&&!sel.on)sel=null
   $("kinds").replaceChildren(...Object.entries(KINDS).map(([g,name])=>H("button",{"aria-pressed":show[g],onclick:()=>{show[g]=!show[g];apply();side()}},icon(g),`${name} ${nodes.filter(n=>n.hit&&n.group==g).length}`)))
-  const v=nodes.filter(n=>n.on&&n.group!="hub").sort((a,b)=>(b.date||"").localeCompare(a.date||"")||b.key.localeCompare(a.key,undefined,{numeric:true}))
-  $("list").replaceChildren(H("table",{},H("thead",{},H("tr",{},...["Memory","Kind","Part","Date","Links"].map(t=>H("th",{},t)))),H("tbody",{},...v.map(n=>H("tr",{},H("td",{},H("button",{class:"plain",onclick:()=>pick(n)},n.title)),H("td",{},n.kind),H("td",{},n.part||""),H("td",{class:"n"},n.date||""),H("td",{class:"n"},String(near.get(n.key).filter(x=>real(x[1])).length)))))))
+  const v=nodes.filter(n=>n.on&&n.group!="hub").sort((a,b)=>oldest?newer(b,a):newer(a,b))
+  $("list").replaceChildren(H("table",{},H("thead",{},H("tr",{},...["Memory","Kind","Part","Date","Links"].map(t=>t=="Date"?H("th",{"aria-sort":oldest?"ascending":"descending"},H("button",{class:"plain",id:"order",title:"Change the order",onclick:()=>{oldest=!oldest;apply();$("order").focus()}},oldest?"Oldest first ↑":"Newest first ↓")):H("th",{},t)))),H("tbody",{},...v.map(n=>H("tr",{},H("td",{},H("button",{class:"plain",onclick:()=>pick(n)},n.title)),H("td",{},n.kind),H("td",{},n.part||""),H("td",{class:"n"},when(n)||""),H("td",{class:"n"},String(near.get(n.key).filter(x=>real(x[1])).length)))))))
   say(nodes.length?(v.length?"":"No memory matches this search and these filters."):"Nothing is saved yet. Memories appear here once a session saves one.");mark(sel);tags()
 }
 const say=t=>{$("msg").textContent=t;$("msg").hidden=!t}
@@ -129,10 +133,10 @@ const say=t=>{$("msg").textContent=t;$("msg").hidden=!t}
 function side(){
   const n=sel,a=$("side");a.scrollTop=0
   if(!n){const v=nodes.filter(x=>x.on&&x.group!="hub"),list=(t,ms)=>ms.length?[H("h3",{},t),H("ul",{},...ms.map(row))]:[],top=v.filter(x=>x.group=="lesson").sort((x,y)=>y.r-x.r).slice(0,8);a.replaceChildren(H("h2",{},`${v.length} memories`),H("p",{},"Click a mark to read it. Bigger marks have more links. A dashed line means every project can recall that lesson."),...list("Core memories, always recalled",v.filter(x=>x.core)),...list("Lessons with the most behind them",top),...list("How you tend to react",v.filter(x=>x.kind=="trait")));return}
-  const part=(t,x)=>x==null||x===""?[]:[H("h3",{},t),t=="You said"?H("blockquote",{},x):H("p",{},String(x))],out=[H("div",{class:"meta"},[n.kind,n.id,n.date,n.part,n.group=="hub"&&n.kind=="project"?null:n.project].filter(Boolean).join(" · ")),H("h2",{},n.title)]
+  const part=(t,x)=>x==null||x===""?[]:[H("h3",{},t),t=="You said"?H("blockquote",{},x):H("p",{},String(x))],out=[H("div",{class:"meta"},[n.kind,n.id,when(n),n.part,n.group=="hub"&&n.kind=="project"?null:n.project].filter(Boolean).join(" · ")),H("h2",{},n.title)]
   if(n.what&&n.what!=n.title)out.push(H("p",{},n.what));out.push(...part("You said",n.said),...part("Lesson",n.lesson),...part("Question to ask",n.ask),...part("Score",n.score),...part("No score given, read from your reply as",n.felt&&`${n.felt}/10: ${n.felt_why||""}`),...part("Core memory",n.core),...part("For other projects",n.general&&`${n.general} Holds when: ${n.when}`),...part("Stays in this project",n.only_here),...part("Status",n.status))
   const sets=new Map();for(const [m,type,back] of near.get(n.key)){if(type=="PART_OF"&&n.group!="hub")continue;const t=(WORDS[type]||[type.toLowerCase().replaceAll("_"," "),"Linked from"])[back];sets.has(t)||sets.set(t,[]);sets.get(t).push(m)}
-  for(const [t,ms] of sets)out.push(H("h3",{},`${t} (${ms.length})`),H("ul",{},...ms.sort((x,y)=>(y.date||"").localeCompare(x.date||"")).map(row)))
+  for(const [t,ms] of sets)out.push(H("h3",{},`${t} (${ms.length})`),H("ul",{},...ms.sort(newer).map(row)))
   a.replaceChildren(...out)
 }
 const row=n=>H("li",{},icon(n.group,n.core),H("button",{class:"plain",onclick:()=>pick(n)},n.title))

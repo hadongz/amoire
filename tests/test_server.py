@@ -28,6 +28,16 @@ class Memory(unittest.TestCase):
         for p in ("web", "board", None): self.assertIn("short answers", server.recall(self.cc(p), {"about": "answer"}))
         self.assertIn("polarity", server.recall(self.cc("web"), {"about": "polarity", "project": "Board"}))
 
+    def test_time_and_order(self):
+        self.film({"id": "f001", "kind": "fact", "what": "an old one"}, {"id": "f002", "kind": "fact", "what": "same day, saved later"})
+        for w in ("first", "second"): server.remember(self.cc("film"), {"kind": "fact", "what": w})
+        rs = memory.load("film"); self.assertNotIn("at", rs[0]); self.assertRegex(rs[2]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$")
+        self.assertEqual([r["id"] for r in memory.newest(rs)], ["f004", "f003", "f002", "f001"])
+        self.assertEqual(memory.when(rs[0]), "2026-01-01"); self.assertRegex(memory.when(rs[2]), r" \d\d:\d\d$"); self.assertEqual(memory.when({**rs[2], "date": "2025-05-05"}), "2025-05-05")
+        self.assertEqual([r["id"] for r in memory.newest([{"id": "b", "date": "2026-01-02", "at": "2026-01-02T09:00:00+00:00"}, {"id": "a", "date": "2026-01-02", "at": "2026-01-02T08:00:00+00:00"}])], ["b", "a"])
+        memory.change("film", lambda rs: rs[0].update(gist="x")); self.assertNotIn("at", memory.load("film")[0])  # a later change is not a new memory
+        kept = memory.load("film"); memory.rebuild(); self.assertEqual(memory.load("film"), kept)
+
     def test_quotes_hidden(self):
         server.remember(self.cc("a"), {"kind": "verdict", "felt": 5, "felt_why": "w", "what": "Robot walk disliked", "said": SECRET})
         server.remember(self.cc("a"), {"kind": "lesson", "only_here": "w", "what": f"They said: {SECRET.upper()}!"})

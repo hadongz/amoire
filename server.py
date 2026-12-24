@@ -94,7 +94,7 @@ def grams(s):
 def show(r, quotes, won=None, where=""):
     """quotes: None shows the user's words; a set of word runs hides them, also where another field repeats them."""
     safe = lambda s: s if quotes is None or not grams(s) & quotes else "[holds the user's own words, not shown in this app]"
-    head = f"{where}{r.get('id')} {r.get('type') or r.get('kind')} {r.get('date', '')}" + (f" [{safe(r['tag'])}]" if r.get("tag") else "")
+    head = f"{where}{r.get('id')} {r.get('type') or r.get('kind')} {memory.when(r)}" + (f" [{safe(r['tag'])}]" if r.get("tag") else "")
     lines = [head, "  " + safe(str(r.get("what", "")))]
     for k, label in (("lesson", "lesson"), ("ask", "ask yourself")):
         if r.get(k): lines.append(f"  {label}: {safe(str(r[k]))}")
