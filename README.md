@@ -10,12 +10,19 @@ A stand-alone memory and reasoning app for AI agents, for any kind of project. W
 - **A map** of everything it knows, in your browser.
 - **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
 
-Works with any agent app that can start a local MCP server (stdio). In use with Claude Code and OpenCode; GitHub Copilot and others should work but are not tested yet.
-
-Runs on macOS and Linux (tested on macOS only), not on Windows.
+Works with any agent app that can start a local MCP server (stdio).
 
 ## Install
-Needs Python 3.9 or newer.
+Needs Python 3.9 or newer. Two ways:
+
+**As a package**, in a folder of its own:
+```sh
+python3 -m venv ~/.amoire-app
+~/.amoire-app/bin/pip install amoire
+```
+The memory is then in `~/.amoire`, not in `data/`, and an upgrade leaves it alone. Below, write `/full/path/to/.amoire-app/bin/amoire server` instead of `python3 .../server.py` (in a JSON file, `amoire` is the command and `server` its first argument), `amoire map` instead of `python3 app.py`, and `amoire` instead of `python3 memory.py`.
+
+**From the source:**
 ```sh
 cd amoire
 python3 -m venv .venv
@@ -111,3 +118,6 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 
 ## Tests
 `.venv/bin/python -m unittest tests.test_server`
+
+## Licence
+[MIT](https://opensource.org/license/mit)

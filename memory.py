@@ -58,7 +58,7 @@ Ask the graph:
 
 Common options for add: --for AREA,AREA (any words, "all" if left out; a project can fix its list)  --part V  --cue C (repeat)  --date YYYY-MM-DD  --lesson L
   --link REL=TARGET (repeat)  --sample PATH  --score N (the user's own number)  --felt N --felt-why W (no number: our reading of the reply)  --fails N  --changes N
-Truth: the graph in data/graph. After every save data/projects/NAME.jsonl is written as a plain copy, with one a day in data/backup.
+Truth: the graph in data/graph (~/.amoire/graph if installed with pip; the same for the other data/ paths). After every save data/projects/NAME.jsonl is written as a plain copy, with one a day in data/backup.
 Settings, if you want them: data/settings.json, see README.md.
 Design: cues, tags and content, looked up in steps: "Memory is Reconstructed, Not Retrieved", ICLR 2026, openreview YPoHy6lgKP.
 """
@@ -66,7 +66,10 @@ import argparse, collections, copy, datetime, fcntl, hashlib, json, os, re, shut
 from pathlib import Path
 
 HOME = Path.home()
-STORE = Path(__file__).resolve().parent / "data/graph"
+HERE = Path(__file__).resolve().parent
+CHECKOUT = (HERE / "requirements.txt").exists()  # not in the installed package, whose folder an upgrade wipes
+STORE = (HERE / "data" if CHECKOUT else HOME / ".amoire") / "graph"
+COMMAND = f"{'python3' if CHECKOUT else sys.executable} {HERE / 'memory.py'}"  # what we tell agents to type
 DATA = STORE.parent / "projects"  # the plain copies
 BACKUP = DATA.parent / "backup"
 try: SETTINGS = json.loads((STORE.parent / "settings.json").read_text(encoding="utf-8"))
@@ -525,7 +528,7 @@ def surprises(recs, area=None):
     return out
 
 
-def hint(i, s): return f"{i} was strong and unexpected ({s:.2f}). Ask the user whether it is a core memory; if yes: python3 {Path(__file__).resolve()} core {i} --said \"their words\""
+def hint(i, s): return f"{i} was strong and unexpected ({s:.2f}). Ask the user whether it is a core memory; if yes: {COMMAND} core {i} --said \"their words\""
 
 
 def reveal(p, recs):
