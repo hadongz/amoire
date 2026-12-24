@@ -11,6 +11,7 @@ from argparse import Namespace
 
 import memory
 
+VERSION = "0.0.1"  # the only place; pyproject.toml reads it from here
 SHARED = memory.SHARED
 KINDS = ("verdict", "fact", "lesson", "trait")
 MAX_LESSONS, MAX_EVENTS, MAX_SHARED, MAX_TRAITS, MAX_FAR = 3, 5, 4, 5, 2  # placeholders to tune
@@ -201,7 +202,7 @@ def answer(o, m):
     method, p = m.get("method"), m.get("params") or {}
     if method == "initialize":
         v = p.get("protocolVersion")
-        return ok({"protocolVersion": v if v in VERSIONS else VERSIONS[0], "capabilities": {"tools": {}}, "serverInfo": {"name": "amoire", "version": "0.1.0"}, "instructions": INSTRUCTIONS})
+        return ok({"protocolVersion": v if v in VERSIONS else VERSIONS[0], "capabilities": {"tools": {}}, "serverInfo": {"name": "amoire", "version": VERSION}, "instructions": INSTRUCTIONS})
     if method == "ping": return ok({})
     if method == "tools/list": return ok({"tools": TOOLS})
     if method == "tools/call":

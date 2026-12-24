@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "amoire"
-version = "0.0.1"
+dynamic = ["version"]
 description = "A local memory for AI coding agents, over MCP: your verdicts, the lessons from them, and which ones helped"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -15,6 +15,9 @@ classifiers = ["Operating System :: MacOS", "Operating System :: POSIX :: Linux"
 
 [project.scripts]
 amoire = "amoire.cli:main"
+
+[tool.hatch.version]
+path = "server.py"
 
 # Only the files named here are packed, so data/ can't slip in.
 [tool.hatch.build.targets.wheel]
