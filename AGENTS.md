@@ -1,7 +1,7 @@
 # amoire
 A memory for AI agents that has to change what they do, not only be readable. `README.md` says how it works.
 
-- `memory.py`: the graph, all rules about records, and the command. `server.py`: the same over MCP. `app.py` + `web/`: the map. `gate.py` + `opencode-plugin.ts`: the optional stop for Remotion.
+- `memory.py`: the graph, all rules about records, and the command. `server.py`: the same over MCP. `app.py` + `web/`: the map.
 - Decisions, measurements and open points are in the memory itself, not in files: call amoire's `recall` with `full: true`, or `python3 memory.py brief`.
 
 Rules

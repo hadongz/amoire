@@ -1,8 +1,8 @@
-import json, os, sqlite3, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
-import app, gate, memory, server
+import app, memory, server
 
 SECRET = "please never make the robot walk like that again"
 
@@ -231,21 +231,6 @@ class Memory(unittest.TestCase):
         code = "import sys;sys.path.insert(0,sys.argv[1]);import memory as m,server as s;from pathlib import Path;m.STORE=Path(sys.argv[2]);m.DATA=m.STORE.parent/'projects';m.BACKUP=m.STORE.parent/'b'\nfor i in range(25): s.remember({'client':'x','hide':False,'project':'a'},{'kind':'fact','what':str(i)})"
         ps = [subprocess.Popen([sys.executable, "-c", code, str(ROOT), str(memory.STORE)], stdout=subprocess.DEVNULL) for _ in range(4)]; [p.wait() for p in ps]
         ids = [r["id"] for r in memory.load("a")]; self.assertEqual((len(ids), len(set(ids))), (100, 100))
-
-
-class GateEverywhere(unittest.TestCase):
-    def test_project_without_video_folders(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d).resolve() / "promo"; p.mkdir(); (p / "package.json").write_text("{}")
-            self.assertIn("promo", gate.decide("npx remotion render b out.mp4", str(p), set())); self.assertIsNone(gate.decide("npx remotion render b out.mp4", str(p), {"promo"}))
-            (p / "src/videos").mkdir(parents=True); self.assertIn("<slug>", gate.decide("npx remotion render b out.mp4", str(p), {"promo"}))
-
-    def test_opencode_messages(self):
-        with tempfile.TemporaryDirectory() as d:
-            db = Path(d).resolve() / "o.db"; c = sqlite3.connect(db); c.execute("create table session_v2(id, parent_id, directory)"); c.execute("create table session_message(session_id, type, time_created, data)")
-            c.executemany("insert into session_v2 values (?,?,?)", [("s", None, str(db.parent)), ("agent", "s", str(db.parent)), ("else", None, "/x")])
-            c.executemany("insert into session_message values (?,?,?,?)", [(s, t, 1766500000000, json.dumps({"text": f"{s} {t}"})) for s in ("s", "agent", "else") for t in ("user", "synthetic")]); c.commit(); c.close()
-            self.assertEqual(list(gate.opencode_messages(db.parent / "out/t.mp4", db)), [("2025-12-23T14:26:40.000Z", "s user")])
 
 
 if __name__ == "__main__": unittest.main()

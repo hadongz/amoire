@@ -1,13 +1,16 @@
 # amoire
 
-A memory for AI coding agents. What you said about their work, the lessons from it and the facts that stay true are kept in one graph on your own computer, shared by Claude Code and OpenCode, separate for each project.
+A stand-alone memory and reasoning app for AI agents, for any kind of project. What you said about their work, the lessons from it and the facts that stay true are kept in one graph on your own computer, shared by every agent app you connect, separate for each project.
 
 - **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned.
 - **remember**: the agent saves your verdict in your exact words, a fact, or a lesson, and links them to each other.
+- **Reason**: lessons grow into general ideas, each with a question the agent must ask of its work, and it can guess your verdict before you give it.
 - **Results count**: a lesson that helped moves up, one that misled moves down, for every model alike, whoever wrote it.
 - **Core memories**: the few moments you choose to keep in view for every job.
 - **A map** of everything it knows, in your browser.
 - **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
+
+Works with any agent app that can start a local MCP server (stdio). In use with Claude Code and OpenCode; GitHub Copilot and others should work but are not tested yet.
 
 Runs on macOS and Linux (tested on macOS only), not on Windows.
 
@@ -37,6 +40,25 @@ claude mcp add amoire -s user -- python3 "$PWD/server.py"
 ```
 Add `"--hide-said"` to the command if `recall` should leave out your literal words, for example because the model there is another company's.
 
+**GitHub Copilot** (not tested yet), in `~/.copilot/mcp-config.json`:
+```json
+{
+  "mcpServers": {
+    "amoire": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["/full/path/to/amoire/server.py", "--client", "copilot"],
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+**Any other app**: add a local (stdio) MCP server with the command `python3 /full/path/to/amoire/server.py --client NAME`. `NAME` is any word for the app; it is noted on each record. Three things to check:
+- The app must start the server in the project's folder. Ask the agent to call `recall`: the first line should name your project. If it says `Project: none`, set the server's working folder (often `cwd`).
+- Some apps may not pass on the instructions amoire sends. Then add to the file your agent reads, such as `AGENTS.md`: "Call amoire's `recall` before starting a task, and `remember` when I judge the work."
+- An app that runs in the cloud can't reach a memory on your computer.
+
 Open a new session afterwards. Moving the folder means changing these paths.
 
 ## Use
@@ -49,6 +71,18 @@ Just work. The agent is told to call `recall` before a job you will judge, and `
 | `python3 memory.py ask "MATCH (l:Lesson)-[:PROVEN_BY]->(v:Verdict) RETURN l.title, count(v) AS n ORDER BY n DESC"` | your own question to the graph, in Cypher, read only |
 
 A project is recognised by the name of its git repository. Two repositories with the same name share a memory.
+
+## Reasoning
+amoire has no model of its own: the agent does the thinking, amoire gives it the structure and keeps the results.
+
+| | |
+|---|---|
+| `memory.py feedback "your words"` | from your feedback to the general ideas behind it, each with its question, and the closest past cases |
+| `memory.py chain ID` | from one idea to the ideas it helps or works against, two steps |
+| `memory.py predict`, then `reveal` | the agent seals a guess before you judge; comparing it with your verdict shows what the memory lacks |
+| `memory.py sleep` | a report of look-alikes, cases that taught no general idea yet, and memories that led to bad results. It changes nothing |
+
+An idea needs two cases, or your own word. A rule must say what would prove it wrong, and only you approve or reject it.
 
 ## How it works
 - The memory is a graph in [Relate](https://pypi.org/project/relate-db/), in `data/graph`. No server: each save or lookup opens it for a moment. Many can read at once, writers wait for each other.
@@ -75,10 +109,5 @@ A project is recognised by the name of its git repository. Two repositories with
 ```
 `copy`: one more copy after every save, so that project's git backs it up. `areas`: the only areas allowed. `part`: what a piece of work is called there; it also becomes an option of the command (`--page`).
 
-## Optional: a stop for Remotion videos
-`gate.py` refuses to render a whole video before you have approved a short motion test. `python3 gate.py --help` explains it.
-- Claude Code: a `PreToolUse` hook for `Bash` that runs `python3 /full/path/to/amoire/gate.py hook`. If that file is missing, Python's error blocks every command, so remove the hook before you move or delete the folder.
-- OpenCode: `ln -s "$PWD/opencode-plugin.ts" ~/.config/opencode/plugins/amoire-gate.ts`
-
 ## Tests
-`.venv/bin/python -m unittest tests.test_server tests.test_gate` (the second needs ffmpeg)
+`.venv/bin/python -m unittest tests.test_server`
