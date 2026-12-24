@@ -12,7 +12,7 @@ from argparse import Namespace
 
 import lookup, records, report, settings, store, tools, worth
 
-VERSION = "0.0.1"  # the only place; pyproject.toml reads it from here
+VERSION = "0.0.2"  # the only place; pyproject.toml reads it from here
 SHARED = settings.SHARED
 MAX_LESSONS, MAX_EVENTS, MAX_SHARED, MAX_TRAITS, MAX_FAR = 3, 5, 4, 5, 2  # placeholders to tune
 MAX_CASES = 2                           # past cases that went wrong, and right, per idea in feedback. With all of them the reply was up to 10,000 characters (measured)

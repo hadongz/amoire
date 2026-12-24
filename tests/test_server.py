@@ -1,4 +1,4 @@
-import contextlib, io, json, os, subprocess, sys, tempfile, unittest
+import contextlib, http.client, io, json, os, subprocess, sys, tempfile, threading, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -211,6 +211,18 @@ class Memory(unittest.TestCase):
         for p in ("film", "web"): server.remember(self.cc(p), {"kind": "lesson", "what": "w", "general": "Look for the wider cause", "when": "a bug is reported"})
         nodes, links = app.graph(); self.assertEqual([n["group"] for n in nodes if n["key"] == "general"], ["hub"])
         self.assertEqual([l for l in links if "general" in l], [("film:l002", "GENERAL", "general"), ("web:l001", "GENERAL", "general")])
+
+    def test_the_map_sees_a_save(self):
+        app.version(); server.remember(self.cc("film"), {"kind": "fact", "what": "one"}); a = app.version(); app.graph(); self.assertEqual(app.version(), a)  # reading is no change
+        web = app.http.server.ThreadingHTTPServer(("127.0.0.1", 0), app.H); self.addCleanup(web.server_close); self.addCleanup(web.shutdown); threading.Thread(target=web.serve_forever, daemon=True).start()
+        def ask(tag=""):
+            c = http.client.HTTPConnection("127.0.0.1", web.server_port); c.request("GET", "/api/graph", headers={"Host": f"127.0.0.1:{app.PORT}", "If-None-Match": tag}); r = c.getresponse(); body = r.read(); c.close()
+            return r.status, r.getheader("ETag"), body
+        c = http.client.HTTPConnection("127.0.0.1", web.server_port); c.request("GET", "/", headers={"Host": f"127.0.0.1:{app.PORT}"}); page = c.getresponse().read().decode(); c.close()
+        self.assertIn('<script type="module">', page); self.assertNotIn(" src=", page.split("<script")[0])  # built, and all in one file
+        self.assertEqual(ask()[:2], (200, a)); self.assertEqual(ask(a), (304, a, b""))
+        server.remember(self.cc("web"), {"kind": "fact", "what": "two"}); code, tag, body = ask(a)
+        self.assertEqual(code, 200); self.assertNotEqual(tag, a); self.assertIn("web:f001", body.decode())
 
     def test_refused(self):
         for o, a in ((self.cc("a"), {"kind": "verdict", "felt": 5, "felt_why": "w", "what": "x"}), (self.cc("a"), {"kind": "fact", "what": " "}), (self.cc(None), {"kind": "fact", "what": "x"}), (self.cc("film"), {"kind": "fact", "what": "x", "area": "kitchen"}), (self.cc("a"), {"kind": "lesson", "only_here": "w", "what": "x", "links": ["e9"]})):

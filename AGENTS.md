@@ -2,7 +2,7 @@
 A memory for AI agents that has to change what they do, not only be readable. `README.md` says how it works.
 
 - `settings.py`: paths, allowed words, limits. `records.py`: the rules about records. `worth.py`: how strong a verdict was, what a lesson was worth. `store.py`: the graph, its copies and the lock, the only file that knows Relate. `lookup.py`: finding records. `report.py`: everything that prints.
-- On top of those: `memory.py`, the command; `server.py`, the MCP tools, with `tools.py` (what the apps are told) and `skills/` (steps sent along with a reply); `app.py` + `web/`, the map.
+- On top of those: `memory.py`, the command; `server.py`, the MCP tools, with `tools.py` (what the apps are told) and `skills/` (steps sent along with a reply); `app.py`, the dashboard with the map; its page `web/index.html` is built from `ui/` (Svelte): change it there, then `npm run build`.
 - Imports go one way: settings, then records and worth, store, lookup, report, then the programs. Read paths as `settings.NAME` when they are used, never `from settings import NAME`: the tests replace them. A new file must also be named in `pyproject.toml`.
 - Decisions, measurements and open points are in the memory itself, not in files: call amoire's `recall` with `full: true`, or `python3 memory.py brief`.
 

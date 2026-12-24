@@ -1,0 +1,11 @@
+/* Kind colours: three validated slots, checked for colour blindness in both modes; each kind also has its own shape */
+:root{color-scheme:light dark;--ground:#fff;--region:#f2f2f0;--raise:#f2f2f0;--ink:#191919;--ink2:#666;--line:#e4e4e1;--link:#bdbdb8;--lesson:#257de0;--verdict:#f47230;--fact:#00b894;--hub:#8a8a86}
+@media (prefers-color-scheme:dark){:root{--ground:#141414;--region:#1f1f1e;--raise:#262625;--ink:#f1f1ef;--ink2:#a3a39f;--line:#30302e;--link:#575753;--lesson:#338ced;--verdict:#e76624;--fact:#00a888;--hub:#83837e}}
+*{box-sizing:border-box;min-width:0}
+html,body,#app{height:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--lesson);outline-offset:2px;border-radius:6px}
+h1,h2,h3,p,ul,dl,dd,blockquote{margin:0;padding:0}ul{list-style:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

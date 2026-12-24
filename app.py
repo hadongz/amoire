@@ -7,7 +7,7 @@
 It reads the graph in data/graph, the memory itself, and never writes. The page listens on this Mac only.
 Your own questions in Cypher: python3 memory.py ask "MATCH ..."
 """
-import http.server, json, re, signal, sys, webbrowser
+import hashlib, http.server, json, re, signal, sys, webbrowser
 from pathlib import Path
 
 import records, server, settings, store, worth
@@ -49,25 +49,34 @@ def graph():
     return sorted(nodes.values(), key=lambda n: n["key"]), sorted(links)
 
 
+def version():
+    """Changes with every save, whichever program made it. It only looks at the files, so the page can ask every second without the graph being read."""
+    seen = sorted((str(p), s.st_mtime_ns, s.st_size) for p in settings.STORE.rglob("*") if p.is_file() for s in [p.stat()])
+    return '"' + hashlib.sha256(repr(seen).encode()).hexdigest()[:16] + '"'
+
+
 # ---- the page ----
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
-    def send(self, code, body, kind="application/json"):
+    def send(self, code, body, kind="application/json", **more):
         body = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code)
         for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-                     ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")): self.send_header(k, v)
+                     ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"), *more.items()): self.send_header(k, v)
         self.end_headers(); self.wfile.write(body)
 
     def do_GET(self):
         if self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"): return self.send(403, {"error": "local use only"})  # a website that points its name at this Mac
-        if self.path == "/": return self.send(200, (ROOT / "web/index.html").read_bytes(), "text/html")
+        if self.path == "/": return self.send(200, (ROOT / "web/index.html").read_bytes(), "text/html")  # built from ui/, see README
         if self.path != "/api/graph": return self.send(404, {"error": "not found"})
-        try: nodes, links = graph()
+        try:
+            tag = version()  # before the graph is read: a save in between is then fetched next time, not missed
+            if self.headers.get("If-None-Match") == tag: self.send_response(304); self.send_header("ETag", tag); self.end_headers(); return
+            nodes, links = graph()
         except (Exception, SystemExit) as e: return self.send(503, {"state": "failed", "error": str(e)})
-        self.send(200, {"nodes": nodes, "links": links})
+        self.send(200, {"nodes": nodes, "links": links}, ETag=tag)
 
 
 def main():

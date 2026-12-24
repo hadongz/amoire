@@ -23,6 +23,8 @@ python3 -m venv ~/.amoire-app
 ```
 The memory is then in `~/.amoire`, not in `data/`, and an upgrade leaves it alone. Below, write `/full/path/to/.amoire-app/bin/amoire server` instead of `python3 .../server.py` (in a JSON file, `amoire` is the command and `server` its first argument), `amoire map` instead of `python3 app.py`, and `amoire` instead of `python3 memory.py`.
 
+So the dashboard is `~/.amoire-app/bin/amoire map`, and an upgrade `~/.amoire-app/bin/pip install --upgrade amoire`; restart the map and open new sessions after it.
+
 **From the source:**
 ```sh
 cd amoire
@@ -74,8 +76,8 @@ Just work. The agent is told to call `recall` before a job you will judge, `feed
 
 | | |
 |---|---|
-| `python3 app.py` | the map, at http://127.0.0.1:4747 |
-| `python3 memory.py list` | your memories with day and time, newest first; `--oldest` turns it around, `--all` takes every project. In the map: **List**, then click the date column |
+| `python3 app.py` | the dashboard with the map, at http://127.0.0.1:4747. Leave it open: a new memory appears within seconds, with a ring until you click it. Above it the numbers, beside it the latest memories, the lessons by their results, and the core memories |
+| `python3 memory.py list` | your memories with day and time, newest first; `--oldest` turns it around, `--all` takes every project. In the dashboard: **Table**, then click a column |
 | `python3 memory.py --help` | everything else: search, general ideas, rules, sealed guesses, tidying up |
 | `python3 memory.py ask "MATCH (l:Lesson)-[:PROVEN_BY]->(v:Verdict) RETURN l.title, count(v) AS n ORDER BY n DESC"` | your own question to the graph, in Cypher, read only |
 
@@ -129,6 +131,9 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 They use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for the command, the server and the map: another memory, apart from yours.
 
 Two checks read your own memory and change nothing: `tests/recall_check.py PROJECT` (does recall bring the right lesson?) and `tests/skills_check.py` (are the texts in `skills/` still general?).
+
+## The dashboard
+Its source is in `ui/` (Svelte), `web/index.html` is built from it and committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.
 
 ## Licence
 [MIT](https://opensource.org/license/mit)
