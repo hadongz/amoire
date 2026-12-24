@@ -15,10 +15,12 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 360px;min-height:0}
 #stage{position:relative;min-width:0;min-height:0;overflow:hidden;background:var(--surface)}
 #map{width:100%;height:100%;display:block;cursor:grab;touch-action:none}#map.drag{cursor:grabbing}
 .link{stroke:var(--axis);stroke-width:1.2;vector-effect:non-scaling-stroke}.link.part{stroke:var(--line);stroke-width:1}
+.link.general{stroke:var(--lesson);stroke-dasharray:3 4}
 .link.on{stroke:var(--ink);stroke-width:2}
 .node{cursor:pointer}.node .mark{stroke:var(--surface);stroke-width:2;vector-effect:non-scaling-stroke}
 .node.sel .mark{stroke:var(--ink)}.dim{opacity:.13}
 .lesson{fill:var(--lesson)}.verdict{fill:var(--verdict)}.fact{fill:var(--fact)}.hub{fill:var(--hub)}
+.ring{fill:none;stroke:#d99a00;stroke-width:3;vector-effect:non-scaling-stroke}
 .tag{fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:3px;pointer-events:none;text-anchor:middle;vector-effect:non-scaling-stroke}.tag.big{font-weight:650}
 #tip{position:absolute;pointer-events:none;max-width:280px;background:var(--surface);border:1px solid var(--axis);border-radius:6px;padding:6px 10px;box-shadow:0 2px 10px #0002}
 #tip small,.meta{color:var(--ink2);font-size:12px}#tip small{display:block}
@@ -46,11 +48,12 @@ const $=i=>document.getElementById(i),NS="http://www.w3.org/2000/svg"
 const S=(t,a={},...c)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);e.append(...c);return e}
 const H=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k.startsWith("on")?e[k]=a[k]:e.setAttribute(k,a[k]);e.append(...c.filter(x=>x!=null));return e}
 const KINDS={lesson:"Lessons",verdict:"Your verdicts",fact:"Facts and checks"}
-const WORDS={PROVEN_BY:["Comes from","Taught"],ABOUT:["About","Mentioned by"],HELPS:["Helps","Helped by"],AGAINST:["Pulls against","Pulls against"],REPLACES:["Replaces","Replaced by"],MISSED_BY:["Missed by","Missed"],PART_OF:["Part of","Contains"]}
+const WORDS={PROVEN_BY:["Comes from","Taught"],ABOUT:["About","Mentioned by"],HELPS:["Helps","Helped by"],AGAINST:["Pulls against","Pulls against"],REPLACES:["Replaces","Replaced by"],MISSED_BY:["Missed by","Missed"],HELPED_BY:["Helped by","Helped"],MISLED_BY:["Misled by","Misled"],SEEN_IN:["Seen in","Shows how you react"],GENERAL:["Every project can recall it","Every project can recall"],PART_OF:["Part of","Contains"]}
+const real=t=>t!="PART_OF"&&t!="GENERAL"  // links that say what a memory rests on or did
 let nodes=[],links=[],by=new Map(),near=new Map(),sel=null,cam={x:0,y:0,k:1},raw="",show={lesson:true,verdict:true,fact:true}
 
 const shape=(g,r)=>g=="verdict"?S("rect",{x:-r*.9,y:-r*.9,width:r*1.8,height:r*1.8,rx:2}):g=="fact"?S("path",{d:`M0 ${-r*1.15}L${r*1.1} ${r*.8}L${-r*1.1} ${r*.8}Z`}):S("circle",{r})
-const icon=g=>{const s=S("svg",{width:13,height:13,viewBox:"-7 -7 14 14","aria-hidden":"true"}),m=shape(g,5.5);m.setAttribute("class",g);s.append(m);return s}
+const icon=(g,core)=>{const s=S("svg",{width:13,height:13,viewBox:"-7 -7 14 14","aria-hidden":"true"}),m=shape(g,5.5);m.setAttribute("class",g);s.append(m);if(core)s.append(S("circle",{r:6,class:"ring",style:"stroke-width:1.5"}));return s}
 
 // Same start every time, so the map looks the same each time it opens
 function layout(){
@@ -63,7 +66,7 @@ function layout(){
       for(let j=i+1;j<nodes.length;j++){const b=nodes[j];let dx=b.x-a.x||.1,dy=b.y-a.y||.1,d2=dx*dx+dy*dy;if(d2>250000)continue
         const d=Math.sqrt(d2),gap=a.r+b.r+9;let f=(a.big&&b.big?6500:a.big||b.big?1100:420)/(d2+60);if(d<gap)f+=(gap-d)*.35/heat**.5/3
         dx*=f/d*3;dy*=f/d*3;a.vx-=dx;a.vy-=dy;b.vx+=dx;b.vy+=dy}}
-    for(const l of links){const part=l.type=="PART_OF",want=part?(l.a.kind=="part"?230:95):105,k=part?.05:.03;let dx=l.b.x-l.a.x,dy=l.b.y-l.a.y;const d=Math.hypot(dx,dy)||1,f=(d-want)/d*k
+    for(const l of links){const part=l.type=="PART_OF",far=l.type=="GENERAL",want=far?260:part?(l.a.kind=="part"?230:95):105,k=far?.006:part?.05:.03;let dx=l.b.x-l.a.x,dy=l.b.y-l.a.y;const d=Math.hypot(dx,dy)||1,f=(d-want)/d*k
       const wa=l.b.deg/(l.a.deg+l.b.deg);dx*=f;dy*=f;l.a.vx+=dx*wa*2;l.a.vy+=dy*wa*2;l.b.vx-=dx*(1-wa)*2;l.b.vy-=dy*(1-wa)*2}
     for(const n of nodes){n.vx-=n.x*.004;n.vy-=n.y*.004;const v=Math.hypot(n.vx,n.vy),m=24*heat+.5,c=v>m?m/v:1;n.x+=n.vx*c;n.y+=n.vy*c;n.vx*=.6;n.vy*=.6}}
 }
@@ -72,15 +75,15 @@ function load(g){
   const old=sel&&sel.key;nodes=g.nodes;by=new Map(nodes.map(n=>[n.key,n]));near=new Map(nodes.map(n=>[n.key,[]]))
   links=g.links.map(([a,type,b])=>({a:by.get(a),b:by.get(b),type})).filter(l=>l.a&&l.b)
   for(const l of links){near.get(l.a.key).push([l.b,l.type,0]);near.get(l.b.key).push([l.a,l.type,1])}
-  for(const n of nodes){n.deg=near.get(n.key).length||1;const own=near.get(n.key).filter(x=>x[1]!="PART_OF").length;n.big=n.group=="hub"||n.kind=="idea";n.r=n.kind=="project"?15:n.kind=="part"?11:5+Math.min(9,Math.sqrt(own)*1.9)
-    n.text=[n.id,n.title,n.what,n.lesson,n.ask,n.said,n.part,n.kind].join(" ").toLowerCase()}
+  for(const n of nodes){n.deg=near.get(n.key).length||1;const own=near.get(n.key).filter(x=>real(x[1])).length;n.big=n.group=="hub"||n.kind=="idea"||!!n.core;n.r=n.kind=="project"?15:n.kind=="general"?13:n.kind=="part"?11:5+Math.min(9,Math.sqrt(own)*1.9)
+    n.text=[n.id,n.title,n.what,n.lesson,n.ask,n.said,n.part,n.kind,n.core&&"core memory"].join(" ").toLowerCase()}
   const ps=nodes.filter(n=>n.kind=="project"),was=$("project").value;$("project").replaceChildren(H("option",{value:""},ps.length>1?`All projects (${ps.length})`:"All projects"),...ps.map(p=>H("option",{value:p.project},p.title)));$("project").value=by.has("project:"+was)?was:""
   layout();draw();sel=old&&by.get(old)||null;apply();fit();side()
 }
 
 function draw(){
-  $("links").replaceChildren(...links.map(l=>l.el=S("line",{class:"link"+(l.type=="PART_OF"?" part":"")})))
-  $("nodes").replaceChildren(...[...nodes].sort((a,b)=>b.r-a.r).map(n=>{const m=shape(n.group,n.r);m.setAttribute("class","mark "+n.group);n.el=S("g",{class:"node"},S("circle",{r:Math.max(12,n.r+3),fill:"transparent"}),m)
+  $("links").replaceChildren(...links.map(l=>l.el=S("line",{class:"link"+({PART_OF:" part",GENERAL:" general"}[l.type]||"")})))
+  $("nodes").replaceChildren(...[...nodes].sort((a,b)=>b.r-a.r).map(n=>{const m=shape(n.group,n.r);m.setAttribute("class","mark "+n.group);n.el=S("g",{class:"node"},S("circle",{r:Math.max(12,n.r+3),fill:"transparent"}),m,...(n.core?[S("circle",{r:n.r+5,class:"ring"})]:[]))
     n.el.onpointerenter=e=>{tip(n,e);mark(n)};n.el.onpointermove=e=>tip(n,e);n.el.onpointerleave=()=>{$("tip").hidden=true;mark(sel)};n.el.onpointerdown=e=>grab(e,n);return n.el}))
   $("tags").replaceChildren(...nodes.map(n=>n.tag=S("text",{class:"tag"+(n.group=="hub"?" big":"")},n.title.length>34?n.title.slice(0,32)+"…":n.title)));place()
 }
@@ -89,7 +92,7 @@ function place(){for(const l of links){l.el.setAttribute("x1",l.a.x);l.el.setAtt
 // Names of hubs and ideas first, others when there is room; one that would cover another stays away
 function tags(){
   const f=sel,b=new Set(f?[f,...near.get(f.key).map(x=>x[0])]:[]),k=cam.k,box=nodes.filter(n=>n.on&&n.big).map(n=>[n.x*k-n.r*k,n.y*k-n.r*k,n.x*k+n.r*k,n.y*k+n.r*k])
-  const rank=n=>(n==f?1e4:0)+(b.has(n)&&b.size<14?5e3:0)+(n.kind=="project"?3e3:n.kind=="part"?2e3:n.kind=="idea"?1e3:0)+n.r
+  const rank=n=>(n==f?1e4:0)+(b.has(n)&&b.size<14?5e3:0)+(n.kind=="project"||n.kind=="general"?3e3:n.kind=="part"?2e3:n.kind=="idea"?1e3:0)+(n.core?1.5e3:0)+n.r
   for(const n of [...nodes].sort((x,y)=>rank(y)-rank(x))){let ok=n.on&&(rank(n)>=1e3||k>1.7)&&(!f||b.has(n)||n.group=="hub")
     if(ok){const w=n.tag.textContent.length*6.6/2+4,x=n.x*k,y=(n.y+n.r)*k+15,r=[x-w,y-13,x+w,y+4];ok=!box.some(o=>r[0]<o[2]&&r[2]>o[0]&&r[1]<o[3]&&r[3]>o[1]);if(ok)box.push(r)}
     n.tag.style.display=ok?"":"none";if(ok){n.tag.setAttribute("x",n.x);n.tag.setAttribute("y",n.y+n.r+15/k);n.tag.setAttribute("font-size",12/k)}}
@@ -113,26 +116,26 @@ function apply(){
   const p=$("project").value,q=$("q").value.trim().toLowerCase().split(/\s+/).filter(Boolean)
   for(const n of nodes){n.hit=n.group!="hub"&&(!p||n.project==p)&&q.every(w=>n.text.includes(w));n.on=n.hit&&show[n.group]}
   for(const n of nodes)if(n.kind=="part")n.on=near.get(n.key).some(x=>x[0].on&&x[0].group!="hub")
-  for(const n of nodes)if(n.kind=="project")n.on=near.get(n.key).some(x=>x[0].on)
+  for(const n of nodes)if(n.kind=="project"||n.kind=="general")n.on=near.get(n.key).some(x=>x[0].on)
   for(const n of nodes)n.el.style.display=n.on?"":"none";for(const l of links)l.el.style.display=l.a.on&&l.b.on?"":"none"
   if(sel&&!sel.on)sel=null
   $("kinds").replaceChildren(...Object.entries(KINDS).map(([g,name])=>H("button",{"aria-pressed":show[g],onclick:()=>{show[g]=!show[g];apply();side()}},icon(g),`${name} ${nodes.filter(n=>n.hit&&n.group==g).length}`)))
   const v=nodes.filter(n=>n.on&&n.group!="hub").sort((a,b)=>(b.date||"").localeCompare(a.date||"")||b.key.localeCompare(a.key,undefined,{numeric:true}))
-  $("list").replaceChildren(H("table",{},H("thead",{},H("tr",{},...["Memory","Kind","Part","Date","Links"].map(t=>H("th",{},t)))),H("tbody",{},...v.map(n=>H("tr",{},H("td",{},H("button",{class:"plain",onclick:()=>pick(n)},n.title)),H("td",{},n.kind),H("td",{},n.part||""),H("td",{class:"n"},n.date||""),H("td",{class:"n"},String(near.get(n.key).filter(x=>x[1]!="PART_OF").length)))))))
+  $("list").replaceChildren(H("table",{},H("thead",{},H("tr",{},...["Memory","Kind","Part","Date","Links"].map(t=>H("th",{},t)))),H("tbody",{},...v.map(n=>H("tr",{},H("td",{},H("button",{class:"plain",onclick:()=>pick(n)},n.title)),H("td",{},n.kind),H("td",{},n.part||""),H("td",{class:"n"},n.date||""),H("td",{class:"n"},String(near.get(n.key).filter(x=>real(x[1])).length)))))))
   say(nodes.length?(v.length?"":"No memory matches this search and these filters."):"Nothing is saved yet. Memories appear here once a session saves one.");mark(sel);tags()
 }
 const say=t=>{$("msg").textContent=t;$("msg").hidden=!t}
 
 function side(){
   const n=sel,a=$("side");a.scrollTop=0
-  if(!n){const v=nodes.filter(x=>x.on&&x.group!="hub"),top=v.filter(x=>x.group=="lesson").sort((x,y)=>y.r-x.r).slice(0,8);a.replaceChildren(H("h2",{},`${v.length} memories`),H("p",{},"Click a mark to read it. Bigger marks have more links."),...(top.length?[H("h3",{},"Lessons with the most behind them"),H("ul",{},...top.map(row))]:[]));return}
+  if(!n){const v=nodes.filter(x=>x.on&&x.group!="hub"),list=(t,ms)=>ms.length?[H("h3",{},t),H("ul",{},...ms.map(row))]:[],top=v.filter(x=>x.group=="lesson").sort((x,y)=>y.r-x.r).slice(0,8);a.replaceChildren(H("h2",{},`${v.length} memories`),H("p",{},"Click a mark to read it. Bigger marks have more links. A dashed line means every project can recall that lesson."),...list("Core memories, always recalled",v.filter(x=>x.core)),...list("Lessons with the most behind them",top),...list("How you tend to react",v.filter(x=>x.kind=="trait")));return}
   const part=(t,x)=>x==null||x===""?[]:[H("h3",{},t),t=="You said"?H("blockquote",{},x):H("p",{},String(x))],out=[H("div",{class:"meta"},[n.kind,n.id,n.date,n.part,n.group=="hub"&&n.kind=="project"?null:n.project].filter(Boolean).join(" · ")),H("h2",{},n.title)]
-  if(n.what&&n.what!=n.title)out.push(H("p",{},n.what));out.push(...part("You said",n.said),...part("Lesson",n.lesson),...part("Question to ask",n.ask),...part("Score",n.score),...part("Status",n.status))
+  if(n.what&&n.what!=n.title)out.push(H("p",{},n.what));out.push(...part("You said",n.said),...part("Lesson",n.lesson),...part("Question to ask",n.ask),...part("Score",n.score),...part("No score given, read from your reply as",n.felt&&`${n.felt}/10: ${n.felt_why||""}`),...part("Core memory",n.core),...part("For other projects",n.general&&`${n.general} Holds when: ${n.when}`),...part("Stays in this project",n.only_here),...part("Status",n.status))
   const sets=new Map();for(const [m,type,back] of near.get(n.key)){if(type=="PART_OF"&&n.group!="hub")continue;const t=(WORDS[type]||[type.toLowerCase().replaceAll("_"," "),"Linked from"])[back];sets.has(t)||sets.set(t,[]);sets.get(t).push(m)}
   for(const [t,ms] of sets)out.push(H("h3",{},`${t} (${ms.length})`),H("ul",{},...ms.sort((x,y)=>(y.date||"").localeCompare(x.date||"")).map(row)))
   a.replaceChildren(...out)
 }
-const row=n=>H("li",{},icon(n.group),H("button",{class:"plain",onclick:()=>pick(n)},n.title))
+const row=n=>H("li",{},icon(n.group,n.core),H("button",{class:"plain",onclick:()=>pick(n)},n.title))
 
 $("map").onpointerdown=e=>grab(e,null);$("map").addEventListener("wheel",e=>{e.preventDefault();const r=$("map").getBoundingClientRect();zoom(Math.exp(-e.deltaY*(e.ctrlKey?.01:.0016)),e.clientX-r.left,e.clientY-r.top)},{passive:false})
 $("in").onclick=()=>zoom(1.4);$("out").onclick=()=>zoom(1/1.4);$("fit").onclick=fit;$("q").oninput=()=>{apply();fit();side()};$("project").onchange=()=>{apply();fit();side()};addEventListener("resize",fit);addEventListener("keydown",e=>{if(e.key=="Escape")pick(null)})

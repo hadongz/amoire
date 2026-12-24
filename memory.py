@@ -21,10 +21,13 @@ Write:
   memory.py chain ID                                  from one idea to the ideas it touches, two steps, with their questions
   memory.py add lesson  --tag T --what W [--link proven_by=ID]     what to do differently, learned from one case; an idea needs two
   memory.py add idea    --tag T --what "the general truth" --ask "question for the whole work" --source ours --link proven_by=ID (two cases, or the user said it)
+        idea, lesson and rule also need: --general "said without this project's words" --when "the sign in a job that it applies", or --only-here "why not elsewhere"
+  memory.py reach ID --general T --when W | --only-here WHY       change that later. Other projects see only the general ones, and only the text of --general
   gist: what failed or worked, without naming the part or the object, so a case is recognised in new surroundings.
         Same examples, three questions of different strictness: Hayes, Heit & Rotello 2014, doi 10.3389/fpsyg.2014.00529 (people, not agents)
   memory.py link ID REL TARGET                        REL: caused_by missed_by proven_by replaces about; between ideas: helps against
-                                                      TARGET: an ID, or check:NAME for a step that checks the work
+                                                      TARGET: an ID, or check:NAME for a step that checks the work. A fact or lesson may
+                                                      also rest (proven_by, about) on a verdict of another project, as project:ID
   memory.py rule ID approved|rejected|kept|reverted --said "the user's words"     (kept/reverted: what happened)
   memory.py used ID PART                              a rule was really applied on this part
 Guess before the user judges, so a surprise shows what the memory lacks (committing first beats guessing afterwards: Brod et al. 2022, doi 10.3758/s13423-022-02124-x, people, not agents):
@@ -34,10 +37,13 @@ Guess before the user judges, so a surprise shows what the memory lacks (committ
 Tidy up after each part. Nothing is deleted, and nothing changes without the user's yes:
   memory.py sleep                                     report only: look-alikes, lessons with no idea, memories that led us wrong
   memory.py link eNNN misled_by ID                    we followed ID and this went wrong: the only good reason to retire it
+  memory.py link eNNN helped_by ID                    we followed ID and the user liked the result. Both move the lesson's place in recall, a little each time
+  memory.py core ID --said "the user's words" [--off]     always shown, whatever the job. Only the user decides, at most 5 per project
   memory.py retire ID --said "the user's words" [--into ID]     hide it from every lookup; --into: a true duplicate, its links move to the one kept
   memory.py restore ID --said "the user's words"      undo
         Age or lack of use is no reason: that did worse than deleting nothing, retiring what led to bad results did better (Xiong et al., arXiv 2505.16067, agents, strict judge).
-        Don't merge different lessons into a neat few: 12 rules gave +2.9 points, all 191 gave +9.5 (IBM, arXiv 2611.26361)
+        Don't merge different lessons into a neat few: 12 rules gave +2.9 points, all 191 gave +9.5, on a strong model; a weak one did best with about 29 picked ones (IBM, arXiv 2611.26361).
+        So keep every lesson, show the few that fit.
 Look after it:
   memory.py check     every record complete, no broken link, no committed verdict altered (exit 1 on a problem)
   memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; idle rules
@@ -47,11 +53,11 @@ Look after it:
 Ask the graph:
   memory.py ask "MATCH (l:Lesson)-[:PROVEN_BY]->(v:Verdict) RETURN l.title, count(v) AS n ORDER BY n DESC"     Cypher, read only, all projects
                       (:Record:Lesson|Verdict|Fact {id, project, kind, title, what, said, date, part, areas, ...}), (:Project {name}), (:Part {name, project})
-                      PART_OF PROVEN_BY ABOUT HELPS AGAINST REPLACES CAUSED_BY MISSED_BY MISLED_BY
+                      PART_OF PROVEN_BY ABOUT HELPS AGAINST REPLACES CAUSED_BY MISSED_BY HELPED_BY MISLED_BY
   The map: python3 app.py
 
 Common options for add: --for AREA,AREA (any words, "all" if left out; a project can fix its list)  --part V  --cue C (repeat)  --date YYYY-MM-DD  --lesson L
-  --link REL=TARGET (repeat)  --sample PATH  --score N  --fails N  --changes N
+  --link REL=TARGET (repeat)  --sample PATH  --score N (the user's own number)  --felt N --felt-why W (no number: our reading of the reply)  --fails N  --changes N
 Truth: the graph in data/graph. After every save data/projects/NAME.jsonl is written as a plain copy, with one a day in data/backup.
 Settings, if you want them: data/settings.json, see README.md.
 Design: cues, tags and content, looked up in steps: "Memory is Reconstructed, Not Retrieved", ICLR 2026, openreview YPoHy6lgKP.
@@ -68,7 +74,7 @@ except FileNotFoundError: SETTINGS = {}
 except ValueError as e: sys.exit(f"{STORE.parent / 'settings.json'} is not valid JSON: {e}")
 MIRROR = {n: Path(s["copy"]).expanduser() for n, s in SETTINGS.items() if s.get("copy")}  # one more copy after every save, so that project's git backs it up
 SHARED = "shared"
-KINDS = {"idea": "i", "event": "e", "fact": "f", "rule": "r", "lesson": "l"}
+KINDS = {"idea": "i", "event": "e", "fact": "f", "rule": "r", "lesson": "l", "trait": "t"}  # a trait: how the user tends to react to work
 TYPES = ["verdict", "fault", "review", "test", "score"]  # and "prediction", written only by predict
 LESSONS = {"idea", "lesson", "rule"}  # what to do differently; every other kind is something that happened or is true
 AREAS = {n: s["areas"] for n, s in SETTINGS.items() if s.get("areas")}  # a project not named here may use any words
@@ -76,8 +82,17 @@ CALLED = {n: s["part"] for n, s in SETTINGS.items() if s.get("part")}  # what a 
 SOURCES = ["user", "limit", "paper", "measured", "ours", "guess"]
 OUTCOMES = ["approved", "liked", "rejected", "open", "edited"]
 STATUS = ["waiting", "approved", "rejected", "kept", "reverted"]
-RELS = {"caused_by": "caused", "missed_by": "missed", "proven_by": "proves", "replaces": "replaced by", "about": "see also", "helps": "helped by", "against": "pulls against", "misled_by": "misled"}
+RELS = {"caused_by": "caused", "missed_by": "missed", "proven_by": "proves", "replaces": "replaced by", "about": "see also", "helped_by": "helped", "helps": "helped by", "against": "pulls against", "misled_by": "misled"}
+NO_MARK = "did the user give a number? Then {0}. If not, read their reply and give {1} from 0 to 10, with {2}: the words it rests on (delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts over 1 to 3). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
+REACH = ("does it hold outside this project? Test it: say it without this project's words. Would it still change a step in a different kind of work? "
+         "If yes: {0}, the lesson said that way, and {1}, the sign in a job that it applies. If no, or you can't name such a job: {2}, the reason")
+FAR = re.compile(r"[\w.-]+:[eifrl]\d+")  # a record of another project, as project:id
+EVIDENCE = {"proven_by", "about"}  # what a fact or lesson rests on; it may be a verdict of another project
+MIN_WORDS = 2  # guess: a lesson from another project shows only when at least this many words of the job match it
 ALIKE = 0.6  # guess: share of the shorter record's longer words that the other one also has, for sleep to show a pair
+MAX_CORE = 5  # guess: per project. Core memories are always shown, and a weak model does worse with much than with a little (IBM, arXiv 2611.26361)
+CORE_HINT = 0.2  # guess: from this strength on, ask the user whether it is a core memory. 0.15 would have asked for 16 of 73 past verdicts
+EXPECT = 5  # guess: without a sealed guess, we expected the average of this many earlier scores; at least 3
 IDLE_PARTS = 2  # guess: a rule unused on this many later parts is shown to the user, never deleted
 
 
@@ -109,6 +124,58 @@ def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True); tmp = path.with_suffix(".tmp"); tmp.write_text(text, encoding="utf-8"); tmp.replace(path)
 
 
+# ---- what a verdict felt like, and what a lesson was worth. Strength decides what gets attention, results decide what gets trusted ----
+
+def mark(r):
+    """The user's own score, else our reading of their reply (felt). Kept apart in the record, so a reading never passes as their number."""
+    return r["score"] if r.get("score") is not None else r.get("felt")
+
+
+def strengths(recs):
+    """{verdict id: 0 to 1}: how good or bad it was, times how unexpected. Expected is the sealed guess once revealed, else the average of the last scores."""
+    guess = {to: p["guess"]["score"] for p in recs if p.get("type") == "prediction" and p.get("status") == "revealed" for rel, to in p.get("links", []) if rel == "about"}; past, out = [], {}
+    for r in recs:
+        if r.get("type") != "verdict" or mark(r) is None: continue
+        want = guess.get(r["id"], sum(past[-EXPECT:]) / len(past[-EXPECT:]) if len(past) >= 3 else None)
+        if want is not None: out[r["id"]] = abs(mark(r) - 5) / 5 * abs(mark(r) - want) / 10
+        past.append(mark(r))
+    return out
+
+
+def results(recs):
+    """{lesson id: (times it helped, times it misled)}, from the links the verdicts carry."""
+    out = collections.defaultdict(lambda: [0, 0])
+    for r in recs:
+        for rel, to in r.get("links", []):
+            if rel in ("helped_by", "misled_by"): out[to][rel == "misled_by"] += 1
+    return {i: tuple(n) for i, n in out.items()}
+
+
+def won(every):
+    """results() over all projects ({name: records}), by project:id: a lesson can prove itself anywhere."""
+    out = collections.defaultdict(lambda: [0, 0])
+    for name, recs in every.items():
+        for i, n in results(recs).items():
+            for k in (0, 1): out[i if ":" in i else f"{name}:{i}"][k] += n[k]
+    return {i: tuple(n) for i, n in out.items()}
+
+
+def reach(r, name, recs, general=None, when=None, only_here=None):
+    """Write down whether a lesson holds elsewhere. Raises when that was not thought through."""
+    general, when, only_here = (str(x or "").strip() or None for x in (general, when, only_here))
+    if bool(general) == bool(only_here) or bool(general) != bool(when): raise ValueError("not saved: " + REACH.format("general", "when", "only_here"))
+    own = {name, *(x["part"] for x in recs if x.get("part") and len(x["part"]) > 3)}
+    named = [w for w in sorted(own) if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", f"{general} {when}", re.I)] if general else []
+    if named or general and re.search(r"\b[eifrl]\d{3}\b", f"{general} {when}"): raise ValueError(f"not saved: general still speaks of this project ({', '.join(named) or 'a record id'}). Say it so that a stranger to it understands, or give only_here")
+    for k in ("general", "when", "only_here"): r.pop(k, None)
+    r.update({k: v for k, v in (("general", general), ("when", when), ("only_here", only_here)) if v})
+
+
+def trust(n):
+    """What a lesson's results do to its place: 1 without any, between 0.5 and 1.5. The + 2 keeps one verdict from deciding (1.17 or 0.83): a good result doesn't prove the lesson caused it."""
+    good, bad = n; return 1 + .5 * (good - bad) / (good + bad + 2)
+
+
 # ---- the graph: every program opens it for a moment. Many may read at once; writers wait for each other in change() ----
 
 RENAME = {"for": "areas", "tag": "title"}  # easier names in Cypher
@@ -135,7 +202,8 @@ def connect(read=True, store=None):
             time.sleep(.1)
     if not read:
         for q in ("CREATE CONSTRAINT record_key IF NOT EXISTS FOR (n:Record) REQUIRE n.key IS UNIQUE",
-                  "CREATE FULLTEXT INDEX words IF NOT EXISTS FOR (n:Record) ON EACH [" + ", ".join("n." + w for w in WORDS) + "] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}"): c.execute(q)
+                  "CREATE FULLTEXT INDEX words IF NOT EXISTS FOR (n:Record) ON EACH [" + ", ".join("n." + w for w in WORDS) + "] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}",
+                  "CREATE FULLTEXT INDEX general IF NOT EXISTS FOR (n:Record) ON EACH [n.general, n.when] OPTIONS {indexConfig: {`fulltext.analyzer`: 'english'}}"): c.execute(q)
     return c
 
 
@@ -159,7 +227,7 @@ def node(name, pos, r):
 
 def get(c, name):
     links = collections.defaultdict(list)
-    for x in rows(c, "MATCH (a:Record {project: $p})-[l]->(b) WHERE type(l) <> 'PART_OF' RETURN a.id AS a, toLower(type(l)) AS rel, coalesce(b.id, b.key) AS b ORDER BY l.pos", p=name): links[x["a"]].append([x["rel"], x["b"]])
+    for x in rows(c, "MATCH (a:Record {project: $p})-[l]->(b) WHERE type(l) <> 'PART_OF' RETURN a.id AS a, toLower(type(l)) AS rel, CASE WHEN b.project = $p THEN b.id ELSE b.key END AS b ORDER BY l.pos", p=name): links[x["a"]].append([x["rel"], x["b"]])
     out = []
     for n in (x["n"] for x in rows(c, "MATCH (n:Record {project: $p}) RETURN properties(n) AS n ORDER BY n.pos", p=name)):
         out.append({k: links[n["id"]] if k == "links" else json.loads(n[RENAME.get(k, k)]) if k in n["nested"] else n[RENAME.get(k, k)] for k in n["fields"]})
@@ -180,6 +248,7 @@ def put(c, name, old, recs):
     c.execute("UNWIND $keys AS k MATCH (n:Record {key: k}), (o) WHERE (o:Part AND o.key = 'part:' + n.project + '/' + n.part) OR (n.part IS NULL AND o:Project AND o.name = n.project) CREATE (n)-[:PART_OF]->(o)", {"keys": keys})
     links = [{"a": f"{name}:{r['id']}", "rel": rel.upper(), "b": to if ":" in to else f"{name}:{to}", "pos": p} for _, r in new for p, (rel, to) in enumerate(r.get("links", []))]
     c.execute("UNWIND $l AS l WITH l WHERE l.b STARTS WITH 'check:' MERGE (k:Check {key: l.b})", {"l": links})
+    c.execute("UNWIND $l AS l WITH l WHERE NOT l.b STARTS WITH 'check:' AND NOT l.b STARTS WITH $own MERGE (:Record {key: l.b})", {"l": links, "own": f"{name}:"})  # in another project, maybe not loaded yet (rebuild)
     c.execute("UNWIND $l AS l MATCH (a:Record {key: l.a}), (b:Record|Check {key: l.b}) CREATE (a)-[x:$(l.rel)]->(b) SET x.pos = l.pos", {"l": links})
     c.execute("MATCH (v:Part {project: $n}) WHERE NOT EXISTS { (:Record)-[:PART_OF]->(v) } DETACH DELETE v", {"n": name})
 
@@ -188,6 +257,14 @@ def load(name):
     if not STORE.exists(): return []
     c = connect()
     try: return get(c, name)
+    finally: c.close()
+
+
+def load_all():
+    """{name: records} of every project, in one opening."""
+    if not STORE.exists(): return {}
+    c = connect()
+    try: return {r["n"]: get(c, r["n"]) for r in rows(c, "MATCH (p:Project) WHERE EXISTS { (:Record {project: p.name}) } RETURN p.name AS n ORDER BY n")}
     finally: c.close()
 
 
@@ -268,8 +345,9 @@ def ask(question):
     import relate
     c = connect(read=False, store=":memory:")
     try:
-        for name in names():
-            recs = shown(load(name)); have = {r["id"] for r in recs}
+        every = {n: shown(rs) for n, rs in load_all().items()}; far = {f"{n}:{r['id']}" for n, rs in every.items() for r in rs}
+        for name, recs in every.items():
+            have = far | {r["id"] for r in recs}
             put(c, name, [], [{**r, "links": [l for l in r.get("links", []) if l[1] in have]} for r in recs])
         c.execute("MATCH (n:Record) REMOVE n.pos, n.fields, n.nested")
         return rows(c, question)
@@ -289,6 +367,7 @@ def problems(recs, name=None):
         i, k = r.get("id"), r.get("kind")
         def need(ok, msg):
             if not ok: bad.append(f"{i}: {msg}")
+        if r is recs[-1]: need(sum(bool(x.get("core")) for x in awake.values()) <= MAX_CORE, f"over {MAX_CORE} core memories: if everything is core, nothing is. Ask the user which one gives way (core ID --off)")
         need(k in KINDS, f"kind must be one of {list(KINDS)}")
         for f in ("tag", "what", "date"): need(r.get(f), f"no {f}")
         need(len(r.get("tag", "").split()) <= 8, "tag over 8 words")
@@ -307,13 +386,24 @@ def problems(recs, name=None):
         if k == "idea":
             need(r.get("ask"), "an idea needs a question to ask of the whole work")
             need(r.get("retired") or r.get("source") == "user" or len(cases(r, awake)) >= 2, "an idea needs two cases, or the user said it: one incident is not general")
+        for f in ("score", "felt"): need(r.get(f) is None or type(r[f]) in (int, float) and 0 <= r[f] <= 10, f"{f} must be from 0 to 10")
+        need(r.get("felt") is None or r.get("score") is None and r.get("felt_why"), "felt is our reading of a reply without a score, and needs felt_why: the words it rests on")
+        need(not r.get("general") or r.get("when") and not r.get("only_here"), "general needs when, and excludes only_here")
+        if k == "trait": need(r.get("said") or len(set(r.get("seen", []))) >= 2, "a trait needs two verdicts it was seen in, or the user said it: one reaction is not a habit")
         if k == "rule": need(r.get("test") and r.get("status") in STATUS, f"a rule needs a test and a status {STATUS}")
         for rel, to in r.get("links", []):
             if rel in ("helps", "against"): need(k == "idea" and to.startswith("i"), f"'{rel}' joins two ideas")
             need(rel in RELS, f"unknown link '{rel}'")
-            if rel == "misled_by": need(k == "event" and to[0] in "ifr", "'misled_by' goes from an event to the idea, fact or rule that was followed")
-            need(to in have or re.fullmatch(r"check:[a-z-]+", to), f"link to nothing: {to}")
+            if rel in ("misled_by", "helped_by"): need(k == "event" and to.split(":")[-1][0] in "ifrl", f"'{rel}' goes from an event to the idea, lesson, fact or rule that was followed")
+            far = FAR.fullmatch(to) and (rel in ("helped_by", "misled_by") or rel in EVIDENCE and k in ("fact", "lesson") and to.split(":")[1][0] == "e")
+            need(to in have or re.fullmatch(r"check:[a-z-]+", to) or far, f"link to nothing: {to}")
     return bad
+
+
+def verdict(i):
+    """Raises unless i, as project:id, is a verdict lookups may show. Call it before a save: only the other project knows, and a save holds the graph."""
+    if not FAR.fullmatch(i) or not any(r["id"] == i.split(":")[1] and r.get("type") == "verdict" for r in shown(load(i.split(":")[0]))):
+        raise ValueError(f"no verdict {i}. From another project only a verdict can be named, as project:id")
 
 
 def cases(r, by):
@@ -358,7 +448,7 @@ def chain(recs, i):
 def live(recs):
     """What lookups see: retired records are hidden, with the links to them. They stay in the file, and `get` still opens them."""
     off = {r["id"] for r in recs if r.get("retired")}
-    off |= {to for r in recs if r["id"] not in off for rel, to in r.get("links", []) if rel == "replaces" and to[0] in "fl"}  # an outdated fact or lesson
+    off |= {to for r in recs if r["id"] not in off for rel, to in r.get("links", []) if rel == "replaces" and to[0] in "flt"}  # an outdated fact, lesson or trait
     return [{**r, "links": [l for l in r["links"] if l[1] not in off]} if r.get("links") else r for r in recs if r.get("id") not in off] if off else recs
 
 
@@ -403,7 +493,7 @@ def sleep(recs):
     wrong = collections.defaultdict(list)
     for r in recs:
         for rel, to in r.get("links", []):
-            if rel == "misled_by": wrong[to].append(r["id"])
+            if rel == "misled_by" and to in by: wrong[to].append(r["id"])
         if r.get("status") == "reverted": wrong[r["id"]].append("reverted by the user")
     for i, why in wrong.items(): print(f"- {i} {by[i]['tag']}: {', '.join(why)}")
     if not wrong: print("none recorded")
@@ -435,6 +525,9 @@ def surprises(recs, area=None):
     return out
 
 
+def hint(i, s): return f"{i} was strong and unexpected ({s:.2f}). Ask the user whether it is a core memory; if yes: python3 {Path(__file__).resolve()} core {i} --said \"their words\""
+
+
 def reveal(p, recs):
     by = {r["id"]: r for r in recs}; o = outcome(p, recs); g = p["guess"]; sure = {c["idea"]: c for c in g["complaints"]}
     print(f"{p['id']} {p['what']}\n  score: guessed {g['score']:g}, user {'gave none' if o['score'] is None else format(o['score'], 'g')}" + (f" ('same as last time' would say {o['last']:g})" if o["last"] is not None else ""))
@@ -442,6 +535,7 @@ def reveal(p, recs):
         for i in o[k]: print(f"  {name}: {i} {by[i]['tag']}: {sure[i]['what']} ({sure[i]['sure']:g} % sure)")
     for i in o["surprise"]: print(f"  SURPRISE: {i} {by[i]['tag']}. " + ("Seen once: a maybe, not a rule." if len(surprises(recs)[i]) < 2 else f"Surprised us {len(surprises(recs)[i])}x: a blind spot, tell the user."))
     if g.get("why"): print(f"  why: {g['why']}")
+    s = strengths(recs); print("\n".join(hint(to, s.get(to, 0)) for rel, to in p.get("links", []) if rel == "about" and s.get(to, 0) >= CORE_HINT and not by[to].get("core")))
 
 
 def altered(name, recs):
@@ -459,8 +553,10 @@ def line(r):
 
 def show(r, recs):
     print(line(r))
-    for f in ("date", "what", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
+    for f in ("date", "what", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "felt", "felt_why", "seen", "core", "general", "when", "only_here", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
         if r.get(f) not in (None, "", []): print(f"    {f}: {r[f]}")
+    n = results(recs).get(r["id"])
+    if n: print(f"    results: helped {n[0]}, misled {n[1]}")
     by = {x["id"]: x for x in recs}
     for rel, to in r.get("links", []): print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
     for x in recs:
@@ -479,6 +575,8 @@ def brief(recs, a):
     mine = pick(recs, argparse.Namespace(area=a.area))
     live = [r for r in mine if r["kind"] == "rule" and r["status"] in ("approved", "kept")]
     print(f"# Memory for {a.area or 'every area'}" + (f", {a.part}" if a.part else ""))
+    core = [r for r in recs if r.get("core")]
+    if core: print("\n## Core memories: they hold for every job"); [print(f"- {r['id']} {r['what']}" + (f" User: {r['said']}" if r.get("said") else "") + (f" Lesson: {r['lesson']}" if r.get("lesson") else "")) for r in core]
     print("\n## General ideas: ask each question of the whole work, start to end"); ideas(recs, a.area)
     single = [r for r in mine if r["kind"] == "lesson"]
     if single: print("\n## Lessons from single cases"); [print(f"- {r['id']} {r['what']}") for r in single]
@@ -535,9 +633,20 @@ def search(name, words, keep):
     if not words or not STORE.exists(): return []
     c = connect()
     try: return rows(c, """CALL db.index.fulltext.queryNodes('words', $q) YIELD node AS n, score WHERE n.project = $p AND n.id IN $keep
-        OPTIONAL MATCH (n)-[x]-(l:Lesson) WHERE type(x) <> 'PART_OF' AND l.id IN $keep
+        OPTIONAL MATCH (n)-[x]-(l:Lesson) WHERE l.project = $p AND NOT type(x) IN ['PART_OF', 'MISLED_BY'] AND l.id IN $keep
         WITH n, score, collect(DISTINCT l.id) AS near RETURN n.id AS id, n.group AS group, near ORDER BY score DESC, n.pos DESC""", q=words, p=name, keep=list(keep))
     finally: c.close()
+
+
+def elsewhere(name, words, every):
+    """[(project, record)], best first: general lessons of the other projects that at least MIN_WORDS words of this job match, moved by their results."""
+    words = sorted({w.lower() for w in re.findall(r"\w+", words)}); keep = {f"{n}:{r['id']}": (n, r) for n, rs in every.items() if n not in (name, SHARED) for r in shown(rs) if r.get("general")}
+    if not words or not keep: return []
+    c = connect()
+    try: hits = rows(c, """UNWIND $w AS w CALL (w) { CALL db.index.fulltext.queryNodes('general', '"' + w + '"') YIELD node, score RETURN node.key AS key, score }
+        WITH key, count(*) AS n, sum(score) AS s WHERE key IN $keep AND n >= $min RETURN key, s ORDER BY s DESC, key""", w=words, keep=list(keep), min=MIN_WORDS)
+    finally: c.close()
+    n = won(every); return [keep[h["key"]] for h in sorted(hits, key=lambda h: -h["s"] * trust(n.get(h["key"], (0, 0))))]
 
 
 def find(name, recs, q):
@@ -559,9 +668,13 @@ def main():
     for f in ("said", "lesson", "test", "where", "sample", "date"): a.add_argument("--" + f)
     a.add_argument("--type", choices=TYPES); a.add_argument("--outcome", choices=OUTCOMES); a.add_argument("--source", choices=SOURCES)
     a.add_argument("--cue", action="append", default=[]); a.add_argument("--link", action="append", default=[])
-    a.add_argument("--score", type=float); a.add_argument("--fails", type=int); a.add_argument("--changes", type=int)
+    a.add_argument("--score", type=float); a.add_argument("--felt", type=float); a.add_argument("--felt-why"); a.add_argument("--fails", type=int); a.add_argument("--changes", type=int)
     l = s.add_parser("link"); l.add_argument("id"); l.add_argument("rel", choices=RELS); l.add_argument("to")
     r = s.add_parser("rule"); r.add_argument("id"); r.add_argument("status", choices=STATUS[1:]); r.add_argument("--said", required=True)
+    for x in (a, s.add_parser("reach")):
+        if x is not a: x.add_argument("id")
+        x.add_argument("--general"); x.add_argument("--when"); x.add_argument("--only-here")
+    x = s.add_parser("core"); x.add_argument("id"); x.add_argument("--said", required=True); x.add_argument("--off", action="store_true")
     u = s.add_parser("used"); u.add_argument("id"); u.add_argument("part")
     s.add_parser("chain").add_argument("id")
     for c in ("check", "stats", "adopt", "mirror"): s.add_parser(c)
@@ -586,6 +699,10 @@ def main():
         if known: p.error("--for is required here")
         o.area = "all"
     def save(fn): return change(name, fn)
+    def far(rel, to):
+        if rel in EVIDENCE and ":" in to and not to.startswith("check:"):
+            try: verdict(to)
+            except ValueError as e: sys.exit(f"not saved: {e}")
     raw = load(name); recs = veil(raw if o.cmd == "get" else live(raw))
 
     def one(rs, i):
@@ -612,9 +729,14 @@ def main():
         bad = problems(raw, name) + altered(name, raw) + differs(name, raw); print("\n".join(bad) or f"ok: {len(recs)} records"); sys.exit(bool(bad))
     elif o.cmd == "add":
         d = {"id": None, "kind": o.kind, "type": o.type, "date": o.date or datetime.date.today().isoformat(), "part": o.part, "for": o.area.split(","), "cues": o.cue,
-             "tag": o.tag, "what": o.what, "ask": o.ask, "gist": o.gist, "case": o.case, "said": o.said, "outcome": o.outcome, "lesson": o.lesson, "score": o.score, "fails": o.fails, "changes": o.changes, "test": o.test, "where": o.where,
+             "tag": o.tag, "what": o.what, "ask": o.ask, "gist": o.gist, "case": o.case, "said": o.said, "outcome": o.outcome, "lesson": o.lesson, "score": o.score, "felt": o.felt, "felt_why": o.felt_why, "fails": o.fails, "changes": o.changes, "test": o.test, "where": o.where,
              "sample": o.sample, "source": o.source or ("user" if o.type in ("verdict", "score") else "measured" if o.kind == "event" else "ours" if o.kind == "lesson" else None),
              "status": "waiting" if o.kind == "rule" else None, "links": [x.split("=", 1) if "=" in x else sys.exit("--link REL=TARGET") for x in o.link]}
+        for l in d["links"]: far(*l)
+        if o.kind == "trait": sys.exit("a trait is saved with the remember tool (kind trait), always for all projects")
+        if o.type == "verdict" and o.score is None and o.felt is None and not o.felt_why: sys.exit("not saved: " + NO_MARK.format("--score", "--felt", "--felt-why"))
+        try: o.kind not in LESSONS or name == SHARED or reach(d, name, raw, o.general, o.when, o.only_here)
+        except ValueError as e: sys.exit(str(e))
         plain = o.idea == ["none"]
         if o.type in ("verdict", "fault") and (not o.idea or plain and (o.type == "fault" or o.outcome not in ("approved", "liked"))):
             sys.exit("not saved: which general idea is this? Run: memory.py feedback \"their words\", then add --idea ID (\"none\" only for plain approval)")
@@ -626,7 +748,8 @@ def main():
                 if one(rs, i)["kind"] != "idea": sys.exit(f"{i} is not an idea")
                 one(rs, i).setdefault("links", []).append(["proven_by", d["id"]])
             return d["id"]
-        print(save(new))
+        print(n := save(new)); s = strengths(load(name)).get(n, 0)
+        if s >= CORE_HINT: print(hint(n, s))
         for i in [] if plain else o.idea: print(); chain(live(load(name)), i)
     elif o.cmd == "sleep": sleep(recs)
     elif o.cmd == "retire": save(lambda rs: retire(rs, one(rs, o.id), one(rs, o.into) if o.into else None, o.said))
@@ -650,7 +773,22 @@ def main():
                 x.setdefault("links", []).append(["about", i])
             x["status"] = "revealed"
         save(f); now = live(load(name)); reveal(one(now, o.id), now)
-    elif o.cmd == "link": save(lambda rs: one(rs, o.id).setdefault("links", []).append([o.rel, o.to]))
+    elif o.cmd == "link": far(o.rel, o.to); save(lambda rs: one(rs, o.id).setdefault("links", []).append([o.rel, o.to]))
+    elif o.cmd == "reach":
+        def f(rs):
+            x = one(rs, o.id)
+            if x["kind"] not in LESSONS: sys.exit(f"{o.id} is not an idea, lesson or rule")
+            try: reach(x, name, rs, o.general, o.when, o.only_here)
+            except ValueError as e: sys.exit(str(e))
+        save(f)
+    elif o.cmd == "core":
+        def f(rs):
+            x = one(rs, o.id)
+            if x.get("retired") or x.get("type") == "prediction": sys.exit(f"{o.id} can't be a core memory")
+            if o.off: x.pop("core", None) or sys.exit(f"{o.id} is not a core memory")
+            else: x["core"] = f"{datetime.date.today()}: {o.said}"
+            x.setdefault("decided", []).append(f"{datetime.date.today()} {'no longer core' if o.off else 'core'}: {o.said}")
+        save(f)
     elif o.cmd == "used":
         def f(rs):
             x = one(rs, o.id); x["used"] = sorted(set(x.get("used", []) + [o.part]))

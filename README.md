@@ -4,6 +4,8 @@ A memory for AI coding agents. What you said about their work, the lessons from 
 
 - **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned.
 - **remember**: the agent saves your verdict in your exact words, a fact, or a lesson, and links them to each other.
+- **Results count**: a lesson that helped moves up, one that misled moves down, for every model alike, whoever wrote it.
+- **Core memories**: the few moments you choose to keep in view for every job.
 - **A map** of everything it knows, in your browser.
 - **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
 
@@ -51,6 +53,11 @@ A project is recognised by the name of its git repository. Two repositories with
 ## How it works
 - The memory is a graph in [Relate](https://pypi.org/project/relate-db/), in `data/graph`. No server: each save or lookup opens it for a moment. Many can read at once, writers wait for each other.
 - `recall` finds what happened before with full-text search, then follows the links to the lessons it taught, because a lesson rarely uses the words of the job.
+- You gave no score? The agent reads your reply and saves its own reading, marked as such, never as your number.
+- How strong a moment was = how good or bad it was × how unexpected. It only decides what gets attention: strong ones are suggested to you as a core memory (`memory.py core`), at most 5 per project. Whether a lesson is trusted depends on its results.
+- How you tend to react to work is kept for all projects, once two verdicts show it or you said it.
+- Projects stay apart, except for lessons marked general. Whoever saves a lesson must decide: say it without the project's words, with *when* it applies, or give the reason it stays. Other projects see only that general text, at most 2 per `recall`, and only when at least two words of the job match. A verdict anywhere can mark them as helped or misled. On the map, dashed lines join them to one mark, "General lessons": available everywhere, not used everywhere.
+- A fact or lesson may rest on a verdict from another project, written `project:id`. The map draws that link; `recall` in the other project does not follow it.
 - A save counts only after it is read back the same. Your verdicts can't be altered or removed by a save.
 - After each save a plain copy is written to `data/projects`, and one a day is kept in `data/backup`. If the graph ever breaks: `python3 memory.py rebuild`.
 - **`data/` is your memory.** Git ignores it. Back it up yourself, and don't share it.
