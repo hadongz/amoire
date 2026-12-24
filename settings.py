@@ -26,6 +26,9 @@ RELS = {"caused_by": "caused", "missed_by": "missed", "proven_by": "proves", "re
 NO_MARK = "did the user give a number? Then {0}. If not, read their reply and give {1} from 0 to 10, with {2}: the words it rests on (delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts over 1 to 3). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
 NOW = ("fixed", "not there", "stays")  # what became of an expected complaint before the work was shown
 CHECKED = ("not saved: {0}. A fault you expect and still show costs the user a round. Look for each complaint in the work first, and fix what you can. Then give for each: now, one of " + ", ".join(NOW) + ", and checked, what you looked at and saw (for stays: why it can't be fixed now)")
+LIKELY = 40  # guess, resting on 3 past cases: from this many percent on, an expected complaint may not just stay in the work
+ASK = ("not saved: you are {1:g}% sure of '{0}', and it stays. From " + str(LIKELY) + "% on, the user is asked before they get the whole work. Fix it, or show them only that spot, as the smallest version they can judge (that needs no guess). "
+       "Save what they say with remember, under the same part, then give the id of that verdict as asked. It must be newer than your last guess on this part, not the answer to a guess, and not a rejection")
 SETTLE = ("not saved: these older records are close to this one. Put each under {0} (outdated; carry over what still holds, for it is no longer shown), {1} (wrong only on this point; it stays, with a note) "
           "or {2} (both hold):")
 REACH = ("does it hold outside this project? Test it: say it without this project's words. Would it still change a step in a different kind of work? "
@@ -39,8 +42,7 @@ CLOSE = 0.15  # share of rare words from which an older record counts as close t
 LINKED = 0.05  # the same for two facts that rest on the same record: they can be about one thing and hardly share a word
 MAX_CLOSE = 3  # guess: more is a reading list, not a question
 CORE_FROM = 0.2  # guess: from this strength on, a verdict that taught something becomes a core memory by itself. 0.15 would have let in 16 of 73 past verdicts, before asking what they taught
-EXPECT = 5  # guess: without a sealed guess, we expected the average of this many earlier scores; at least 3
-IDLE_PARTS = 2  # guess: a rule unused on this many later parts is shown to the user, never deleted
+EXPECT = 5  # guess: what we expected is the average of this many earlier scores; at least 3
 
 
 def project(folder):

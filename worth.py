@@ -10,11 +10,11 @@ def mark(r):
 
 
 def strengths(recs):
-    """{verdict id: 0 to 1}: how good or bad it was, times how unexpected. Expected is the sealed guess once revealed, else the average of the last scores."""
-    guess = {to: p["guess"]["score"] for p in recs if p.get("type") == "prediction" and p.get("status") == "revealed" for rel, to in p.get("links", []) if rel == "about"}; past, out = [], {}
+    """{verdict id: 0 to 1}: how good or bad it was, times how unexpected. Expected is the average of the last marks, once there are 3."""
+    past, out = [], {}
     for r in recs:
         if r.get("type") != "verdict" or mark(r) is None: continue
-        want = guess.get(r["id"], sum(past[-settings.EXPECT:]) / len(past[-settings.EXPECT:]) if len(past) >= 3 else None)
+        want = sum(past[-settings.EXPECT:]) / len(past[-settings.EXPECT:]) if len(past) >= 3 else None
         if want is not None: out[r["id"]] = abs(mark(r) - 5) / 5 * abs(mark(r) - want) / 10
         past.append(mark(r))
     return out
@@ -50,8 +50,7 @@ def outcome(p, recs):
     told = {c["idea"]: c for c in p["guess"]["complaints"]}
     real = next((v["score"] for v in reversed(ver) if v.get("score") is not None), None)
     read = next((v["felt"] for v in reversed(ver) if v.get("felt") is not None), None) if real is None else None  # our reading of the reply, never passed on as the user's number
-    old = [r["score"] for r in recs[:recs.index(p)] if r.get("type") in ("verdict", "score") and r.get("score") is not None and set(r["for"]) & {*p["for"], "all"}]
-    return {"score": real, "read": read, "last": old[-1] if old else None, "hit": sorted(said & set(told)), "surprise": sorted(said - set(told)), "false": sorted(set(told) - said)}
+    return {"score": real, "read": read, "hit": sorted(said & set(told)), "surprise": sorted(said - set(told)), "false": sorted(set(told) - said)}
 
 
 def surprises(recs, area=None):

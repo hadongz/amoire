@@ -74,7 +74,7 @@ def sleep(recs):
 
 def reveal(p, recs):
     by = {r["id"]: r for r in recs}; o = worth.outcome(p, recs); g = p["guess"]
-    print(f"{p['id']} {p['what']}\n  score: guessed {g['score']:g}, user {'gave none' if o['score'] is None else format(o['score'], 'g')}" + (f", read from their reply as about {o['read']:g}" if o["read"] is not None else "") + (f" ('same as last time' would say {o['last']:g})" if o["last"] is not None else ""))
+    print(f"{p['id']} {p['what']}\n  score: the user gave {'none' if o['score'] is None else format(o['score'], 'g')}" + (f", read from their reply as about {o['read']:g}" if o["read"] is not None else ""))
     for k, name in (("hit", "expected"), ("false", "guessed, not raised")):
         for c in g["complaints"]:
             if c["idea"] in o[k]: print(f"  {name}: {c['idea']} {by.get(c['idea'], OLD)['tag']}: {c['what']} ({c['sure']:g} % sure)" + (f"; you had it as {c['now']}: {c['checked']}" if c.get("now") else ""))
@@ -123,15 +123,6 @@ def parts(recs):
     return list(dict.fromkeys(r["part"] for r in sorted(recs, key=lambda r: r["date"]) if r.get("part")))
 
 
-def idle(recs):
-    vs = parts(recs); out = []
-    for r in recs:
-        if r["kind"] == "rule" and r["status"] in ("approved", "kept"):
-            last = max([vs.index(v) for v in r.get("used", []) + [r.get("part")] if v in vs], default=-1)
-            if len(vs) - 1 - last >= settings.IDLE_PARTS: out.append(r)
-    return out
-
-
 def stats(recs):
     print(f"{'part':14s} {'score':>12s} {'verdicts':>8s} {'rejected':>8s} {'reviews':>7s} {'found':>8s} {'missed':>9s} {'catch rate':>10s}")
     for v in parts(recs):
@@ -152,11 +143,6 @@ def stats(recs):
     seen = [(c["now"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"] if c.get("now")]
     if seen: print("complaints checked before showing: " + "; ".join(f"{k} {sum(a == k for a, _ in seen)}, {sum(h for a, h in seen if a == k)} of them raised all the same" for k in settings.NOW))
     user = lambda o: o["score"] if o["score"] is not None else "-" if o["read"] is None else "- (read as {:g})".format(o["read"])
-    for p, o in ps: print(f"  {p['id']} {p['part']} {p['what']}: guessed {p['guess']['score']:g}, user {user(o)}, last time {o['last'] if o['last'] is not None else '-'}; expected {len(o['hit'])}, surprises {len(o['surprise'])}, not raised {len(o['false'])}")
-    both = [(abs(p["guess"]["score"] - o["score"]), abs(o["last"] - o["score"])) for p, o in ps if None not in (o["score"], o["last"])]
-    if both: print(f"  average score error: ours {sum(a for a, _ in both) / len(both):.1f}, 'same as last time' {sum(b for _, b in both) / len(both):.1f} ({len(both)} scored). Ours must be the smaller one, or the memory isn't helping us predict.")
-    read = [(abs(p["guess"]["score"] - o["read"]), abs(o["last"] - o["read"])) for p, o in ps if None not in (o["read"], o["last"])]
-    if read: print(f"  the same by our own reading of the reply: ours {sum(a for a, _ in read) / len(read):.1f}, 'same as last time' {sum(b for _, b in read) / len(read):.1f} ({len(read)} read). A hint only: we made both the guess and the reading.")
+    for p, o in ps: print(f"  {p['id']} {p['part']} {p['what']}: user {user(o)}; expected {len(o['hit'])}, surprises {len(o['surprise'])}, not raised {len(o['false'])}")
     vs = [(r, collections.Counter(rel for rel, _ in {tuple(l) for l in r.get("links", [])}), len(r.get("unused", []))) for r in recs if r.get("type") == "verdict"]; good, bad = (sum(k[x] for _, k, _ in vs) for x in ("helped_by", "misled_by"))
     print(f"lessons accounted for: helped {good}, misled {bad}, unused {sum(u for _, _, u in vs)}, in {sum(bool(u or k['helped_by'] or k['misled_by']) for _, k, u in vs)} of {len(vs)} verdicts")
-    for r in idle(recs): print(f"idle rule, ask the user: {records.line(r)}")

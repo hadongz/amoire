@@ -117,8 +117,8 @@ class Memory(unittest.TestCase):
         v = lambda i, s: {"id": f"e{i:03d}", "type": "verdict", "score": s}
         self.assertEqual(worth.strengths([v(1, 8), v(2, 8)]), {})  # nothing to compare with yet
         s = worth.strengths([v(1, 8), v(2, 8), v(3, 8), v(4, 8), v(5, 1), v(6, 5)]); self.assertEqual((s["e004"], s["e006"]), (0, 0)); self.assertAlmostEqual(s["e005"], .8 * .7)
-        g = {"id": "e000", "type": "prediction", "status": "sealed", "guess": {"score": 2}, "links": [["about", "e001"]]}
-        self.assertEqual(worth.strengths([g, v(1, 8)]), {}); self.assertAlmostEqual(worth.strengths([{**g, "status": "revealed"}, v(1, 8)])["e001"], .6 * .6)
+        g = {"id": "e000", "type": "prediction", "status": "revealed", "guess": {"score": 2}, "links": [["about", "e001"]]}
+        self.assertEqual(worth.strengths([g, v(1, 8)]), {})  # the score in an old guess counts for nothing: it was no better than a fixed number
 
     def test_core_memories_choose_themselves(self):
         """Strong, unexpected and it taught something: then it is shown at every job, without the user doing anything."""
@@ -278,8 +278,8 @@ class Memory(unittest.TestCase):
         self.cmd("a", "predict", "--part", "v", "--of", "one", stdin=G); self.cmd("a", *V, "--felt", "4", "--felt-why", "w")
         t = self.cmd("a", "reveal", "e002", "--verdict", "e003"); self.assertIn("user gave none", t); self.assertIn("read from their reply as about 4", t)
         self.cmd("a", "predict", "--part", "v", "--of", "two", stdin=G); self.cmd("a", *V, "--score", "8"); self.assertNotIn("read from", self.cmd("a", "reveal", "e004", "--verdict", "e005"))
-        t = self.cmd("a", "stats"); self.assertIn("average score error: ours 1.0, 'same as last time' 2.0 (1 scored)", t)  # the user's number never mixes with our reading
-        self.assertIn("our own reading of the reply: ours 3.0, 'same as last time' 2.0 (1 read)", t)
+        t = self.cmd("a", "stats"); self.assertIn("one: user - (read as 4)", t); self.assertIn("two: user 8", t); self.assertNotIn("guessed 7", t)  # the user's number never mixes with our reading
+        self.assertNotIn("score", store.load("a")[1]["guess"])  # an app that still sends one is not refused, but it is not kept
 
     def test_the_same_link_counts_once(self):
         server.remember(self.cc("a"), {"kind": "lesson", "what": "w", "only_here": "w"}); server.remember(self.cc("a"), {"kind": "verdict", "what": "x", "said": "s", "score": 5}); self.cmd("a", "link", "e001", "helped_by", "l001")
@@ -314,12 +314,12 @@ class Memory(unittest.TestCase):
         call("remember", kind="idea", title="Leave room", what="Leave room between things", ask="Where is it crowded?", only_here="w", links=["e001", "e002"])
         t = call("feedback", said="the pond is crowded again"); self.assertIn("Where is it crowded?", t); self.assertIn("e002", t); self.assertIn("Reason before you fix", t)
         call("remember", kind="idea", title="Calm", what="Calm beats busy", ask="Where is it busy?", only_here="w", links=["e001", "e002"]); t = call("feedback", said="crowded"); self.assertEqual(t.split("Past cases")[0].count("e002"), 2); self.assertEqual(t.split("Past cases")[0].count("The paths are crowded"), 1)  # told once, then only named
-        t = call("guess", part="pond", of="first sketch", score=4, complaints=[{"idea": "i001", "what": "reeds too dense", "sure": 70, "now": "not there", "checked": "counted the reeds, eight of them"}]); self.assertIn("e003", t); self.assertNotIn("reeds", t)
+        t = call("guess", part="pond", of="first sketch", complaints=[{"idea": "i001", "what": "reeds too dense", "sure": 70, "now": "not there", "checked": "counted the reeds, eight of them"}]); self.assertIn("e003", t); self.assertNotIn("reeds", t)
         for look in ({"about": "pond reeds"}, {"about": "e003"}, {"full": True}): self.assertNotIn("reeds", call("recall", **look))  # sealed until the user has judged
         t = call("recall", about="crowded pond"); self.assertIn("Reason before you act", t); self.assertIn("i001", t)
         bad = {**V, "what": "Reeds too dense", "said": "crowded again", "part": "pond", "links": ["i001"], "guess": "e003"}
         self.assertIn("i001", call("remember", True, **bad, case="wrong")); self.assertIn("case", call("remember", True, **bad, unused=["i001", "i002"]))
-        t = call("remember", **bad, case="wrong", gist="too much in too little room", misled=["i001"], unused=["i002"]); self.assertIn("expected: i001", t); self.assertIn("guessed 4, user 3", t)
+        t = call("remember", **bad, case="wrong", gist="too much in too little room", misled=["i001"], unused=["i002"]); self.assertIn("expected: i001", t); self.assertIn("the user gave 3", t)
         rs = store.load("garden"); self.assertEqual({r["via"] for r in rs if "via" in r}, {"some-new-app"}); self.assertEqual([r["status"] for r in rs if r.get("type") == "prediction"], ["revealed"]); self.assertEqual(records.problems(rs, "garden"), [])
         t = call("recall", about="e003, e004"); self.assertIn("reeds too dense", t); self.assertIn("crowded again", t); self.assertNotIn("Reason before", t)
 
@@ -348,7 +348,7 @@ class Memory(unittest.TestCase):
 
     def test_a_field_of_the_wrong_kind_is_refused(self):
         c = self.cc("a"); V = {"kind": "verdict", "what": "w", "said": "s", "score": 3}; server.remember(c, V); kept = store.load("a")
-        for f, a in ((server.remember, {**V, "case": "maybe"}), (server.remember, {**V, "part": ["x"]}), (server.guess, {"part": ["x"], "of": "o", "score": 5}), (server.guess, {"part": "x", "of": "o", "score": 11}), (server.guess, {"part": "x", "of": "o", "score": 5, "complaints": ["w"]})):
+        for f, a in ((server.remember, {**V, "case": "maybe"}), (server.remember, {**V, "part": ["x"]}), (server.guess, {"part": ["x"], "of": "o", "score": 5}), (server.guess, {"part": "x", "of": "o", "complaints": "w"}), (server.guess, {"part": "x", "of": "o", "score": 5, "complaints": ["w"]})):
             with self.assertRaises(ValueError): f(c, a)
         self.assertEqual(store.load("a"), kept)
 
@@ -389,7 +389,7 @@ class Memory(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "not saved"): server.guess(c, {**G, **bad})
         with self.assertRaisesRegex(ValueError, "l009 is not an idea.*i001, i002, i003"): server.guess(c, {**G, "complaints": [{**C, "idea": "l009", "now": "fixed", "checked": "looked"}]})
         self.assertEqual(store.load("a"), kept)
-        t = server.guess(c, {**G, "complaints": [{**C, "now": "fixed", "checked": "bent both knees"}, {"idea": "i002", "what": "label too small", "sure": 40, "now": "stays", "checked": "the font has no bold cut"}, {"idea": "i003", "what": "too busy", "sure": 20, "now": "not there", "checked": "three things on screen"}]})
+        t = server.guess(c, {**G, "complaints": [{**C, "now": "fixed", "checked": "bent both knees"}, {"idea": "i002", "what": "label too small", "sure": 39, "now": "stays", "checked": "the font has no bold cut"}, {"idea": "i003", "what": "too busy", "sure": 20, "now": "not there", "checked": "three things on screen"}]})
         self.assertIn("label too small", t); self.assertNotIn("walk too stiff", t); self.assertNotIn("too busy", t)  # only the weak spot that stays is for the user; the rest is sealed
         self.assertNotIn("bent both knees", server.recall(c, {"about": "e004"}) + server.recall(c, {"full": True}) + self.cmd("a", "get", "e004"))
         t = server.remember(c, {**V, "what": "stiff and small", "score": 3, "part": "v", "guess": "e004", "case": "wrong", "links": ["i001", "i002"]})
@@ -397,6 +397,20 @@ class Memory(unittest.TestCase):
         server.guess(c, {**G, "part": "w", "complaints": [{**C, "now": "fixed", "checked": "first look"}, {**C, "what": "arms hang", "now": "not there", "checked": "second look"}]}); t = server.remember(c, {**V, "what": "stiff again", "score": 3, "part": "w", "guess": "e006", "case": "wrong", "links": ["i001"]})
         self.assertIn("first look", t); self.assertIn("second look", t); self.assertIn("Your check missed i001:", t)  # two complaints under one idea are both compared
         with self.assertRaisesRegex(SystemExit, "not saved.*checked"): self.cmd("a", "predict", "--part", "v", "--of", "two", stdin=json.dumps({"score": 5, "complaints": [C]}))
+
+    def test_a_likely_complaint_cannot_just_stay(self):
+        """The user is asked about the weak spot alone, before it costs them a look at the whole work."""
+        c = self.cc("a"); V = {"kind": "verdict", "said": "s", "score": 3, "outcome": "rejected"}; C = {"idea": "i001", "what": "pauses too long", "now": "stays", "checked": "up to 2 s"}
+        G = lambda sure, part="v", **k: server.guess(c, {"part": part, "of": "whole", "complaints": [{**C, "sure": sure, **k}]}); no = lambda why, *a, **k: self.assertRaisesRegex(ValueError, why, G, *a, **k)
+        for w in ("one", "two"): server.remember(c, {**V, "what": w, "part": "v"})
+        server.remember(c, {"kind": "idea", "title": "Pace", "what": "Keep it moving", "ask": "Where?", "only_here": "w", "links": ["e001", "e002"]}); G(39)  # e003: less likely ones may stay, and the user is told
+        kept = store.load("a"); no("smallest version", 40); no("smallest version", 90); no("asked", 40, asked="e001"); no("asked", 40, asked="i001"); no("asked", 40, asked="e099"); no("asked", 40, asked=["e001"]); self.assertEqual(store.load("a"), kept)
+        ok = {**V, "score": 8, "outcome": "approved"}
+        server.remember(c, {**ok, "what": "whole judged", "part": "v", "guess": "e003", "unused": ["i001"]}); no("asked", 40, asked="e004")  # it answered a guess about the whole, not this spot
+        server.remember(c, {**V, "what": "sample too slow", "part": "v"}); no("asked", 40, asked="e005")  # they turned it down: fix it
+        server.remember(c, {**ok, "what": "other part", "part": "w"}); no("asked", 40, asked="e006")
+        server.remember(c, {**ok, "what": "sample is fine", "part": "v"}); self.assertIn("e008", G(40, asked="e007")); no("asked", 40, asked="e007")  # once per guess: the next version is asked about again
+        for now in ("fixed", "not there"): G(90, part="x", now=now)
 
     def test_a_new_fact_settles_the_old_ones(self):
         """An outdated fact is wrong and still looks like a good match, so the save that makes it wrong has to deal with it."""

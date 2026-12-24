@@ -166,7 +166,7 @@ def feedback(o, args):
 def guess(o, args):
     name = o["project"]; areas = split(args.get("area"))
     if not name: raise ValueError(OUTSIDE)
-    g = {"score": args.get("score"), "complaints": args.get("complaints") or []}
+    g = {"complaints": args.get("complaints") or []}
     if args.get("why"): g["why"] = args["why"]
     i = saved(name, lambda rs: records.seal(rs, args.get("part"), args.get("of"), areas, g))
     stays = [c["what"] for c in g["complaints"] if c["now"] == "stays"]

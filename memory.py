@@ -32,10 +32,10 @@ Write:
                                                       TARGET: an ID, or check:NAME for a step that checks the work. A fact or lesson may
                                                       also rest (proven_by, about) on a verdict of another project, as project:ID
   memory.py rule ID approved|rejected|kept|reverted --said "the user's words"     (kept/reverted: what happened)
-  memory.py used ID PART                              a rule was really applied on this part
 Guess before the user judges, so a surprise shows what the memory lacks (committing first beats guessing afterwards: Brod et al. 2022, doi 10.3758/s13423-022-02124-x, people, not agents):
   memory.py predict --for design --part V --of "first draft"       reads JSON from stdin, so the guess stays off the command line:
-                    {"score": 7, "complaints": [{"idea": "i005", "what": "...", "sure": 60, "now": "fixed", "checked": "..."}], "why": "..."}   sure in %, 0 to 3 complaints
+                    {"complaints": [{"idea": "i005", "what": "...", "sure": 60, "now": "fixed", "checked": "..."}], "why": "..."}   sure in %, 0 to 3 complaints
+                    now: fixed, not there or stays. One that stays at 40% or more also needs "asked": the verdict on a small sample of that spot
   memory.py reveal ID --verdict eNNN [--verdict eNNN]               after the verdict is saved: guess against verdict. Sealed until then
 Tidy up after each part. Nothing is deleted, and nothing changes without the user's yes:
   memory.py sleep                                     report only: look-alikes, lessons with no idea, memories that led us wrong
@@ -49,7 +49,7 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
         So keep every lesson, show the few that fit.
 Look after it:
   memory.py check     every record complete, no broken link, no committed verdict altered (exit 1 on a problem)
-  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; idle rules
+  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses
   memory.py adopt     take over a copy (data/projects, or the project's own) that something else changed, if it holds everything we have
   memory.py mirror    write our records over those copies
   memory.py rebuild   Relate's files are broken: set them aside and build the graph again from the copies, all projects
@@ -98,7 +98,6 @@ def arguments():
         if x is not a: x.add_argument("id")
         x.add_argument("--general"); x.add_argument("--when"); x.add_argument("--only-here")
     x = s.add_parser("core"); x.add_argument("id"); x.add_argument("--said", required=True); x.add_argument("--off", action="store_true")
-    u = s.add_parser("used"); u.add_argument("id"); u.add_argument("part")
     s.add_parser("chain").add_argument("id")
     for c in ("check", "stats", "adopt", "mirror"): s.add_parser(c)
     g = s.add_parser("predict"); g.add_argument("--for", dest="area"); g.add_argument(*PART, required=True); g.add_argument("--of", required=True)
@@ -238,11 +237,6 @@ def core(o, x, rs):
     decide(x, f"{'no longer core' if o.off else 'core'}: {o.said}")
 
 
-def used(o, x, rs):
-    if x["kind"] != "rule": sys.exit(f"{o.id} is not a rule")
-    x["used"] = sorted(set(x.get("used", []) + [o.part]))
-
-
 def rule(o, x, rs):
     if x["kind"] != "rule": sys.exit(f"{o.id} is not a rule")
     if o.status in ("kept", "reverted") and x["status"] not in ("approved", "kept"): sys.exit(f"{o.id} was never approved")
@@ -253,7 +247,7 @@ READ = {"brief": brief, "feedback": feedback, "said": said, "get": get, "check":
         "chain": lambda o, name, recs, raw: report.chain(recs, o.id), "stats": lambda o, name, recs, raw: report.stats(recs), "sleep": lambda o, name, recs, raw: report.sleep(recs),
         "tags": lambda o, name, recs, raw: lines(lookup.pick(recs, o)), "find": lambda o, name, recs, raw: lines(lookup.find(name, recs, o.q))}
 SAVE = {"add": add, "predict": predict, "reveal": reveal}
-ONE = {"link": link, "core": core, "used": used, "rule": rule, "restore": lambda o, x, rs: records.restore(rs, x, o.said),
+ONE = {"link": link, "core": core, "rule": rule, "restore": lambda o, x, rs: records.restore(rs, x, o.said),
        "retire": lambda o, x, rs: records.retire(rs, x, one(rs, o.into) if o.into else None, o.said)}
 
 
