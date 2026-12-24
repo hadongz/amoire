@@ -169,7 +169,8 @@ def guess(o, args):
     g = {"score": args.get("score"), "complaints": args.get("complaints") or []}
     if args.get("why"): g["why"] = args["why"]
     i = saved(name, lambda rs: records.seal(rs, args.get("part"), args.get("of"), areas, g))
-    return f"{i} is sealed. Tell the user only that a guess is saved. When they have judged this part, give remember guess: {i}"
+    stays = [c["what"] for c in g["complaints"] if c["now"] == "stays"]
+    return f"{i} is sealed." + (f" With the work, tell the user these known weak spots and why they stay: {'; '.join(stays)}." if stays else "") + f" Of the guess, tell them only that it is saved. When they have judged this part, give remember guess: {i}"
 
 
 def split(area): return [a.strip() for a in str(area or "all").split(",") if a.strip()]

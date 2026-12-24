@@ -314,7 +314,7 @@ class Memory(unittest.TestCase):
         call("remember", kind="idea", title="Leave room", what="Leave room between things", ask="Where is it crowded?", only_here="w", links=["e001", "e002"])
         t = call("feedback", said="the pond is crowded again"); self.assertIn("Where is it crowded?", t); self.assertIn("e002", t); self.assertIn("Reason before you fix", t)
         call("remember", kind="idea", title="Calm", what="Calm beats busy", ask="Where is it busy?", only_here="w", links=["e001", "e002"]); t = call("feedback", said="crowded"); self.assertEqual(t.split("Past cases")[0].count("e002"), 2); self.assertEqual(t.split("Past cases")[0].count("The paths are crowded"), 1)  # told once, then only named
-        t = call("guess", part="pond", of="first sketch", score=4, complaints=[{"idea": "i001", "what": "reeds too dense", "sure": 70}]); self.assertIn("e003", t); self.assertNotIn("reeds", t)
+        t = call("guess", part="pond", of="first sketch", score=4, complaints=[{"idea": "i001", "what": "reeds too dense", "sure": 70, "now": "not there", "checked": "counted the reeds, eight of them"}]); self.assertIn("e003", t); self.assertNotIn("reeds", t)
         for look in ({"about": "pond reeds"}, {"about": "e003"}, {"full": True}): self.assertNotIn("reeds", call("recall", **look))  # sealed until the user has judged
         t = call("recall", about="crowded pond"); self.assertIn("Reason before you act", t); self.assertIn("i001", t)
         bad = {**V, "what": "Reeds too dense", "said": "crowded again", "part": "pond", "links": ["i001"], "guess": "e003"}
@@ -377,6 +377,26 @@ class Memory(unittest.TestCase):
         p = subprocess.run(["/usr/bin/python3", str(ROOT / "server.py"), "--client", "opencode"], input="\n".join(json.dumps({"jsonrpc": "2.0", **m}) for m in msgs) + "\nnot json\n", capture_output=True, text=True, cwd=self.d.name)
         r = [json.loads(l) for l in p.stdout.splitlines()]; self.assertEqual([x["id"] for x in r], [0, 1, 2, 3, 4, None]); self.assertEqual(r[0]["error"]["code"], -32601)
         self.assertEqual(r[1]["result"]["protocolVersion"], "2025-06-18"); self.assertEqual(len(r[2]["result"]["tools"]), 4); self.assertTrue(r[4]["result"]["isError"]); self.assertEqual(p.stderr, "")
+
+    def test_an_expected_complaint_is_checked_first(self):
+        """A guess that is only written down changes nothing: the fault it names still reaches the user."""
+        c = self.cc("a"); V = {"kind": "verdict", "said": "s", "outcome": "rejected"}; G = {"part": "v", "of": "draft", "score": 6}; C = {"idea": "i001", "what": "walk too stiff", "sure": 60}
+        server.guess(c, G); self.assertEqual(len(store.load("a")), 1)  # without ideas there is nothing to name yet
+        for w in ("one", "two"): server.remember(c, {**V, "what": w, "score": 3})
+        for n, w in enumerate(("Alive", "Clear", "Calm"), 1): server.remember(c, {"kind": "idea", "title": w, "what": f"{w} {n}", "ask": "Where?", "only_here": "w", "links": ["e002", "e003"]})
+        kept = store.load("a")
+        for bad in ({}, {"complaints": []}, {"complaints": [C]}, {"complaints": [{**C, "now": "fixed"}]}, {"complaints": [{**C, "checked": "looked"}]}, {"complaints": [{**C, "now": "maybe", "checked": "looked"}]}):
+            with self.assertRaisesRegex(ValueError, "not saved"): server.guess(c, {**G, **bad})
+        with self.assertRaisesRegex(ValueError, "l009 is not an idea.*i001, i002, i003"): server.guess(c, {**G, "complaints": [{**C, "idea": "l009", "now": "fixed", "checked": "looked"}]})
+        self.assertEqual(store.load("a"), kept)
+        t = server.guess(c, {**G, "complaints": [{**C, "now": "fixed", "checked": "bent both knees"}, {"idea": "i002", "what": "label too small", "sure": 40, "now": "stays", "checked": "the font has no bold cut"}, {"idea": "i003", "what": "too busy", "sure": 20, "now": "not there", "checked": "three things on screen"}]})
+        self.assertIn("label too small", t); self.assertNotIn("walk too stiff", t); self.assertNotIn("too busy", t)  # only the weak spot that stays is for the user; the rest is sealed
+        self.assertNotIn("bent both knees", server.recall(c, {"about": "e004"}) + server.recall(c, {"full": True}) + self.cmd("a", "get", "e004"))
+        t = server.remember(c, {**V, "what": "stiff and small", "score": 3, "part": "v", "guess": "e004", "case": "wrong", "links": ["i001", "i002"]})
+        self.assertIn("you had it as fixed: bent both knees", t); self.assertIn("you had it as stays: the font has no bold cut", t); self.assertIn("Your check missed i001", t); self.assertIn("complaints checked before showing: fixed 1, 1 of them raised all the same; not there 1, 0 of them raised all the same; stays 1, 1 of them raised all the same", self.cmd("a", "stats"))
+        server.guess(c, {**G, "part": "w", "complaints": [{**C, "now": "fixed", "checked": "first look"}, {**C, "what": "arms hang", "now": "not there", "checked": "second look"}]}); t = server.remember(c, {**V, "what": "stiff again", "score": 3, "part": "w", "guess": "e006", "case": "wrong", "links": ["i001"]})
+        self.assertIn("first look", t); self.assertIn("second look", t); self.assertIn("Your check missed i001:", t)  # two complaints under one idea are both compared
+        with self.assertRaisesRegex(SystemExit, "not saved.*checked"): self.cmd("a", "predict", "--part", "v", "--of", "two", stdin=json.dumps({"score": 5, "complaints": [C]}))
 
     def test_a_new_fact_settles_the_old_ones(self):
         """An outdated fact is wrong and still looks like a good match, so the save that makes it wrong has to deal with it."""

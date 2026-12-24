@@ -73,10 +73,13 @@ def sleep(recs):
 
 
 def reveal(p, recs):
-    by = {r["id"]: r for r in recs}; o = worth.outcome(p, recs); g = p["guess"]; sure = {c["idea"]: c for c in g["complaints"]}
+    by = {r["id"]: r for r in recs}; o = worth.outcome(p, recs); g = p["guess"]
     print(f"{p['id']} {p['what']}\n  score: guessed {g['score']:g}, user {'gave none' if o['score'] is None else format(o['score'], 'g')}" + (f", read from their reply as about {o['read']:g}" if o["read"] is not None else "") + (f" ('same as last time' would say {o['last']:g})" if o["last"] is not None else ""))
     for k, name in (("hit", "expected"), ("false", "guessed, not raised")):
-        for i in o[k]: print(f"  {name}: {i} {by.get(i, OLD)['tag']}: {sure[i]['what']} ({sure[i]['sure']:g} % sure)")
+        for c in g["complaints"]:
+            if c["idea"] in o[k]: print(f"  {name}: {c['idea']} {by.get(c['idea'], OLD)['tag']}: {c['what']} ({c['sure']:g} % sure)" + (f"; you had it as {c['now']}: {c['checked']}" if c.get("now") else ""))
+    late = sorted({c["idea"] for c in g["complaints"] if c["idea"] in o["hit"] and c.get("now") in ("fixed", "not there")})
+    if late: print(f"  Your check missed {', '.join(late)}: find out how you looked and what would have shown it, and save that as a lesson.")
     for i in o["surprise"]: print(f"  SURPRISE: {i} {by[i]['tag']}. " + ("Seen once: a maybe, not a rule." if len(worth.surprises(recs)[i]) < 2 else f"Surprised us {len(worth.surprises(recs)[i])}x: a blind spot, tell the user."))
     if g.get("why"): print(f"  why: {g['why']}")
 
@@ -146,6 +149,8 @@ def stats(recs):
     print(f"proposals that survived: {s['kept']} of {done} decided on a later part" if done else "proposals that survived: none judged yet")
     ps = [(p, worth.outcome(p, recs)) for p in recs if p.get("status") == "revealed"]; n = {k: sum(len(o[k]) for _, o in ps) for k in ("hit", "surprise", "false")}
     print(f"\npredictions: {len(ps)} revealed, {sum(p.get('status') == 'sealed' for p in recs)} sealed" + (f"; complaints expected {n['hit']}, surprises {n['surprise']}, guessed but not raised {n['false']}" if ps else ""))
+    seen = [(c["now"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"] if c.get("now")]
+    if seen: print("complaints checked before showing: " + "; ".join(f"{k} {sum(a == k for a, _ in seen)}, {sum(h for a, h in seen if a == k)} of them raised all the same" for k in settings.NOW))
     user = lambda o: o["score"] if o["score"] is not None else "-" if o["read"] is None else "- (read as {:g})".format(o["read"])
     for p, o in ps: print(f"  {p['id']} {p['part']} {p['what']}: guessed {p['guess']['score']:g}, user {user(o)}, last time {o['last'] if o['last'] is not None else '-'}; expected {len(o['hit'])}, surprises {len(o['surprise'])}, not raised {len(o['false'])}")
     both = [(abs(p["guess"]["score"] - o["score"]), abs(o["last"] - o["score"])) for p, o in ps if None not in (o["score"], o["last"])]

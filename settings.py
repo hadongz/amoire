@@ -24,6 +24,8 @@ OUTCOMES = ["approved", "liked", "rejected", "open", "edited"]
 STATUS = ["waiting", "approved", "rejected", "kept", "reverted"]
 RELS = {"caused_by": "caused", "missed_by": "missed", "proven_by": "proves", "replaces": "replaced by", "about": "see also", "helped_by": "helped", "helps": "helped by", "against": "pulls against", "misled_by": "misled"}
 NO_MARK = "did the user give a number? Then {0}. If not, read their reply and give {1} from 0 to 10, with {2}: the words it rests on (delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts over 1 to 3). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
+NOW = ("fixed", "not there", "stays")  # what became of an expected complaint before the work was shown
+CHECKED = ("not saved: {0}. A fault you expect and still show costs the user a round. Look for each complaint in the work first, and fix what you can. Then give for each: now, one of " + ", ".join(NOW) + ", and checked, what you looked at and saw (for stays: why it can't be fixed now)")
 SETTLE = ("not saved: these older records are close to this one. Put each under {0} (outdated; carry over what still holds, for it is no longer shown), {1} (wrong only on this point; it stays, with a note) "
           "or {2} (both hold):")
 REACH = ("does it hold outside this project? Test it: say it without this project's words. Would it still change a step in a different kind of work? "

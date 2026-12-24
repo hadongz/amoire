@@ -93,6 +93,12 @@ def next_id(recs, kind):
 
 def seal(rs, part, of, areas, guess):
     """Add a guess of the verdict, made before it. No lookup shows what it says until unseal()."""
+    cs = guess.get("complaints") if isinstance(guess, dict) else None
+    ideas = [r["id"] for r in live(rs) if r["kind"] == "idea"]
+    if not cs and ideas: raise ValueError(settings.CHECKED.format("name at least one complaint the user could have, under an idea"))
+    for c in cs if isinstance(cs, list) else []:
+        if isinstance(c, dict) and c.get("idea") not in ideas: raise ValueError(f"not saved: {c.get('idea')} is not an idea of this project. " + (f"Use one of {', '.join(ideas)}" if ideas else "It has none yet: leave complaints out"))
+        if isinstance(c, dict) and (c.get("now") not in settings.NOW or not str(c.get("checked") or "").strip()): raise ValueError(settings.CHECKED.format(f"'{c.get('what')}' was not checked"))
     n = next_id(rs, "event")
     rs.append({"id": n, "kind": "event", "type": "prediction", "date": datetime.date.today().isoformat(), "part": part, "for": areas, "cues": ["prediction"],
                "tag": "guess made before the verdict", "what": of, "guess": guess, "status": "sealed", "source": "guess"}); return n

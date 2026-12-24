@@ -3,7 +3,7 @@
 A stand-alone memory and reasoning app for AI agents, for any kind of project. What you said about their work, the lessons from it and the facts that stay true are kept in one graph on your own computer, shared by every agent app you connect, separate for each project.
 
 - **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned, and a few general steps to think through before it acts.
-- **guess**: it seals a guess of your verdict before you give it. Where the two differ, the memory lacks something.
+- **guess**: before it shows you work, it names the complaints you are most likely to have, looks for each one and fixes what it finds. What it can't fix, it must tell you. Then it seals a guess of your verdict: where the two differ, the memory lacks something.
 - **feedback**: when you comment on the work, it gets the general ideas behind earlier feedback, each with a question to ask of the whole work, before it fixes anything.
 - **remember**: it saves your verdict in your exact words, a fact, a lesson or an idea, and links them to each other.
 - **Results count**: with each verdict the agent must say which of the lessons it was shown helped, misled or went unused. One that helped moves up, one that misled moves down, for every model alike, whoever wrote it.

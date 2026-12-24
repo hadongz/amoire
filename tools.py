@@ -27,14 +27,16 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["said"], "properties": {
          "said": text("The user's words."),
          "area": text("Only this side of the work, such as design or tests.")}}},
-    {"name": "guess", "description": "Before you show work the user will judge: seal your guess of their verdict. Comparing the two shows what the memory lacks. Tell the user only that a guess exists, never what it says. After they judge, name its id in remember.",
+    {"name": "guess", "description": "Before you show work the user will judge: name the complaints they are most likely to have, look for each in the work and fix what you find. Then seal your guess of their verdict on what is left. Tell the user the weak spots that stay, but never what else the guess says. After they judge, name its id in remember.",
      "annotations": {"readOnlyHint": False, "destructiveHint": False},
      "inputSchema": {"type": "object", "required": ["part", "of", "score"], "properties": {
          "part": text("The piece of work: a feature, a page, a chapter. The verdict must name the same one."),
          "of": text("What you are about to show, such as \"first draft\"."),
          "score": number("The score from 0 to 10 you expect."),
-         "complaints": {"type": "array", "maxItems": 3, "description": "What you expect them to criticise, each under an idea of this project. Leave it out if the project has no ideas yet.", "items": {"type": "object", "required": ["idea", "what", "sure"], "properties": {
-             "idea": text("Id of the idea, such as i003."), "what": text("The complaint, in a few words."), "sure": number("How sure you are, 1 to 100 percent.")}}},
+         "complaints": {"type": "array", "maxItems": 3, "description": "What they are most likely to criticise, judged as the user would and not as its maker, each under an idea of this project. Leave it out only if the project has no ideas yet.", "items": {"type": "object", "required": ["idea", "what", "sure", "now", "checked"], "properties": {
+             "idea": text("Id of the idea, such as i003."), "what": text("The complaint, in a few words."), "sure": number("How sure you are that they will raise it with the work as it is now, 1 to 100 percent."),
+             "now": {"type": "string", "enum": list(settings.NOW), "description": "fixed: it was there, and you repaired it. not there: you looked and did not find it. stays: it is there and can't be fixed now."},
+             "checked": text("What you looked at in the work and what you saw. For stays: why it can't be fixed now.")}}},
          "why": text("Why you expect this."),
          "area": text("Side of the work, such as design or tests. Empty: all.")}}},
     {"name": "remember", "description": "Save one record for this project: what the user judged, a lasting fact, a lesson, an idea. Nothing is ever overwritten.",

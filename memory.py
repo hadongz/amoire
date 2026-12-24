@@ -35,7 +35,7 @@ Write:
   memory.py used ID PART                              a rule was really applied on this part
 Guess before the user judges, so a surprise shows what the memory lacks (committing first beats guessing afterwards: Brod et al. 2022, doi 10.3758/s13423-022-02124-x, people, not agents):
   memory.py predict --for design --part V --of "first draft"       reads JSON from stdin, so the guess stays off the command line:
-                    {"score": 7, "complaints": [{"idea": "i005", "what": "...", "sure": 60}], "why": "..."}   sure in %, 0 to 3 complaints
+                    {"score": 7, "complaints": [{"idea": "i005", "what": "...", "sure": 60, "now": "fixed", "checked": "..."}], "why": "..."}   sure in %, 0 to 3 complaints
   memory.py reveal ID --verdict eNNN [--verdict eNNN]               after the verdict is saved: guess against verdict. Sealed until then
 Tidy up after each part. Nothing is deleted, and nothing changes without the user's yes:
   memory.py sleep                                     report only: look-alikes, lessons with no idea, memories that led us wrong
@@ -204,7 +204,8 @@ def add(o, name, recs, raw):
 def predict(o, name, recs, raw):
     try: guess = json.load(sys.stdin)
     except ValueError as e: sys.exit(f"not saved: stdin is not JSON ({e})")
-    n = store.change(name, lambda rs: records.seal(rs, o.part, o.of, o.area.split(","), guess))
+    try: n = store.change(name, lambda rs: records.seal(rs, o.part, o.of, o.area.split(","), guess))
+    except ValueError as e: sys.exit(str(e))
     print(f"{n} sealed. Tell the user a guess is saved, not what it says. After their verdict: reveal")
 
 
