@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "amoire"
+dynamic = ["version"]
+description = "A local memory for AI coding agents, over MCP: your verdicts, the lessons from them, and which ones helped"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["relate-db==1.7.0"]
+classifiers = ["Operating System :: MacOS", "Operating System :: POSIX :: Linux"]
+
+[project.scripts]
+amoire = "amoire.cli:main"
+
+[tool.hatch.version]
+path = "server.py"
+
+# Only the files named here are packed, so data/ can't slip in.
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"cli.py" = "amoire/cli.py"
+"memory.py" = "amoire/memory.py"
+"server.py" = "amoire/server.py"
+"app.py" = "amoire/app.py"
+"web/index.html" = "amoire/web/index.html"
