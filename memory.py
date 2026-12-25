@@ -22,7 +22,8 @@ Write:
   memory.py add fact    --tag T --what W --source user|limit|paper|measured|ours|guess ...
   memory.py add rule    --tag T --what W --source S --test "proven wrong if ..." [--where file]
   memory.py chain ID                                  from one idea to the ideas it touches, two steps, with their questions
-  memory.py add lesson  --tag T --what W [--link proven_by=ID]     what to do differently, learned from one case; an idea needs two
+  memory.py add lesson  --tag T --what W --check "yes/no question about the finished work that shows it was followed?" [--link proven_by=ID]     what to do differently, learned from one case; an idea needs two
+  memory.py question ID "yes/no question?"            gives an older lesson its check, or a better one
   memory.py add idea    --tag T --what "the general truth" --ask "question for the whole work" --source ours --link proven_by=ID (two cases, or the user said it)
         idea, lesson and rule also need: --general "said without this project's words" --when "the sign in a job that it applies", or --only-here "why not elsewhere"
   memory.py reach ID --general T --when W | --only-here WHY       change that later. Other projects see only the general ones, and only the text of --general
@@ -35,14 +36,16 @@ Write:
 Guess before the user judges, so a surprise shows what the memory lacks (committing first beats guessing afterwards: Brod et al. 2022, doi 10.3758/s13423-022-02124-x, people, not agents):
   memory.py predict --for design --part V --of "first draft"       reads JSON from stdin, so the guess stays off the command line:
                     {"complaints": [{"idea": "i005", "what": "...", "sure": 60, "now": "fixed", "checked": "..."}], "why": "..."}   sure in %, 0 to 3 complaints
+                    idea: needed if the project has general ideas, otherwise left out and the complaint is not rated
+                    "lessons": [{"id": "l003", "now": "applied", "where": "..."}]   if you have them; now: applied, not applied or does not fit
                     now: fixed, not there or stays. One that stays at 40% or more also needs "asked": the verdict on a small sample of that spot
   memory.py reveal ID --verdict eNNN [--verdict eNNN]               after the verdict is saved: guess against verdict. Sealed until then
 Tidy up after each part. Nothing is deleted, and nothing changes without the user's yes:
   memory.py sleep                                     report only: look-alikes, lessons with no idea, memories that led us wrong
   memory.py link eNNN misled_by ID                    we followed ID and this went wrong: the only good reason to retire it
-  memory.py link eNNN helped_by ID                    we followed ID and the user liked the result. Both move the lesson's place in recall, a little each time
+  memory.py link eNNN helped_by ID                    we followed ID and the user liked the result. Both are shown with the lesson. A help is also one more way to find it; being misled by it is not
   memory.py link ID corrects OLDER                    the newer record settles a point of the older one, which stays: every lookup then names what corrects it
-  memory.py core ID --said "the user's words" [--off]     core memories are shown whatever the job, at most 5 per project. A verdict that was strong, unexpected and taught something becomes one by itself; this adds one, or takes one off for good
+  memory.py core ID --said "the user's words" [--off]     core memories are shown whatever the job, at most 5 per project. A verdict that was strong, unexpected and taught something becomes one by itself, and so does the last one of a complaint that came back in 3 pieces of work after its lesson was saved; this adds one, or takes one off for good
   memory.py retire ID --said "the user's words" [--into ID]     hide it from every lookup; --into: a true duplicate, its links move to the one kept
   memory.py restore ID --said "the user's words"      undo
         Age or lack of use is no reason: that did worse than deleting nothing, retiring what led to bad results did better (Xiong et al., arXiv 2505.16067, agents, strict judge).
@@ -50,7 +53,7 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
         So keep every lesson, show the few that fit.
 Look after it:
   memory.py check     every record complete, no broken link, no committed verdict altered (exit 1 on a problem)
-  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; how good the sealed guesses were; lessons that were shown, not followed, and right
+  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; how good the sealed guesses were; lessons that were shown, not followed, and right; whether checks before showing held; how many titles were opened
   memory.py adopt     take over a copy (data/projects, or the project's own) that something else changed, if it holds everything we have
   memory.py mirror    write our records over those copies
   memory.py rebuild   Relate's files are broken: set them aside and build the graph again from the copies, all projects
@@ -86,7 +89,7 @@ def arguments():
     filt(s.add_parser("said")); s.add_parser("find").add_argument("q"); s.add_parser("get").add_argument("ids", nargs="+")
     a = s.add_parser("add"); a.add_argument("kind", choices=settings.KINDS); a.add_argument("--for", dest="area")
     for f in ("tag", "what"): a.add_argument("--" + f, required=True)
-    a.add_argument("--ask"); a.add_argument("--gist"); a.add_argument("--case", choices=["right", "wrong"]); a.add_argument("--idea", action="append", default=[])
+    a.add_argument("--ask"); a.add_argument("--check"); a.add_argument("--gist"); a.add_argument("--case", choices=["right", "wrong"]); a.add_argument("--idea", action="append", default=[])
     a.add_argument(*PART)
     for f in ("said", "lesson", "test", "where", "sample"): a.add_argument("--" + f)
     a.add_argument("--date", type=day)
@@ -99,7 +102,7 @@ def arguments():
         if x is not a: x.add_argument("id")
         x.add_argument("--general"); x.add_argument("--when"); x.add_argument("--only-here")
     x = s.add_parser("core"); x.add_argument("id"); x.add_argument("--said", required=True); x.add_argument("--off", action="store_true")
-    s.add_parser("chain").add_argument("id")
+    s.add_parser("chain").add_argument("id"); x = s.add_parser("question"); x.add_argument("id"); x.add_argument("check")
     for c in ("check", "stats", "adopt", "mirror"): s.add_parser(c)
     g = s.add_parser("predict"); g.add_argument("--for", dest="area"); g.add_argument(*PART, required=True); g.add_argument("--of", required=True)
     v = s.add_parser("reveal"); v.add_argument("id"); v.add_argument("--verdict", action="append", required=True)
@@ -175,10 +178,11 @@ def check(o, name, recs, raw):
 
 def add(o, name, recs, raw):
     d = {"id": None, "kind": o.kind, "type": o.type, "date": o.date or today(), "part": o.part, "for": o.area.split(","), "cues": o.cue,
-         "tag": o.tag, "what": o.what, "ask": o.ask, "gist": o.gist, "case": o.case, "said": o.said, "outcome": o.outcome, "lesson": o.lesson, "score": o.score, "felt": o.felt, "felt_why": o.felt_why, "fails": o.fails, "changes": o.changes, "test": o.test, "where": o.where,
+         "tag": o.tag, "what": o.what, "ask": o.ask, "check": o.check, "gist": o.gist, "case": o.case, "said": o.said, "outcome": o.outcome, "lesson": o.lesson, "score": o.score, "felt": o.felt, "felt_why": o.felt_why, "fails": o.fails, "changes": o.changes, "test": o.test, "where": o.where,
          "sample": o.sample, "corrects": o.corrects, "source": o.source or ("user" if o.type in ("verdict", "score") else "measured" if o.kind == "event" else "ours" if o.kind == "lesson" else None),
          "status": "waiting" if o.kind == "rule" else None, "links": [x.split("=", 1) if "=" in x else sys.exit("--link REL=TARGET") for x in o.link]}
     for l in d["links"]: far(*l)
+    if o.kind == "lesson" and "?" not in (o.check or ""): sys.exit(settings.CHECK.format("--check"))
     if o.kind == "trait": sys.exit("a trait is saved with the remember tool (kind trait), always for all projects")
     if o.type == "verdict" and o.score is None and o.felt is None and not o.felt_why: sys.exit("not saved: " + settings.NO_MARK.format("--score", "--felt", "--felt-why"))
     try: o.kind not in settings.LESSONS or name == settings.SHARED or records.reach(d, name, raw, o.general, o.when, o.only_here)
@@ -241,6 +245,11 @@ def core(o, x, rs):
     decide(x, f"{'no longer core' if o.off else 'core'}: {o.said}")
 
 
+def question(o, x, rs):
+    if x["kind"] != "lesson" or "?" not in o.check: sys.exit(settings.CHECK.format("a check") if x["kind"] == "lesson" else f"{o.id} is not a lesson; an idea has its own question")
+    x["check"] = o.check
+
+
 def rule(o, x, rs):
     if x["kind"] != "rule": sys.exit(f"{o.id} is not a rule")
     if o.status in ("kept", "reverted") and x["status"] not in ("approved", "kept"): sys.exit(f"{o.id} was never approved")
@@ -251,7 +260,7 @@ READ = {"brief": brief, "feedback": feedback, "said": said, "get": get, "check":
         "chain": lambda o, name, recs, raw: report.chain(recs, o.id), "stats": lambda o, name, recs, raw: report.stats(recs), "sleep": lambda o, name, recs, raw: report.sleep(recs),
         "tags": lambda o, name, recs, raw: lines(lookup.pick(recs, o)), "find": lambda o, name, recs, raw: lines(lookup.find(name, recs, o.q))}
 SAVE = {"add": add, "predict": predict, "reveal": reveal}
-ONE = {"link": link, "core": core, "rule": rule, "restore": lambda o, x, rs: records.restore(rs, x, o.said),
+ONE = {"link": link, "core": core, "question": question, "rule": rule, "restore": lambda o, x, rs: records.restore(rs, x, o.said),
        "retire": lambda o, x, rs: records.retire(rs, x, one(rs, o.into) if o.into else None, o.said)}
 
 

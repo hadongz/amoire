@@ -34,7 +34,7 @@
   <div class="tile">
     <h2>Core memories</h2>
     <div class="row"><strong>{m.core}</strong></div>
-    <p>Recalled at every job</p>
+    <p>Recalled when they fit the job</p>
   </div>
   <div class="tile wide"><Trend {verdicts} {sel} {onpick} /></div>
 </section>

@@ -55,8 +55,9 @@ def problems(recs, name=None):
             if r.get("type") == "prediction":
                 g = r.get("guess") or {}; cs = g.get("complaints"); num = lambda x, lo, hi: type(x) in (int, float) and lo <= x <= hi
                 need(r.get("status") in ("sealed", "revealed") and r.get("part"), "a prediction needs a part and is sealed or revealed")
-                need(isinstance(cs, list) and len(cs) <= 3 and all(isinstance(c, dict) and str(c.get("idea")).startswith("i") and c["idea"] in have and c.get("what") and num(c.get("sure"), 1, 100) for c in cs),
-                     "0 to 3 complaints, each with an idea ID, what, and sure (1 to 100)")
+                need(isinstance(cs, list) and len(cs) <= 3 and all(isinstance(c, dict) and ("idea" not in c or str(c["idea"]).startswith("i") and c["idea"] in have) and c.get("what") and num(c.get("sure"), 1, 100) for c in cs),
+                     "0 to 3 complaints, each with what and sure (1 to 100), and an idea only by its ID")
+                ls = g.get("lessons") or []; need(isinstance(ls, list) and all(isinstance(x, dict) and x.get("id") and x.get("now") in settings.PROOF and x.get("where") for x in ls), "each lesson in a guess needs id, now and where")
             if r.get("type") == "verdict": need(r.get("said") and r.get("outcome") in settings.OUTCOMES, f"a verdict needs the user's words and an outcome {settings.OUTCOMES}")
             if r.get("type") == "fault": need(any(l[0] == "proven_by" for l in r.get("links", [])), "a fault needs a proven_by link")
         if k == "idea":
@@ -68,6 +69,7 @@ def problems(recs, name=None):
         for x in r.get("corrects", []): need(x in have and x != i, f"corrects nothing: {x}")
         need(r.get("felt") is None or r.get("score") is None and r.get("felt_why"), "felt is our reading of a reply without a score, and needs felt_why: the words it rests on")
         need(not r.get("general") or r.get("when") and not r.get("only_here"), "general needs when, and excludes only_here")
+        need(r.get("check") is None or k == "lesson" and isinstance(r["check"], str) and "?" in r["check"], "check is a yes/no question, and belongs to a lesson")
         if k == "trait": need(r.get("said") or len(set(r.get("seen", []))) >= 2, "a trait needs two verdicts it was seen in, or the user said it: one reaction is not a habit")
         if k == "rule": need(r.get("test") and r.get("status") in settings.STATUS, f"a rule needs a test and a status {settings.STATUS}")
         for rel, to in r.get("links", []):
@@ -100,9 +102,10 @@ def seal(rs, part, of, areas, guess):
     """Add a guess of the verdict, made before it. No lookup shows what it says until unseal()."""
     cs = guess.get("complaints") if isinstance(guess, dict) else None
     ideas = [r["id"] for r in live(rs) if r["kind"] == "idea"]
+    if not ideas and isinstance(cs, list): cs = [{k: v for k, v in c.items() if k != "idea"} if isinstance(c, dict) else c for c in cs]; guess = {**guess, "complaints": cs}  # no idea to name yet: an id sent all the same is made up (27 refusals in 38 test jobs, and then the complaint was dropped)
     if not cs and ideas: raise ValueError(settings.CHECKED.format("name at least one complaint the user could have, under an idea"))
     for c in cs if isinstance(cs, list) else []:
-        if isinstance(c, dict) and c.get("idea") not in ideas: raise ValueError(f"not saved: {c.get('idea')} is not an idea of this project. " + (f"Use one of {', '.join(ideas)}" if ideas else "It has none yet: leave complaints out"))
+        if ideas and isinstance(c, dict) and c.get("idea") not in ideas: raise ValueError(f"not saved: {c.get('idea') or 'a complaint without an idea'} is not an idea of this project. Use one of {', '.join(ideas)}")
         if isinstance(c, dict) and (c.get("now") not in settings.NOW or not str(c.get("checked") or "").strip()): raise ValueError(settings.CHECKED.format(f"'{c.get('what')}' was not checked"))
         if isinstance(c, dict) and c["now"] == "stays" and type(c.get("sure")) in (int, float) and c["sure"] >= settings.LIKELY and not asked(rs, part, c.get("asked")): raise ValueError(settings.ASK.format(c.get("what"), c["sure"]))
     if isinstance(guess, dict): guess = {k: v for k, v in guess.items() if k != "score"}  # older instructions still send one; it was no better than a fixed number (measured, 23 guesses)

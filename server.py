@@ -7,21 +7,26 @@
 The project is found by its name, see settings.project. What the apps are told: tools.py. The general steps sent along: skills/. The rules are in records.py, the graph in store.py.
 What only the user decides (rules, tidying up) is in the command: memory.py --help
 """
-import contextlib, copy, datetime, io, json, os, re, sys
+import contextlib, copy, datetime, io, json, os, re, sys, time
 from argparse import Namespace
+from pathlib import Path
 
 import lookup, records, report, settings, store, tools, worth
 
-VERSION = "0.0.2"  # the only place; pyproject.toml reads it from here
+VERSION = "0.0.3"  # the only place; pyproject.toml reads it from here
 SHARED = settings.SHARED
 MAX_LESSONS, MAX_EVENTS, MAX_SHARED, MAX_TRAITS, MAX_FAR = 3, 5, 4, 5, 2  # placeholders to tune
+MAX_FULL, MAX_TITLES = 2, 10  # past events for a job: the best in full, the next as titles for the agent to open. Of the first 2 in 32 real searches 29 were right on the point and 22 useless, of the next 3 16 and 50.
+# One fresh agent, given 10 titles more, opened 22 of the 29 right ones and 2 of the 119 known to be useless (measured, one run; whether a working agent opens them at all is still to be seen)
 MAX_CASES = 2                           # past cases that went wrong, and right, per idea in feedback. With all of them the reply was up to 10,000 characters (measured)
+STEPS_AGAIN = 3600  # guess, seconds: then the steps are sent in full again, because a long conversation may have been shortened
 LOOK = 8                              # lessons are found through this many of the best matching events (tests/recall_check.py)
 RUN = 5                         # this many of the user's words in a row count as a quote
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 SKILLS = {p.stem: p.read_text(encoding="utf-8").strip() for p in (settings.HERE / "skills").glob("*.md")}  # general steps that come with a reply: reason before you act
-MARKS = ("helped", "misled", "unused")  # where a verdict puts the lessons recall showed
+STEPS = "Reason before you act: the steps from the first reply of this session still hold. If you don't have them, full: true brings them."
+MARKS = ("helped", "misled", "not_followed", "did_not_fit")  # where a verdict puts the lessons recall showed
 HIDDEN = "[holds the user's own words, not shown in this app]"
 OUTSIDE = "this session was opened outside a project"
 ID = re.compile(r"(?:[\w.-]+:)?[eifrlt]\d{3,}")
@@ -36,10 +41,11 @@ def search(name, rs, about):
     return [by[h["id"]] for h in lookup.search(name, about, by)] if re.search(r"\w", about) else rs[::-1]
 
 
-def pick(name, rs, about, raw=None, won=None):
+def pick(name, rs, about, raw=None):
     """(lessons, events, why). An event tells what happened; the lesson it taught is one link away and rarely uses the
     same words. So the best events vote for the lessons they are linked to, and a lesson that matches by itself gets a smaller vote.
-    What a lesson did before then moves it up or down (worth.trust); of two equal ones, the one from the stronger moment comes first."""
+    Of two equal ones, the one from the stronger moment comes first. What a lesson did before doesn't move it: switched off by the user, for with it, without it and upside down the replies were as good (measured).
+    An event that shares only common words is not shown, and none takes its place: the next one is no better."""
     ids = {r["id"]: r for r in rs}
     if not re.search(r"\w", about):
         new = rs[::-1]; return [r for r in new if r["kind"] in settings.LESSONS][:MAX_LESSONS], [r for r in new if r["kind"] not in settings.LESSONS][:MAX_EVENTS], {}
@@ -48,9 +54,8 @@ def pick(name, rs, about, raw=None, won=None):
     for place, e in enumerate(events[:LOOK]):
         for i in sorted(e["near"]): votes[i] = votes.get(i, 0) + 1 / (place + 2); why.setdefault(i, []).append(e["id"])
     for place, h in enumerate(direct[:MAX_LESSONS]): votes[h["id"]] = votes.get(h["id"], 0) + .15 / (place + 1)
-    won, strong = worth.results(raw or rs) if won is None else won, worth.strengths(raw or rs)
-    rank = lambda i: (votes[i] * worth.trust(won.get(i, (0, 0))), max((strong.get(to, 0) for _, to in ids[i].get("links") or []), default=0))
-    return [ids[i] for i in sorted(votes, key=rank, reverse=True)[:MAX_LESSONS]], [ids[e["id"]] for e in events[:MAX_EVENTS]], why
+    strong = worth.strengths(raw or rs); rank = lambda i: (votes[i], max((strong.get(to, 0) for _, to in ids[i].get("links") or []), default=0))
+    return [ids[i] for i in sorted(votes, key=rank, reverse=True)[:MAX_LESSONS]], [ids[e["id"]] for e in events[:MAX_FULL + MAX_TITLES] if not e["weak"]], why
 
 
 def grams(s):
@@ -76,18 +81,22 @@ def printed(quotes, f, *a):
     return "\n".join(l if quotes is None or not grams(l) & quotes else l.split(" ")[0] + " " + HIDDEN for l in out.getvalue().splitlines())
 
 
+def title(r, quotes, where=""):
+    """The first line of a record; alone, it is what an agent chooses by."""
+    return f"{where}{r.get('id')} {r.get('type') or r.get('kind')} {records.when(r)}" + (f" [{r['tag'] if quotes is None or not grams(r['tag']) & quotes else HIDDEN}]" if r.get("tag") else "")
+
+
 def show(r, quotes, won=None, where="", taught=()):
     """quotes: None shows the user's words; a set of word runs hides them, also where another field repeats them. taught: for a core memory, the lessons it led to."""
     safe = lambda s: s if quotes is None or not grams(s) & quotes else HIDDEN
-    head = f"{where}{r.get('id')} {r.get('type') or r.get('kind')} {records.when(r)}" + (f" [{safe(r['tag'])}]" if r.get("tag") else "")
-    lines = [head, "  " + safe(str(r.get("what", "")))]
-    for k, label in (("lesson", "lesson"), ("ask", "ask yourself")):
+    lines = [title(r, quotes, where), "  " + safe(str(r.get("what", "")))]
+    for k, label in (("lesson", "lesson"), ("ask", "ask yourself"), ("check", "check the finished work")):
         if r.get(k): lines.append(f"  {label}: {safe(str(r[k]))}")
     if taught: lines.append("  taught: " + safe("; ".join(f"{x['id']} {x['tag']}" for x in taught)))
     if r.get("status") == "waiting": lines.append("  status: only proposed, the user has not approved it")
     if won and r["id"] in won: lines.append("  results so far: helped {}, misled {}".format(*won[r["id"]]))
     if worth.mark(r) is not None: lines.append(f"  the user gave it {r['score']:g}/10" if r.get("score") is not None else f"  no score given; read from their reply as about {r['felt']:g}/10")
-    if r.get("later"): lines.append("  corrected since by: " + safe(r["later"]))
+    if r.get("later"): lines.append("  corrected since by: " + safe(r["later"]) + " (if it isn't shown here, open it before you rely on this)")
     if r.get("said"): lines.append("  user said: " + (str(r["said"]) if quotes is None else "[not shown in this app]"))
     return "\n".join(lines)
 
@@ -98,39 +107,52 @@ def far(p, r, quotes, won):
     return f"{p}:{r['id']} {r['kind']}\n  " + (text if quotes is None or not grams(text) & quotes else HIDDEN) + ("\n  results so far: helped {}, misled {}".format(*n) if n else "")
 
 
+def newest_last(rs, recs):
+    """Each corrected record, then the whole record that corrects it, unless that one is long: then its title has to do. With both in view agents still used the old value in 73% of the failures on changed facts; put in order of time, success rose from 0.59 to 0.88 (arXiv 2609.05441)."""
+    late, by, out = records.corrections(recs), {r["id"]: r for r in records.shown(recs)}, []
+    for r in rs:
+        for x in [r, *(by[x["id"]] for x in late.get(r["id"], []) if x["id"] in by and len(x["what"]) <= settings.SHORT)]: out = [y for y in out if y["id"] != x["id"]] + [x]
+    return out
+
+
 def recall(o, args):
     name = settings.clean(args["project"]) if args.get("project") else o["project"]; about = str(args.get("about") or "")
     every = store.load_all(); raw = every.get(name, []) if name != SHARED else []; mine, shared = records.shown(raw), records.shown(every.get(SHARED, []))
     all_won = worth.won(every); of = lambda p: {i.split(":", 1)[1]: n for i, n in all_won.items() if i.startswith(f"{p}:")}; won, swon = of(name), of(SHARED)
     quotes = quoted(o, every); here = name == o["project"]; words = [w for w in re.split(r"[\s,]+", about) if w]
     if args.get("full"): return full(name, args, quotes, shared, every, all_won) + ("\n\n" + SKILLS["job"] if here else "")
-    if words and all(ID.fullmatch(w) for w in words): return opened(name, words, every, quotes)
-    core = []
-    for p, rs, w in ((name, mine, won), (SHARED, shared, swon)):
-        by = {r["id"]: r for r in rs}; core += [(by[i], w, "" if rs is mine else "shared:", [by[x] for x in t if x in by]) for i, t in worth.cores(records.live(every.get(p, []))).items() if i in by]
-    fixed = {id(r) for r, *_ in core}; traits = [r for r in shared if r["kind"] == "trait"][-MAX_TRAITS:]
-    lessons, events, why = pick(name, mine, about, raw, won); skipped = worth.ignored(raw); b = [r for r in search(SHARED, shared, about) if r["kind"] != "trait" and id(r) not in fixed]
-    lessons, events = [[r for r in x if id(r) not in fixed] for x in (lessons, events)]
+    if words and all(ID.fullmatch(w) for w in words): return opened(name, words, every, quotes, o if here else {})
+    lessons, events, why = pick(name, mine, about, raw); skipped = worth.ignored(raw); b = [r for r in search(SHARED, shared, about) if r["kind"] != "trait"]; core = []
+    for p, rs, w, fit in ((name, mine, won, events[:MAX_EVENTS]), (SHARED, shared, swon, b[:MAX_SHARED])):
+        # The user's own picks at every job, those amoire chose only when they fit it: shown always, one of them was useful in 1 of 10 real searches (measured)
+        by = {r["id"]: r for r in rs}; core += [(by[i], w, "" if rs is mine else "shared:", [by[x] for x in t if x in by]) for i, t in worth.cores(records.live(every.get(p, []))).items() if i in by and (by[i].get("core") or not words or by[i] in fit)]
+    events, rest = (events[:MAX_FULL], events[MAX_FULL:]) if words else (events, [])
+    fixed = {(w, r["id"]) for r, _, w, _ in core}; fresh = lambda rs, w="": [r for r in rs if (w, r["id"]) not in fixed]
+    told = newest_last([r for r, _, w, _ in core if not w], raw); lessons = fresh(lessons); events = newest_last(fresh(told) + [r for r in fresh(events) if r not in told], raw)  # what corrects a core memory comes with the events
+    more = newest_last(lessons, raw); lessons = [r for r in more if r["kind"] in settings.LESSONS]; events += [r for r in more if r not in lessons and r not in events]; events, b = [r for r in fresh(events) if r not in lessons], newest_last(fresh(b[:MAX_SHARED], "shared:"), every.get(SHARED, [])); rest = [r for r in fresh(rest) if r not in events]
     out = [f"Project: {name or 'none (opened outside a project)'}, {len(mine)} records; shared by all projects: {len(shared)}."]
-    if core: out += ["\nCore memories. They hold for every job:"] + [show(r, quotes, *x) for r, *x in core]
+    if core: out += ["\nCore memories, from the moments that taught most:"] + [show(r, quotes, *x) for r, *x in core]
     if lessons: out += ["\nLessons for this job. They are advice:"] + [show(r, quotes, won) + (f"\n  not followed in {', '.join(skipped[r['id']])}, and the work went wrong on exactly this" if r["id"] in skipped else "") + (f"\n  learned from: {', '.join(why[r['id']])}" if r["id"] in why else "") for r in lessons]
     if events: out += ["\nWhat happened before, best match first:"] + [show(r, quotes) for r in events]
-    if b: out += ["\nShared:"] + [show(r, quotes, swon, "shared:") for r in b[:MAX_SHARED]]
+    if rest: out += ["\nMore of what happened, only the titles:"] + [title(r, quotes) for r in rest]
+    if b: out += ["\nShared:"] + [show(r, quotes, swon, "shared:") for r in b]
     more = lookup.elsewhere(name, about, every)[:MAX_FAR]
     if more: out += ["\nFrom other projects. Compare \"holds when\" with your job: if it fits, use it; if not, ignore it:"] + [far(p, r, quotes, all_won) for p, r in more]
-    if traits: out += ["\nHow this user tends to react. Use it to read their replies; what they say now comes first:"] + [show(r, quotes) for r in traits]
-    if not lessons and not events and not b and not core and not more: out.append("Nothing matches. That means no lesson is saved about it, not that there is no risk." if mine or shared else "Nothing is saved yet.")
+    if not lessons and not events and not rest and not b and not core and not more: out.append("Nothing matches. That means no lesson is saved about it, not that there is no risk." if mine or shared else "Nothing is saved yet.")
     if args.get("project") and not mine:
         out.append("Projects with records: " + (", ".join(n for n in store.names() if n != SHARED) or "none"))
     if here and words:
         now = [r["id"] for r in lessons] + [f"{p}:{r['id']}" for p, r in more]; o.setdefault("shown", {}).update(dict.fromkeys(now))
-        out.append("\n" + SKILLS["job"] + (f"\nWhen the user has judged the work, remember wants each lesson under helped, misled or unused: {', '.join(now)}" if now else ""))
+        long = time.monotonic() - o.get("steps", -STEPS_AGAIN) >= STEPS_AGAIN
+        if long: o["steps"] = time.monotonic()
+        if rest: o.setdefault("titles", set()).update(r["id"] for r in rest); out.append("\nChoose now: which of the titles above fit this job? Open them, several at once, by calling recall with their ids as about. If none fits, say so.")
+        out.append("\n" + (SKILLS["job"] if long else STEPS) + (f"\nguess and, once the user has judged, remember ask what became of each lesson: {', '.join(now)}" if now else ""))
     return "\n".join(out)
 
 
-def opened(name, ids, every, quotes):
-    """Whole records by id: a reply often only names them."""
-    out = []
+def opened(name, ids, every, quotes, o):
+    """Whole records by id: a reply often only names them. o counts how many of the titles recall listed were opened, so that nobody has to say so."""
+    out = []; o.setdefault("opened", set()).update(i.removeprefix(f"{name}:") for i in ids if i.removeprefix(f"{name}:") in o.get("titles", ()))
     for i in ids:
         p, _, n = i.rpartition(":"); p = p or name; rs = muted(records.veil(every.get(p, [])), quotes) if p in (name, SHARED) else []
         hit = next((r for r in rs if r["id"] == n), None)
@@ -160,16 +182,37 @@ def feedback(o, args):
            "\nPast cases that share words with this. That alone proves nothing: compare what failed, not the part or the object:", *([printed(quotes, print, records.line(r)) for r in cases] or ["none"])]
     more = [x for x in lookup.elsewhere(name, said, every) if x[1]["kind"] == "idea"][:MAX_FAR]
     if more: out += ["\nIdeas from other projects. Use one only if \"holds when\" fits:"] + [far(p, r, quotes, worth.won(every)) for p, r in more]
+    traits = [r for r in records.shown(every.get(SHARED, [])) if r["kind"] == "trait"][-MAX_TRAITS:]
+    if traits: out += ["\nHow this user tends to react. Use it to read what they said; their words now come first:"] + [show(r, quotes) for r in traits]
     return "\n".join(out + ["", SKILLS["feedback"]])
+
+
+def proven(o, name, given):
+    """What became of each lesson recall showed, before the user sees the work. Agents repeat a rule and then break it (arXiv 2606.13174), so this wants the place that shows it.
+    A quote is looked up in the file: that is no proof that the lesson was followed well, only that the place was not made up."""
+    out = []
+    for x in given if isinstance(given, list) else []:
+        x = {k: str(x.get(k) or "").strip() for k in ("id", "now", "where", "file", "quote")} if isinstance(x, dict) else {}; i = x["id"] = x.get("id", "").removeprefix(f"{name}:")
+        if x.get("now") not in settings.PROOF or not x.get("where"): raise ValueError(settings.PROVE.format(f"{i or 'a lesson'} has no now or no where"))
+        if x["quote"] and not x["file"]: raise ValueError(f"not saved: {i} has a quote but no file to find it in")
+        if x["file"]:
+            p = Path(o.get("folder") or os.getcwd()) / Path(x["file"]).expanduser(); flat = lambda s: " ".join(s.split())
+            if not p.is_file(): raise ValueError(f"not saved: {i} names {x['file']}, and there is no such file. Look at the work again")
+            if x["quote"] and (len(flat(x["quote"])) < settings.QUOTE or flat(x["quote"]) not in flat(p.read_text(encoding="utf-8", errors="ignore"))): raise ValueError(f"not saved: the quote for {i} is not in {x['file']}, or shorter than {settings.QUOTE} letters. Copy it from the work as it is now")
+        out.append({k: v for k, v in x.items() if v})
+    real(name, [x["id"] for x in out]); left = [i for i in o.get("shown", {}) if i not in {x["id"] for x in out}]
+    if left: raise ValueError(settings.PROVE.format(f"recall showed lessons this leaves out: {', '.join(left)}"))
+    return out
 
 
 def guess(o, args):
     name = o["project"]; areas = split(args.get("area"))
     if not name: raise ValueError(OUTSIDE)
-    g = {"complaints": args.get("complaints") or []}
+    g = {"complaints": args.get("complaints") or []}; lessons = proven(o, name, args.get("lessons"))
+    if lessons: g["lessons"] = lessons
     if args.get("why"): g["why"] = args["why"]
     i = saved(name, lambda rs: records.seal(rs, args.get("part"), args.get("of"), areas, g))
-    stays = [c["what"] for c in g["complaints"] if c["now"] == "stays"]
+    stays = [c["what"] for c in g["complaints"] if c["now"] == "stays"] + [f"{x['id']} fits but was not applied: {x['where']}" for x in lessons if x["now"] == "not applied"]
     return f"{i} is sealed." + (f" With the work, tell the user these known weak spots and why they stay: {'; '.join(stays)}." if stays else "") + f" Of the guess, tell them only that it is saved. When they have judged this part, give remember guess: {i}"
 
 
@@ -182,15 +225,21 @@ def saved(name, f):
     except SystemExit as e: raise ValueError(str(e))
 
 
+def real(name, ids):
+    """Raises unless each id is a record, here or as project:id."""
+    every = store.load_all() if ids else {}
+    for i in ids:
+        p, _, n = i.rpartition(":")
+        if not (ID if not p else settings.FAR).fullmatch(i) or not any(x["id"] == n for x in every.get(p or name, [])): raise ValueError(f"no record {i}")
+
+
 def accounted(o, name, told):
-    """Refuses a verdict that leaves out a lesson recall showed. Without this nobody says which lessons work, and the ranking has nothing to go by."""
-    named = [i for x in told.values() for i in x]; every = store.load_all() if any(":" in i for i in named) else {}
-    if len(named) != len(set(named)): raise ValueError("not saved: a lesson stands under more than one of helped, misled and unused")
-    for i in named:
-        p, _, n = i.partition(":")
-        if ":" in i and (not settings.FAR.fullmatch(i) or not any(x["id"] == n for x in every.get(p, []))): raise ValueError(f"no record {i}")
+    """Refuses a verdict that leaves out a lesson recall showed. Without this nobody says which lessons work: the next agent sees their results, and stats counts them."""
+    named = [i for x in told.values() for i in x]
+    if len(named) != len(set(named)): raise ValueError(f"not saved: a lesson stands under more than one of {', '.join(MARKS)}")
+    real(name, named)
     left = [i for i in o.get("shown", {}) if i not in named] if name == o["project"] else []
-    if left: raise ValueError(f"not saved: recall showed lessons this verdict does not account for: {', '.join(left)}. Send it again with each one under helped (followed, and the result bears it out), misled (followed, and it made things worse) or unused (did not fit, or not followed)")
+    if left: raise ValueError(f"not saved: recall showed lessons this verdict does not account for: {', '.join(left)}. Send it again with each one under helped (followed, and the result bears it out), misled (followed, and it made things worse), not_followed (it fitted, but the work was done without it) or did_not_fit")
 
 
 def remember(o, args):
@@ -200,16 +249,18 @@ def remember(o, args):
     if not what: raise ValueError("what is empty")
     if kind == "verdict" and not said: raise ValueError("a verdict needs the user's exact words in said")
     if kind == "verdict" and score is None and felt is None and not args.get("felt_why"): raise ValueError("not saved: " + settings.NO_MARK.format("score", "felt", "felt_why"))
-    if kind != "verdict" and given("score", "felt", *MARKS, "case", "gist", "guess"): raise ValueError("score, felt, helped, misled, unused, case, gist and guess belong to a verdict")
+    if kind != "verdict" and given("score", "felt", *MARKS, "case", "gist", "guess"): raise ValueError(f"score, felt, {', '.join(MARKS)}, case, gist and guess belong to a verdict")
     if kind != "idea" and given("ask"): raise ValueError("ask belongs to an idea")
+    if given("unused"): raise ValueError("not saved: unused is now two: not_followed, for a lesson that fitted, and did_not_fit")
+    if (kind == "lesson") != given("check") or kind == "lesson" and "?" not in str(args["check"]): raise ValueError(settings.CHECK.format("check") if kind == "lesson" else "check belongs to a lesson; an idea has ask")
     seen = list(dict.fromkeys(map(str, args.get("seen") or []))) if kind == "trait" else []
     for s in seen: lookup.verdict(s)
     if not name: raise ValueError(OUTSIDE + ". Use shared: true if it is about the user in general")
     title = " ".join((str(args.get("title") or "") or what).split()[:8]); sealed = args.get("guess") or None
     ids = lambda k: list(dict.fromkeys(str(i).removeprefix(f"{name}:") for i in ([args[k]] if isinstance(args.get(k), str) else args.get(k) or []))); links, told = ids("links"), {k: ids(k) for k in MARKS}; old = {k: ids(k) for k in ("replaces", "corrects", "still_true")}; reps = old["replaces"]
     r = {"id": None, "kind": "event" if kind == "verdict" else kind, "type": "verdict" if kind == "verdict" else None, "date": datetime.date.today().isoformat(), "part": args.get("part"),
-         "for": split(args.get("area")), "tag": title, "what": what, "ask": args.get("ask"), "gist": args.get("gist"), "case": args.get("case"), "said": said or None, "outcome": (args.get("outcome") or "open") if kind == "verdict" else None,
-         "score": score, "felt": felt if score is None else None, "felt_why": args.get("felt_why") if kind == "verdict" and score is None else None, "seen": seen, "unused": told["unused"], "corrects": old["corrects"],
+         "for": split(args.get("area")), "tag": title, "what": what, "ask": args.get("ask"), "check": args.get("check"), "gist": args.get("gist"), "case": args.get("case"), "said": said or None, "outcome": (args.get("outcome") or "open") if kind == "verdict" else None,
+         "score": score, "felt": felt if score is None else None, "felt_why": args.get("felt_why") if kind == "verdict" and score is None else None, "seen": seen, "not_followed": told["not_followed"], "did_not_fit": told["did_not_fit"], "corrects": old["corrects"],
          "source": "user" if said else "ours", "via": o["client"], "links": []}
     if kind in ("lesson", "idea") and name != SHARED: records.reach(r, name, store.load(name), args.get("general"), args.get("when"), args.get("only_here"))
     elif given("general", "when", "only_here"): raise ValueError("general, when and only_here belong to a lesson or idea of a project")
@@ -217,7 +268,9 @@ def remember(o, args):
         if ":" in i:
             if kind not in ("fact", "lesson"): raise ValueError(f"{i} is in another project: only a fact or lesson can rest on it; a verdict names what it followed there in helped or misled")
             lookup.verdict(i)
-    if kind == "verdict": accounted(o, name, told)
+    if kind == "verdict":
+        accounted(o, name, told)
+        if name == o["project"] and o.get("titles"): r |= {"titles": len(o["titles"]), "opened": len(o.get("opened", ()))}
     if kind != "verdict" or any(old.values()): every = store.load_all(); quotes = quoted(o, every); lookup.settled(name, r, links, every, old, lambda x: show(x, quotes))
     taught, was = [], []
     def save(rs):
@@ -236,13 +289,13 @@ def remember(o, args):
         rs.append({k: v for k, v in r.items() if v not in (None, [])})
         if sealed: records.unseal(rs, sealed, [r["id"]])
     saved(name, save)
-    if kind == "verdict" and name == o["project"]: o.pop("shown", None)
+    if kind == "verdict" and name == o["project"]: [o.pop(k, None) for k in ("shown", "titles", "opened")]
     now = records.live(store.load(name)); out = f"saved {r['id']} in {name}" + (f"; {', '.join(reps)} {'is' if len(reps) == 1 else 'are'} kept but no longer shown: say so to the user in a few words" if reps else "") + (f"; {', '.join(old['corrects'])} now show{'s' if len(old['corrects']) == 1 else ''} this as a correction" if old["corrects"] else "") + (f"; it now also supports {', '.join(taught)}" if taught else "")
     if kind == "verdict" and not taught and r["outcome"] not in ("approved", "liked") and any(x["kind"] == "idea" for x in now): out += ". It is under no general idea yet: feedback shows them"
     if sealed: quotes = quoted(o, store.load_all()); out += "\n" + printed(quotes, report.reveal, next(x for x in now if x["id"] == sealed), muted(now, quotes))
     if r["case"] == "wrong":  # what the verdict itself says about the lessons it accounts for
-        against = lambda k: ", ".join(i for i in told[k] if i in taught)
-        if against("unused"): out += f"\nShown for this job, not followed, and the work went wrong on exactly that: {against('unused')}. In the next version follow it, and check the whole work for it before you show it"
+        against = lambda *ks: ", ".join(i for k in ks for i in told[k] if i in taught); left = against("not_followed", "did_not_fit")
+        if left: out += f"\nShown for this job, not followed, and the work went wrong on exactly that: {left}. In the next version follow it, and check the whole work for it before you show it"
         if against("helped"): out += f"\nNot counted as a help, because this verdict says the work went wrong on it: {against('helped')}"
     old = lookup.ended(r, records.shown(now)) if kind == "verdict" else []
     if old: quotes = quoted(o, store.load_all()); out += "\n" + settings.ENDED.format("replaces", "corrects") + "\n" + "\n".join(printed(quotes, print, f"{x['id']} {x['tag']}: {x['what']}") for x in old)
@@ -252,7 +305,7 @@ def remember(o, args):
 def session(client, hide):
     """What one connection knows: the app, its project, and (in shown) the lessons recall gave it that no verdict has accounted for yet."""
     folder = (os.environ.get("CLAUDE_PROJECT_DIR") if client == "claude-code" else None) or os.getcwd()  # another app may inherit that variable from a Claude session
-    return {"client": client or "unknown", "named": bool(client), "hide": hide, "project": settings.project(folder)}
+    return {"client": client or "unknown", "named": bool(client), "hide": hide, "project": settings.project(folder), "folder": folder}
 
 
 def answer(o, m):

@@ -26,6 +26,10 @@ RELS = {"caused_by": "caused", "missed_by": "missed", "proven_by": "proves", "re
 NO_MARK = "did the user give a number? Then {0}. If not, read their reply and give {1} from 0 to 10, with {2}: the words it rests on (delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts over 1 to 3). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
 NOW = ("fixed", "not there", "stays")  # what became of an expected complaint before the work was shown
 CHECKED = ("not saved: {0}. A fault you expect and still show costs the user a round. Look for each complaint in the work first, and fix what you can. Then give for each: now, one of " + ", ".join(NOW) + ", and checked, what you looked at and saw (for stays: why it can't be fixed now)")
+PROOF = ("applied", "not applied", "does not fit")  # what became of a lesson recall showed, before the work is shown
+PROVE = ("not saved: {0}. Reading a lesson is not following it. Give under lessons, for each one recall showed: now, one of " + ", ".join(PROOF) + ", and where: for applied the place in the work that shows it, found by looking there now (with file and quote if the work is in files); for the others why")
+CHECK = "not saved: a lesson needs {0}, one yes/no question about the finished work that shows whether it was followed, such as \"Does every chart name its source?\""
+QUOTE = 8  # guess: letters a quote from the work needs at least, or it would be found in any file
 LIKELY = 40  # guess, resting on 3 past cases: from this many percent on, an expected complaint may not just stay in the work
 ASK = ("not saved: you are {1:g}% sure of '{0}', and it stays. From " + str(LIKELY) + "% on, the user is asked before they get the whole work. Fix it, or show them only that spot, as the smallest version they can judge (that needs no guess). "
        "Save what they say with remember, under the same part, then give the id of that verdict as asked. It must be newer than your last guess on this part, not the answer to a guess, and not a rejection")
@@ -37,13 +41,18 @@ REACH = ("does it hold outside this project? Test it: say it without this projec
 FAR = re.compile(r"[\w.-]+:[eifrl]\d+")  # a record of another project, as project:id
 EVIDENCE = {"proven_by", "about"}  # what a fact or lesson rests on; it may be a verdict of another project
 MIN_WORDS = 2  # guess: a lesson from another project shows only when at least this many words of the job match it, not counting FILLER
+MIN_SHARE = 0.15  # and this share of the job's words: the more words a job has, the more easily two of them match by accident. Measured on 27 real jobs: 4 right and 4 wrong ones shown, before it 5 and 13; from 0.17 on 3 and 0
+MOST_WORDS = 4  # and never more than this: the longest of those jobs had 24 words, and what the user says in feedback can be far longer
+COMMON = 0.25  # a word in more than this share of a project's records says nothing about a job there, like "memory" in a project about memory. Measured on 157 events shown in 32 real searches: those that share only such words were useful in 1 of 11; 0.2 to 0.4 do about the same
 FILLER = set("i me my myself we our ours ourselves you your yours yourself yourselves he him his himself she her hers herself its itself them theirs themselves what which who whom those am were been being have has had having do does did doing because until while about against between through during before after above below from up down out off over under again further once here when where why how all any both each few more most other some nor only own same so than too very s t can just don should now".split())  # PostgreSQL's English stop words (english.stop), less those the index drops by itself. With them "my" and "from" were a match: see lookup.elsewhere
 ALIKE = 0.6  # guess: share of the shorter record's longer words that the other one also has, for sleep to show a pair
-MAX_CORE = 5  # guess: per project. Core memories are always shown, and a weak model does worse with much than with a little (IBM, arXiv 2611.26361)
+MAX_CORE = 5  # guess: per project. The user's own picks are shown at every job, and a weak model does worse with much than with a little (IBM, arXiv 2611.26361)
 CLOSE = 0.15  # share of rare words from which an older record counts as close to a new one. Measured on 89 past saves, with LINKED: 14 stopped, 6 of 6 outdated ones found
 LINKED = 0.05  # the same for two facts that rest on the same record: they can be about one thing and hardly share a word
 MAX_CLOSE = 3  # guess: more is a reading list, not a question
 CORE_FROM = 0.2  # guess: from this strength on, a verdict that taught something becomes a core memory by itself. 0.15 would have let in 16 of 73 past verdicts, before asking what they taught
+SHORT = 600  # letters up to which a correction is shown whole beside the record it corrects. Of 11 corrections 6 had 99 to 345 letters and 5 had 964 to 1,608; with the long ones a reply grew by 15%, without them not at all (measured, 59 searches)
+RETURNS = 3  # guess: from this many pieces of work on in which the user raised it again after it was saved, a complaint becomes a core memory. Once would have let in 10 of the 11 ideas of the largest project, 2 pieces of work 8, 3 pieces 2
 EXPECT = 5  # guess: what we expected is the average of this many earlier scores; at least 3
 
 

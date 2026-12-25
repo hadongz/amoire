@@ -11,7 +11,8 @@ Rules
 - Nothing about a user's projects in code, tests, docs or commit messages. What differs per project goes in `data/settings.json`.
 - Evidence before code: a feature needs a real case that it would have changed.
 - Never test on the real memory: set `AMOIRE_DATA` to a temporary folder before the first import, as the tests do.
-- A change to what `recall` finds or how it ranks: run `tests/recall_check.py PROJECT FILE` before and after it, and say what it won and lost.
+- A change to what `recall` or `remember` replies: write down first which number of `tests/bench.py` it should move, run it afterwards, and say what it won and lost against the last commit, the longer replies too.
+- Whether agents do better work with a change is for `tests/trial.py`: past jobs again, with and without. Whether they act on a lesson they are shown is for `tests/follow.py`, on invented jobs. Both cost agent runs, so ask the user first.
 - Every app gets the same: nothing may need a feature that only some apps have. MCP tools are the common ground.
 - `skills/` stays general: no project, no record, no quote. What a memory taught may shape a step, but is not told there.
 - Label numbers: measured, calculated, from a paper, or guess.

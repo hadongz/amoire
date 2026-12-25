@@ -40,7 +40,7 @@ export function metrics(nodes, now = new Date()) {
   }
 }
 
-/** What following each lesson led to, best first; those without a result yet apart. Same trust as worth.trust: one result moves a lesson only a little */
+/** What following each lesson led to, best first; those without a result yet apart. Only for the user to see, recall doesn't go by it. The + 2: one result moves a lesson only a little */
 export function ranking(nodes) {
   const all = nodes.filter(n => n.group !== "hub").map(node => ({ node, helped: node.helped || 0, misled: node.misled || 0 })).map(x => ({ ...x, uses: x.helped + x.misled, trust: 1 + .5 * (x.helped - x.misled) / (x.helped + x.misled + 2) }))
   return { ranked: all.filter(x => x.uses).sort((a, b) => b.trust - a.trust || b.uses - a.uses || newer(a.node, b.node)), waiting: all.filter(x => !x.uses && x.node.group === "lesson").map(x => x.node).sort(newer) }

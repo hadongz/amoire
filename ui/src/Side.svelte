@@ -13,7 +13,7 @@
     for (const x of node ? near.get(node.key) : []) { if (!x.real) continue; const t = (WORDS[x.rel] || [x.rel.toLowerCase().replaceAll("_", " "), "Linked from"])[x.back]; m.has(t) || m.set(t, []); m.get(t).push(x.node) }
     return [...m].map(([t, ns]) => [t, ns.sort(newer)])
   })
-  const parts = $derived(node ? [["Lesson", node.lesson], ["Question to ask", node.ask], ["Your score", node.score], ["No score given, read from your reply as", node.felt != null ? `${node.felt} of 10: ${node.felt_why || ""}` : null], ["Core memory", node.core], ["For other projects", node.general ? `${node.general} Holds when: ${node.when}` : null], ["Stays in this project", node.only_here], ["Status", node.status]].filter(p => p[1] != null && p[1] !== "") : [])
+  const parts = $derived(node ? [["Lesson", node.lesson], ["Question to ask", node.ask], ["Check of the finished work", node.check], ["Your score", node.score], ["No score given, read from your reply as", node.felt != null ? `${node.felt} of 10: ${node.felt_why || ""}` : null], ["Core memory", node.core], ["For other projects", node.general ? `${node.general} Holds when: ${node.when}` : null], ["Stays in this project", node.only_here], ["Status", node.status]].filter(p => p[1] != null && p[1] !== "") : [])
   let pane; $effect(() => { node?.key; pane.scrollTop = 0 })
 </script>
 
@@ -36,13 +36,13 @@
     <ul class="feed">{#each list.slice(0, MOST) as n (n.key)}<li animate:flip={{ duration: ms }} in:slide={{ duration: ms }}>{@render item(n, true)}</li>{:else}<li class="none">{many ? "No memory matches." : "Nothing is saved yet. Memories appear here once a session saves one."}</li>{/each}</ul>
     {#if list.length > MOST}<p class="none">{list.length - MOST} older ones. The table has them all.</p>{/if}
     {:else if tab === "Lessons"}
-      {#if ranks.ranked.length}<p class="hint">Best results first. One result moves a lesson only a little.</p>{/if}
+      {#if ranks.ranked.length}<p class="hint">Best results first. For you to see: they don't change what agents are shown.</p>{/if}
       <ul>{#each ranks.ranked as x (x.node.key)}<li animate:flip={{ duration: ms }}><button class="item" onclick={() => onpick(x.node.key, true)}><Icon group={x.node.group} core={!!x.node.core} /><span><b>{x.node.title}</b>
         <span class="bar" aria-hidden="true"><i style="width:{x.helped / most * 100}%"></i><i class="bad" style="width:{x.misled / most * 100}%"></i></span>
         <small>{x.helped ? `helped ${x.helped}` : ""}{x.helped && x.misled ? ", " : ""}{x.misled ? `misled ${x.misled}` : ""} · {x.node.project}</small></span></button></li>{:else}<li class="none">No lesson has a result yet. Agents save one when you judge work that followed it.</li>{/each}</ul>
       {#if ranks.waiting.length}<h3>No result yet ({ranks.waiting.length})</h3><ul>{#each ranks.waiting as n (n.key)}<li>{@render item(n, true)}</li>{/each}</ul>{/if}
     {:else}
-      <p class="hint">Strong, unexpected moments that taught something. Agents see them at every job.</p>
+      <p class="hint">Strong, unexpected moments that taught something. Agents see them at the jobs they fit, and the ones you picked at every job.</p>
       <ul>{#each cores as n (n.key)}<li>{@render item(n, true)}</li>{:else}<li class="none">No core memory yet.</li>{/each}</ul>
       {#if traits.length}<h3>How you tend to react</h3><ul>{#each traits as n (n.key)}<li>{@render item(n)}</li>{/each}</ul>{/if}
     {/if}
