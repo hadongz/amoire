@@ -16,7 +16,7 @@ Works the same with any agent app that can start a local MCP server (stdio) and 
 ## Install
 Needs Python 3.9 or newer.
 
-**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`). It imports nothing by itself: if there are earlier sessions, it prints the sentence that starts a migration (below).
+**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up; OpenCode reads Claude Code's `CLAUDE.md` when it has no `AGENTS.md` of its own, so then the section goes there, for both), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`). It imports nothing by itself: if there are earlier sessions, it prints the sentence that starts a migration (below).
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)"
 ```
