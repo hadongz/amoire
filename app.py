@@ -23,17 +23,17 @@ def graph():
     """(nodes, links) of every project, as plain dicts. Same records as recall shows: no sealed guess, nothing retired."""
     nodes, links, ids = {}, [], {}; every = store.load_all(); won = worth.won(every)
     for name, raw in every.items():
-        rs = records.shown(raw); core = worth.cores(records.live(raw))
+        rs = records.shown(raw)
         if not rs: continue
         hub = f"project:{name}"; nodes[hub] = {"key": hub, "label": "Project", "group": "hub", "kind": "project", "title": name, "project": name}
         for r in rs:
             kind = r.get("type") or r.get("kind") or "fact"; key = f"{name}:{r['id']}"; ids[key] = r
             what = str(r.get("what") or "")
             n = {"key": key, "label": "Record", "group": GROUPS.get(kind, "fact"), "kind": kind, "id": r["id"], "project": name, "title": str(r.get("tag") or (what if len(what) < 60 else what[:57] + "…")), "what": what}
-            for k in ("lesson", "ask", "check", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "core", "general", "when", "only_here", "via"):
+            for k in ("lesson", "ask", "check", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "general", "when", "only_here", "via", "chose"):
                 if r.get(k) not in (None, ""): n[k] = r[k] if isinstance(r[k], (str, int, float)) else json.dumps(r[k], ensure_ascii=False)
+            if kind == "verdict" and server.ended(r): n["went"] = server.ended(r)
             if key in won: n["helped"], n["misled"] = won[key]  # counted here and not in the page, so that the map, recall and stats say the same
-            if r["id"] in core: n.setdefault("core", "chosen by itself: strong, unexpected and it taught something, or the user had to say it again and again")
             nodes[key] = n; over = hub
             if r.get("part"):
                 over = f"part:{name}/{r['part']}"
@@ -51,9 +51,26 @@ def graph():
     return sorted(nodes.values(), key=lambda n: n["key"]), sorted(links)
 
 
+def choices():
+    """What agents asked before a costly step, newest first, and how many sessions asked at all. From the log server.noted writes; a verdict closes the choices its session asked about before it."""
+    try: text = settings.choices().read_text(encoding="utf-8")
+    except FileNotFoundError: text = ""
+    out, sessions, waiting = [], {}, {}
+    for l in text.splitlines():
+        try: x = json.loads(l); s, p, what = x["session"], x["project"], x["what"]
+        except (ValueError, KeyError, TypeError): continue  # a line cut off by a kill
+        sessions.setdefault(s, {"project": p, "at": x.get("at"), "asked": 0})
+        if what == "choice":
+            c = {"key": f"{s}:{len(out)}", "project": p, "at": x.get("at"), "client": x.get("client"), "choosing": x.get("choosing"), "instead": x.get("instead"), "shown": [f"{p}:{i}" for i in x.get("shown") or []]}
+            sessions[s]["asked"] += 1; out.append(c); waiting.setdefault(s, []).append(c)
+        elif what == "judged":
+            for c in waiting.pop(s, []): c["verdict"] = f"{p}:{x.get('verdict')}"
+    return out[::-1], list(sessions.values())
+
+
 def version():
     """Changes with every save, whichever program made it. It only looks at the files, so the page can ask every second without the graph being read."""
-    seen = sorted((str(p), s.st_mtime_ns, s.st_size) for p in settings.STORE.rglob("*") if p.is_file() for s in [p.stat()])
+    seen = sorted((str(p), s.st_mtime_ns, s.st_size) for p in [*settings.STORE.rglob("*"), settings.choices()] if p.is_file() for s in [p.stat()])
     return '"' + hashlib.sha256(repr(seen).encode()).hexdigest()[:16] + '"'
 
 
@@ -76,9 +93,9 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             tag = version()  # before the graph is read: a save in between is then fetched next time, not missed
             if self.headers.get("If-None-Match") == tag: self.send_response(304); self.send_header("ETag", tag); self.end_headers(); return
-            nodes, links = graph()
+            (nodes, links), (asked, sessions) = graph(), choices()
         except (Exception, SystemExit) as e: return self.send(503, {"state": "failed", "error": str(e)})
-        self.send(200, {"nodes": nodes, "links": links}, ETag=tag)
+        self.send(200, {"nodes": nodes, "links": links, "choices": asked, "sessions": sessions}, ETag=tag)
 
 
 def main():

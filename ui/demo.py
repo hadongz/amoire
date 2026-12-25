@@ -43,7 +43,23 @@ def fill(rnd):
         settings.file(name).write_text("".join(json.dumps(r) + "\n" for r in recs))
     habits = ("Moves on when content", "Often says nothing when it is good enough."), ("Lists faults when it disappoints", "The list is about the whole work, not only the named spots.")
     settings.file("shared").write_text("".join(json.dumps({"id": f"t{i:03d}", "kind": "trait", "date": today.isoformat(), "for": ["all"], "source": "user", "tag": tag, "what": what, "said": "that's how I am"}) + "\n" for i, (tag, what) in enumerate(habits, 1)))
-    store.rebuild()
+    store.rebuild(); asked(rnd)
+
+
+CHOICES = [("Lay out every screen now, because the first one was liked", "one more screen first, then the rest", "Did one more screen first, because the last full set went wrong"), ("Rewrite all the texts in one go", "rewrite one page and ask", "Rewrote everything after all: the pages share their wording this time"), ("Replace the list by a map", "keep the list and add a small map", "Kept the list and added a small map")]
+
+
+def asked(rnd):
+    """Sessions of the last days: some asked before a costly step, some did not, and one still waits for the user."""
+    now = datetime.datetime.now(datetime.timezone.utc); lines = []; names = list(PLACES)[:2]
+    for n in reversed(range(9)):
+        name = names[n % 2]; at = (now - datetime.timedelta(hours=5 + 11 * n)).isoformat(timespec="seconds"); line = lambda what, **more: lines.append({"at": at, "session": f"demo{n}", "project": name, "client": "demo", "what": what, **more}); line("session")
+        if n % 3 == 2: continue
+        what, instead, end = CHOICES[n % len(CHOICES)]; past = [r["id"] for r in store.load(name) if r.get("type") == "verdict" and app.server.ended(r)]; line("choice", choosing=what, instead=instead, shown=rnd.sample(past, min(3, len(past))))
+        if n:
+            def judge(rs): r = make(rnd, rs, rnd.choice(PLACES[name]), at[:10], "e"); rs.append({**r, "chose": end}); lines.append({"at": at, "session": f"demo{n}", "project": name, "what": "judged", "verdict": r["id"]})
+            store.change(name, judge)
+    settings.choices().write_text("".join(json.dumps(x) + "\n" for x in lines))
 
 
 def feed(rnd):

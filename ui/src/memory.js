@@ -36,7 +36,7 @@ export function metrics(nodes, now = new Date()) {
   return {
     total: recs.length, week: last.slice(7).reduce((s, d) => s + per[d], 0), days: last.map(d => ({ day: d, n: per[d] })),
     given: mean(given), givenN: given.length, read: mean(read), readN: read.length,
-    helped: sum("helped"), misled: sum("misled"), lessons: lessons.length, waiting: lessons.filter(n => !n.helped && !n.misled).length, core: recs.filter(n => n.core).length,
+    helped: sum("helped"), misled: sum("misled"), lessons: lessons.length, waiting: lessons.filter(n => !n.helped && !n.misled).length,
   }
 }
 
@@ -44,6 +44,15 @@ export function metrics(nodes, now = new Date()) {
 export function ranking(nodes) {
   const all = nodes.filter(n => n.group !== "hub").map(node => ({ node, helped: node.helped || 0, misled: node.misled || 0 })).map(x => ({ ...x, uses: x.helped + x.misled, trust: 1 + .5 * (x.helped - x.misled) / (x.helped + x.misled + 2) }))
   return { ranked: all.filter(x => x.uses).sort((a, b) => b.trust - a.trust || b.uses - a.uses || newer(a.node, b.node)), waiting: all.filter(x => !x.uses && x.node.group === "lesson").map(x => x.node).sort(newer) }
+}
+
+/** Did agents ask before a costly step, in this project or all, and what came of it. nodes: Map by key; words: what is searched for */
+export function choices(g, project = "", nodes = new Map(), words = []) {
+  const mine = x => !project || x.project === project, sessions = (g.sessions || []).filter(mine)
+  const list = (g.choices || []).filter(mine).map(c => ({ ...c, cases: c.shown.map(k => nodes.get(k)).filter(Boolean), end: nodes.get(c.verdict) }))
+    .filter(c => { const t = [c.choosing, c.instead, c.end?.chose].join(" ").toLowerCase(); return words.every(w => t.includes(w)) })
+  const ends = [...new Map(list.filter(c => c.end).map(c => [c.end.key, c.end])).values()]  // one verdict can close several choices
+  return { list, sessions: sessions.length, asked: sessions.filter(s => s.asked).length, right: ends.filter(n => n.went === "right").length, wrong: ends.filter(n => n.went === "wrong").length }
 }
 
 /** Marked verdicts, oldest first, each with the average of itself and up to 4 before it (same project order as saved) */

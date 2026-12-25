@@ -14,6 +14,6 @@ Fill in what older records of this memory lack. You read and propose, the user c
      {"id": "ID", "gist": "...", "part": "...", "why": "what in the record this rests on"},
      {"id": "ID", "blank": {"gist": "they accepted it without a reason"}}]}
    Every record needs each of its gaps filled, or a reason under blank. One record can have both.
-5. Show the user the whole printed list, and say which ones you are least sure of. Point out each line that says it changes what every job is shown. Ask which numbers to save, and wait for the answer. Then save only those: `{command} save PROJECT --only 1,3 --said "their words"`.
+5. Show the user the whole printed list, and say which ones you are least sure of. Ask which numbers to save, and wait for the answer. Then save only those: `{command} save PROJECT --only 1,3 --said "their words"`.
 6. `read` ends with verdicts that no lesson or idea rests on. If two of them show the same kind of fault, tell the user the general idea behind them; if one teaches something, the lesson. Save it with `remember` only after they agree.
 7. Tell them what was filled, what stays empty and why.

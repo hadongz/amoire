@@ -21,7 +21,6 @@ Write:
   memory.py add event   --type verdict|fault|review|test|score --tag T --what W [--said "exact words"] [--outcome O] ...
   memory.py add fact    --tag T --what W --source user|limit|paper|measured|ours|guess ...
   memory.py add rule    --tag T --what W --source S --test "proven wrong if ..." [--where file]
-  memory.py chain ID                                  from one idea to the ideas it touches, two steps, with their questions
   memory.py add lesson  --tag T --what W --check "yes/no question about the finished work that shows it was followed?" [--link proven_by=ID]     what to do differently, learned from one case; an idea needs two
   memory.py question ID "yes/no question?"            gives an older lesson its check, or a better one
   memory.py add idea    --tag T --what "the general truth" --ask "question for the whole work" --source ours --link proven_by=ID (two cases, or the user said it)
@@ -33,19 +32,11 @@ Write:
                                                       TARGET: an ID, or check:NAME for a step that checks the work. A fact or lesson may
                                                       also rest (proven_by, about) on a verdict of another project, as project:ID
   memory.py rule ID approved|rejected|kept|reverted --said "the user's words"     (kept/reverted: what happened)
-Guess before the user judges, so a surprise shows what the memory lacks (committing first beats guessing afterwards: Brod et al. 2022, doi 10.3758/s13423-022-02124-x, people, not agents):
-  memory.py predict --for design --part V --of "first draft"       reads JSON from stdin, so the guess stays off the command line:
-                    {"complaints": [{"idea": "i005", "what": "...", "sure": 60, "now": "fixed", "checked": "..."}], "why": "..."}   sure in %, 0 to 3 complaints
-                    idea: needed if the project has general ideas, otherwise left out and the complaint is not rated
-                    "lessons": [{"id": "l003", "now": "applied", "where": "..."}]   if you have them; now: applied, not applied or does not fit
-                    now: fixed, not there or stays. One that stays at 40% or more also needs "asked": the verdict on a small sample of that spot
-  memory.py reveal ID --verdict eNNN [--verdict eNNN]               after the verdict is saved: guess against verdict. Sealed until then
 Tidy up after each part. Nothing is deleted, and nothing changes without the user's yes:
   memory.py sleep                                     report only: look-alikes, lessons with no idea, memories that led us wrong
   memory.py link eNNN misled_by ID                    we followed ID and this went wrong: the only good reason to retire it
   memory.py link eNNN helped_by ID                    we followed ID and the user liked the result. Both are shown with the lesson. A help is also one more way to find it; being misled by it is not
   memory.py link ID corrects OLDER                    the newer record settles a point of the older one, which stays: every lookup then names what corrects it
-  memory.py core ID --said "the user's words" [--off]     core memories are shown whatever the job, at most 5 per project. A verdict that was strong, unexpected and taught something becomes one by itself, and so does the last one of a complaint that came back in 3 pieces of work after its lesson was saved; this adds one, or takes one off for good
   memory.py retire ID --said "the user's words" [--into ID]     hide it from every lookup; --into: a true duplicate, its links move to the one kept
   memory.py restore ID --said "the user's words"      undo
         Age or lack of use is no reason: that did worse than deleting nothing, retiring what led to bad results did better (Xiong et al., arXiv 2505.16067, agents, strict judge).
@@ -54,7 +45,7 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
 Look after it:
   memory.py check     every record complete, no broken link, no committed verdict altered (exit 1 on a problem)
   repair.py           (installed: amoire repair) older records with empty fields: an agent proposes what to fill in, the user chooses
-  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; how good the sealed guesses were; lessons that were shown, not followed, and right; whether checks before showing held; how many titles were opened
+  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; lessons that were shown, not followed, and right; whether checks before showing held; how many titles were opened
   memory.py adopt     take over a copy (data/projects, or the project's own) that something else changed, if it holds everything we have
   memory.py mirror    write our records over those copies
   memory.py rebuild   Relate's files are broken: set them aside and build the graph again from the copies, all projects
@@ -102,11 +93,8 @@ def arguments():
     for x in (a, s.add_parser("reach")):
         if x is not a: x.add_argument("id")
         x.add_argument("--general"); x.add_argument("--when"); x.add_argument("--only-here")
-    x = s.add_parser("core"); x.add_argument("id"); x.add_argument("--said", required=True); x.add_argument("--off", action="store_true")
-    s.add_parser("chain").add_argument("id"); x = s.add_parser("question"); x.add_argument("id"); x.add_argument("check")
+    x = s.add_parser("question"); x.add_argument("id"); x.add_argument("check")
     for c in ("check", "stats", "adopt", "mirror"): s.add_parser(c)
-    g = s.add_parser("predict"); g.add_argument("--for", dest="area"); g.add_argument(*PART, required=True); g.add_argument("--of", required=True)
-    v = s.add_parser("reveal"); v.add_argument("id"); v.add_argument("--verdict", action="append", required=True)
     s.add_parser("sleep"); x = s.add_parser("retire"); x.add_argument("id"); x.add_argument("--said", required=True); x.add_argument("--into")
     x = s.add_parser("restore"); x.add_argument("id"); x.add_argument("--said", required=True)
     s.add_parser("rebuild"); s.add_parser("ask").add_argument("question")
@@ -209,20 +197,6 @@ def add(o, name, recs, raw):
     if old: print("\n" + settings.ENDED.format("--link replaces=ID", "--corrects ID")); lines(old)
 
 
-def predict(o, name, recs, raw):
-    try: guess = json.load(sys.stdin)
-    except ValueError as e: sys.exit(f"not saved: stdin is not JSON ({e})")
-    try: n = store.change(name, lambda rs: records.seal(rs, o.part, o.of, o.area.split(","), guess))
-    except ValueError as e: sys.exit(str(e))
-    print(f"{n} sealed. Tell the user a guess is saved, not what it says. After their verdict: reveal")
-
-
-def reveal(o, name, recs, raw):
-    try: store.change(name, lambda rs: records.unseal(rs, o.id, o.verdict))
-    except ValueError as e: sys.exit(str(e))
-    now = records.live(store.load(name)); report.reveal(one(now, o.id), now)
-
-
 # These change one record. Each gets its options, that record and all records, inside the save: sys.exit here means that nothing is saved.
 
 def link(o, x, rs):
@@ -238,15 +212,6 @@ def reach(o, x, rs, name):
     except ValueError as e: sys.exit(str(e))
 
 
-def core(o, x, rs):
-    if x.get("retired") or x.get("type") == "prediction": sys.exit(f"{o.id} can't be a core memory")
-    if o.off:
-        if o.id not in worth.cores(records.live(rs)): sys.exit(f"{o.id} is not a core memory")
-        x.pop("core", None); x["not_core"] = f"{datetime.date.today()}: {o.said}"  # or it would choose itself again
-    else: x.pop("not_core", None); x["core"] = f"{datetime.date.today()}: {o.said}"
-    decide(x, f"{'no longer core' if o.off else 'core'}: {o.said}")
-
-
 def question(o, x, rs):
     if x["kind"] != "lesson" or "?" not in o.check: sys.exit(settings.CHECK.format("a check") if x["kind"] == "lesson" else f"{o.id} is not a lesson; an idea has its own question")
     x["check"] = o.check
@@ -259,10 +224,10 @@ def rule(o, x, rs):
 
 
 READ = {"brief": brief, "feedback": feedback, "said": said, "get": get, "check": check,
-        "chain": lambda o, name, recs, raw: report.chain(recs, o.id), "stats": lambda o, name, recs, raw: report.stats(recs), "sleep": lambda o, name, recs, raw: report.sleep(recs),
+        "stats": lambda o, name, recs, raw: report.stats(recs), "sleep": lambda o, name, recs, raw: report.sleep(recs),
         "tags": lambda o, name, recs, raw: lines(lookup.pick(recs, o)), "find": lambda o, name, recs, raw: lines(lookup.find(name, recs, o.q))}
-SAVE = {"add": add, "predict": predict, "reveal": reveal}
-ONE = {"link": link, "core": core, "question": question, "rule": rule, "restore": lambda o, x, rs: records.restore(rs, x, o.said),
+SAVE = {"add": add}
+ONE = {"link": link, "question": question, "rule": rule, "restore": lambda o, x, rs: records.restore(rs, x, o.said),
        "retire": lambda o, x, rs: records.retire(rs, x, one(rs, o.into) if o.into else None, o.said)}
 
 
@@ -275,7 +240,7 @@ def main():
     if not name: p.error("which project? Go to its folder, or give --project NAME")
     if o.cmd == "adopt": return print(f"{store.adopt(name)} records in {name}")
     if o.cmd == "mirror": store.change(name, lambda rs: None, adopt=True); return print("\n".join(map(str, store.copies(name))))
-    known = settings.AREAS.get(name); several = o.cmd in ("add", "predict")
+    known = settings.AREAS.get(name); several = o.cmd == "add"
     if known and getattr(o, "area", None) and not set(o.area.split(",") if several else [o.area]) <= set(known): p.error(f"--for must be from {', '.join(known)}")
     if several and not o.area:
         if known: p.error("--for is required here")
@@ -286,7 +251,7 @@ def main():
     if o.cmd == "reach": store.change(name, lambda rs: reach(o, one(rs, o.id), rs, name))
     elif o.cmd in ONE: store.change(name, lambda rs: ONE[o.cmd](o, one(rs, o.id), rs))
     else: {**READ, **SAVE}[o.cmd](o, name, records.veil(records.live(raw)), raw)
-    if o.cmd in (*SAVE, *ONE): core = worth.news(records.live(raw), records.live(store.load(name))); print(core, end="\n" if core else "")
+    if o.cmd in (*SAVE, *ONE): more = worth.untaught(records.live(raw), records.live(store.load(name))); print(more, end="\n" if more else "")
 
 
 if __name__ == "__main__":

@@ -44,7 +44,6 @@ def problems(recs, name=None):
         i, k = r.get("id"), r.get("kind")
         def need(ok, msg):
             if not ok: bad.append(f"{i}: {msg}")
-        if r is recs[-1]: need(sum(bool(x.get("core")) for x in awake.values()) <= settings.MAX_CORE, f"over {settings.MAX_CORE} core memories: if everything is core, nothing is. Ask the user which one gives way (core ID --off)")
         need(k in settings.KINDS, f"kind must be one of {list(settings.KINDS)}")
         for f in ("tag", "what", "date"): need(r.get(f), f"no {f}")
         need(len(r.get("tag", "").split()) <= 8, "tag over 8 words")
@@ -67,6 +66,7 @@ def problems(recs, name=None):
         need(r.get("part") is None or isinstance(r["part"], str), "part must be text")
         need(r.get("case") in (None, "right", "wrong"), "case must be right or wrong")
         for x in r.get("corrects", []): need(x in have and x != i, f"corrects nothing: {x}")
+        need(r.get("chose") is None or r.get("type") == "verdict" and isinstance(r["chose"], str), "chose is text, and belongs to a verdict")
         need(r.get("felt") is None or r.get("score") is None and r.get("felt_why"), "felt is our reading of a reply without a score, and needs felt_why: the words it rests on")
         need(not r.get("general") or r.get("when") and not r.get("only_here"), "general needs when, and excludes only_here")
         need(r.get("check") is None or k == "lesson" and isinstance(r["check"], str) and "?" in r["check"], "check is a yes/no question, and belongs to a lesson")
@@ -92,26 +92,11 @@ def next_id(recs, kind):
     letter = settings.KINDS[kind]; return f"{letter}{max([int(r['id'][1:]) for r in recs if r['id'][0] == letter], default=0) + 1:03d}"
 
 
-def asked(rs, part, i):
-    """Is i the user's verdict on a sample of this part, shown since the last guess on it? A verdict that answers a guess judged the whole."""
-    mine = [r for r in live(rs) if r.get("part") == part]; told = [r for r in mine if r.get("type") == "prediction"]; last = max((int(r["id"][1:]) for r in told), default=0)
-    return any(r["id"] == i and r.get("type") == "verdict" and r["outcome"] != "rejected" and int(i[1:]) > last and not any(["about", i] in p.get("links", []) for p in told) for r in mine)
-
-
-def seal(rs, part, of, areas, guess):
-    """Add a guess of the verdict, made before it. No lookup shows what it says until unseal()."""
-    cs = guess.get("complaints") if isinstance(guess, dict) else None
-    ideas = [r["id"] for r in live(rs) if r["kind"] == "idea"]
-    if not ideas and isinstance(cs, list): cs = [{k: v for k, v in c.items() if k != "idea"} if isinstance(c, dict) else c for c in cs]; guess = {**guess, "complaints": cs}  # no idea to name yet: an id sent all the same is made up (27 refusals in 38 test jobs, and then the complaint was dropped)
-    if not cs and ideas: raise ValueError(settings.CHECKED.format("name at least one complaint the user could have, under an idea"))
-    for c in cs if isinstance(cs, list) else []:
-        if ideas and isinstance(c, dict) and c.get("idea") not in ideas: raise ValueError(f"not saved: {c.get('idea') or 'a complaint without an idea'} is not an idea of this project. Use one of {', '.join(ideas)}")
-        if isinstance(c, dict) and (c.get("now") not in settings.NOW or not str(c.get("checked") or "").strip()): raise ValueError(settings.CHECKED.format(f"'{c.get('what')}' was not checked"))
-        if isinstance(c, dict) and c["now"] == "stays" and type(c.get("sure")) in (int, float) and c["sure"] >= settings.LIKELY and not asked(rs, part, c.get("asked")): raise ValueError(settings.ASK.format(c.get("what"), c["sure"]))
-    if isinstance(guess, dict): guess = {k: v for k, v in guess.items() if k != "score"}  # older instructions still send one; it was no better than a fixed number (measured, 23 guesses)
+def seal(rs, part, of, areas, lessons):
+    """Keep where the work shows each lesson, until the verdict comes: only then can it be told whether the check held. complaints: guesses of what the user would criticise, dropped on 2026-12-25; older records have them, and older code asks for the field."""
     n = next_id(rs, "event")
     rs.append({"id": n, "kind": "event", "type": "prediction", "date": datetime.date.today().isoformat(), "part": part, "for": areas, "cues": ["prediction"],
-               "tag": "guess made before the verdict", "what": of, "guess": guess, "status": "sealed", "source": "guess"}); return n
+               "tag": "lessons checked before the verdict", "what": of, "guess": {"complaints": [], "lessons": lessons}, "status": "sealed", "source": "guess"}); return n
 
 
 def unseal(rs, i, verdicts):
@@ -155,7 +140,7 @@ def live(recs):
 
 def retire(rs, x, into, said):
     if x.get("retired"): sys.exit(f"{x['id']} is already retired")
-    if x.get("type") == "prediction": sys.exit("a prediction stays: hiding our wrong guesses would flatter the score")
+    if x.get("type") == "prediction": sys.exit("a check made before a verdict stays: hiding the wrong ones would flatter us")
     if x.get("type") == "verdict" and not into: sys.exit("the user's words are only retired as a true duplicate: --into the one that stays")
     if into:
         if into is x or into.get("retired") or (into["kind"], into.get("type"), into.get("part")) != (x["kind"], x.get("type"), x.get("part")): sys.exit("--into needs a live record of the same kind, type and part")

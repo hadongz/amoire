@@ -68,6 +68,7 @@ def node(name, pos, r):
     """A record as a node. Links become relationships; what Cypher can't hold (a guess, moved links) becomes text; `fields` keeps the order."""
     nested = lambda v: isinstance(v, dict) or isinstance(v, list) and any(isinstance(x, (list, dict)) for x in v)
     p = {RENAME.get(k, k): json.dumps(v, ensure_ascii=False) if nested(v) else v for k, v in r.items() if k != "links"}
+    if r.get("chose") and "cues" not in r: p["cues"] = [r["chose"]]  # so that the words of a choice are found, without a new index in every graph there is; `fields` keeps it out of the record
     return {**p, "key": f"{name}:{r['id']}", "project": name, "pos": pos, "fields": list(r), "nested": [k for k, v in r.items() if k != "links" and nested(v)],
             "group": "lesson" if r["kind"] in settings.LESSONS else "verdict" if r.get("type") == "verdict" else "fact"}
 
