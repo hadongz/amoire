@@ -7,6 +7,15 @@ set -eu
 APP="${AMOIRE_APP:-$HOME/.amoire-app}"
 PKG="${AMOIRE_PACKAGE:-amoire}"
 
+if [ "${1:-}" = "--uninstall" ]; then
+  if [ ! -x "$APP/bin/amoire" ]; then
+    echo "amoire is not installed in $APP" >&2
+    exit 1
+  fi
+  shift
+  exec "$APP/bin/amoire" uninstall "$@"
+fi
+
 if ! python3 - <<'PY'
 import sys
 sys.exit(0 if sys.version_info >= (3, 9) else 1)
@@ -25,4 +34,5 @@ if ! "$APP/bin/python" -m pip --version >/dev/null 2>&1; then
 fi
 echo "Installing $PKG ..."
 "$APP/bin/python" -m pip install --upgrade --disable-pip-version-check "$PKG"
+touch "$APP/.amoire-install"
 exec "$APP/bin/amoire" setup "$@"

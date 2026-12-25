@@ -722,15 +722,26 @@ class Setup(unittest.TestCase):
         self.assertEqual(bad.read_text(), "{ // a comment\n}"); self.assertEqual(list(bad.parent.glob("*.bak-*")), [])
 
     def test_main_memory_edits_and_backups_are_idempotent(self):
-        (self.home / ".claude").mkdir(); sp = self.home / ".claude/settings.json"; sp.write_text('{"model": "opus"}'); cp = self.home / ".claude/CLAUDE.md"; cp.write_text("# Style\nBe brief.\n")
+        (self.home / ".claude").mkdir(); sp = self.home / ".claude/settings.json"; sp.write_text('{"model": "opus", "autoMemoryEnabled": true}'); cp = self.home / ".claude/CLAUDE.md"; cp.write_text("# Style\nBe brief.\n")
         (self.home / ".copilot").mkdir(); ip = self.home / ".copilot/copilot-instructions.md"; ip.write_text("Rules.\n")
         changed = installer.setup_main_memory(self.home, ["claude", "opencode", "copilot"], log=lambda *a: None)
-        self.assertEqual(len(changed), 4)
-        self.assertEqual(json.loads(sp.read_text()), {"model": "opus", "autoMemoryEnabled": False}); self.assertEqual(json.loads(sorted(self.home.glob(".claude/settings.json.bak-*"))[0].read_text()), {"model": "opus"})
+        self.assertEqual(len(changed), 3)
+        self.assertEqual(json.loads(sp.read_text()), {"model": "opus", "autoMemoryEnabled": True}); self.assertEqual(list(self.home.glob(".claude/settings.json.bak-*")), [])  # setup must not touch Claude's own auto memory
         self.assertEqual(sorted(self.home.glob(".claude/CLAUDE.md.bak-*"))[0].read_text(), "# Style\nBe brief.\n")
         self.assertIn("# Style\nBe brief.", cp.read_text()); self.assertEqual(cp.read_text().count(installer.MEMORY_MARK), 1); self.assertIn(installer.MEMORY_MARK, (self.home / ".config/opencode/AGENTS.md").read_text()); self.assertIn("Rules.", ip.read_text()); self.assertEqual(ip.read_text().count(installer.MEMORY_MARK), 1)
         self.assertEqual(installer.setup_main_memory(self.home, ["claude", "opencode", "copilot"], log=lambda *a: None), []); self.assertEqual(cp.read_text().count(installer.MEMORY_MARK), 1); self.assertEqual(len(list(self.home.glob(".claude/CLAUDE.md.bak-*"))), 1)
         own = self.home / ".config/opencode/AGENTS.md"; own.write_text("Use amoire's recall.\n"); self.assertEqual(installer.setup_main_memory(self.home, ["opencode"], log=lambda *a: None), [])
+
+    def test_auto_memory_choice_is_reversible(self):
+        (self.home / ".claude").mkdir(); sp = self.home / ".claude/settings.json"; sp.write_text('{"model": "opus", "autoMemoryEnabled": true}')
+        self.assertTrue(installer.set_auto_memory(self.home, True, log=lambda *a: None)); self.assertEqual(json.loads(sp.read_text()), {"model": "opus", "autoMemoryEnabled": False})
+        self.assertIn("claude.settings", installer.load_state()["main_memory"]); installer.revert_main_memory(self.home, env={}, log=lambda *a: None); self.assertEqual(json.loads(sp.read_text()), {"model": "opus", "autoMemoryEnabled": True})
+        (self.home / "amoire-data/setup.json").unlink()
+        h2 = Path(self.d.name) / "h2"; (h2 / ".claude").mkdir(parents=True); self.assertTrue(installer.set_auto_memory(h2, True, log=lambda *a: None)); sp2 = h2 / ".claude/settings.json"; self.assertTrue(sp2.exists())
+        installer.revert_main_memory(h2, env={}, log=lambda *a: None); self.assertFalse(sp2.exists())
+        (self.home / "amoire-data/setup.json").unlink()
+        h3 = Path(self.d.name) / "h3"; (h3 / ".claude").mkdir(parents=True); (h3 / ".claude/settings.json").write_text('{"autoMemoryEnabled": false}')
+        self.assertFalse(installer.set_auto_memory(h3, True, log=lambda *a: None)); self.assertFalse((self.home / "amoire-data/setup.json").exists())
 
     def test_memory_import_creates_facts_and_lessons_once(self):
         repo = self.home / "Projects/film"; repo.mkdir(parents=True); pdir = self.home / ".claude/projects/-Users-x-Projects-film"; (pdir / "memory").mkdir(parents=True)
@@ -751,14 +762,55 @@ class Setup(unittest.TestCase):
 
     def test_wizard_answers_and_subset(self):
         (self.home / ".claude").mkdir(); (self.home / ".config/opencode").mkdir(parents=True)
-        answers = iter(["y", "y"]); logs = []
+        answers = iter(["y", "y", "y"]); logs = []
         installer.run(self.home, read=lambda p: next(answers), env={}, log=lambda s: logs.append(s), command=["/x/amoire", "server"])
         self.assertIn("Found: Claude Code, OpenCode", "\n".join(logs)); self.assertIn("amoire", (self.home / ".claude.json").read_text()); self.assertIn("amoire", (self.home / ".config/opencode/opencode.json").read_text()); self.assertFalse(json.loads((self.home / ".claude/settings.json").read_text())["autoMemoryEnabled"])
+        self.assertIn("turn it back on", "\n".join(logs))
         self.assertIn(installer.MEMORY_MARK, (self.home / ".config/opencode/AGENTS.md").read_text()); self.assertIn("Done.", logs[-2])
         home2 = Path(self.d.name) / "second"; (home2 / ".claude").mkdir(parents=True); (home2 / ".config/opencode").mkdir(parents=True)
         answers = iter(["n", "2", "y"]); logs = []
         installer.run(home2, read=lambda p: next(answers), env={}, log=lambda s: logs.append(s), command=["/x/amoire", "server"])
         self.assertFalse((home2 / ".claude.json").exists()); self.assertIn("amoire", (home2 / ".config/opencode/opencode.json").read_text()); self.assertIn(installer.MEMORY_MARK, (home2 / ".config/opencode/AGENTS.md").read_text()); self.assertFalse((home2 / ".claude/CLAUDE.md").exists())
+
+    def test_uninstall_reverts_everything_setup_changed(self):
+        repo = self.home / "Projects/film"; repo.mkdir(parents=True); pdir = self.home / ".claude/projects/-Users-x-Projects-film"; (pdir / "memory").mkdir(parents=True)
+        (pdir / "s.jsonl").write_text(json.dumps({"cwd": str(repo)}) + "\n"); (pdir / "memory/a.md").write_text("---\nname: check-sources\ndescription: \"Name the source\"\nmetadata:\n  type: feedback\n  modified: 2026-11-25T00:00:00.000Z\n---\n\nGive a source.\n")
+        (self.home / ".claude").mkdir(exist_ok=True); (self.home / ".claude.json").write_text(json.dumps({"theme": "dark", "mcpServers": {"other": {"command": "x"}}}))
+        (self.home / ".claude/settings.json").write_text(json.dumps({"model": "opus", "autoMemoryEnabled": True})); (self.home / ".claude/CLAUDE.md").write_text("# Style\nBe brief.\n")
+        (self.home / ".config/opencode").mkdir(parents=True); (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"model": "m", "mcp": {"servers": {"other": {"type": "local", "command": ["y"]}}}}))
+        (self.home / ".copilot").mkdir()
+        answers = iter(["y", "y", "y", "y"]); installer.run(self.home, read=lambda p: next(answers), env={}, log=lambda *a: None, command=["/x/amoire", "server"])
+        self.assertFalse(json.loads((self.home / ".claude/settings.json").read_text())["autoMemoryEnabled"])
+        self.assertEqual(len(store.load("film")), 1); self.assertTrue((self.home / "amoire-data/setup.json").exists()); self.assertIn(installer.MEMORY_MARK, (self.home / ".claude/CLAUDE.md").read_text())
+        logs = []; installer.uninstall(self.home, read=lambda p: "y", env={}, log=lambda s: logs.append(s))
+        self.assertEqual(json.loads((self.home / ".claude.json").read_text()), {"theme": "dark", "mcpServers": {"other": {"command": "x"}}})
+        self.assertEqual(json.loads((self.home / ".config/opencode/opencode.json").read_text()), {"model": "m", "mcp": {"servers": {"other": {"type": "local", "command": ["y"]}}}})
+        self.assertEqual(json.loads((self.home / ".claude/settings.json").read_text()), {"model": "opus", "autoMemoryEnabled": True}); self.assertEqual((self.home / ".claude/CLAUDE.md").read_text(), "# Style\nBe brief.\n")
+        for gone in (".copilot/mcp-config.json", ".copilot/copilot-instructions.md", ".config/opencode/AGENTS.md", "amoire-data/setup.json"): self.assertFalse((self.home / gone).exists(), gone)
+        self.assertEqual(store.load("film"), []); self.assertTrue(any("complete" in x for x in logs))
+        installer.uninstall(self.home, read=lambda p: "y", env={}, log=lambda s: logs.append(s)); self.assertIn("nothing to revert", "\n".join(logs))
+
+    def test_uninstall_keeps_later_edits_and_linked_imports(self):
+        (self.home / ".claude").mkdir(); (self.home / ".claude.json").write_text('{"theme":"dark"}'); (self.home / ".claude/CLAUDE.md").write_text("# Style\nBe brief.\n")
+        installer.install_mcp(self.home, ["/x/amoire", "server"], ["claude"], log=lambda *a: None); installer.setup_main_memory(self.home, ["claude"], log=lambda *a: None)
+        repo = self.home / "Projects/film"; repo.mkdir(parents=True); pdir = self.home / ".claude/projects/-Users-x-Projects-film"; (pdir / "memory").mkdir(parents=True); (pdir / "s.jsonl").write_text(json.dumps({"cwd": str(repo)}) + "\n"); (pdir / "memory/a.md").write_text("Body.\n")
+        installer.migrate_claude_memory(self.home, log=lambda *a: None)
+        store.change("film", lambda rs: rs.append({"id": "f002", "kind": "fact", "date": "2026-12-25", "for": ["all"], "tag": "links", "what": "x", "source": "ours", "links": [["about", "f001"]]}))
+        self.assertEqual(installer.remove_imported_records(log=lambda *a: None), {"removed": 0, "kept": 1})
+        cj = json.loads((self.home / ".claude.json").read_text()); cj["extra"] = True; (self.home / ".claude.json").write_text(json.dumps(cj)); (self.home / ".claude/CLAUDE.md").write_text((self.home / ".claude/CLAUDE.md").read_text() + "\nMore notes.\n")
+        installer.uninstall(self.home, yes=True, env={}, log=lambda *a: None)
+        cj = json.loads((self.home / ".claude.json").read_text()); self.assertTrue(cj["extra"]); self.assertNotIn("amoire", cj["mcpServers"] if "mcpServers" in cj else {})
+        text = (self.home / ".claude/CLAUDE.md").read_text(); self.assertIn("More notes.", text); self.assertNotIn(installer.MEMORY_MARK, text); self.assertTrue(text.startswith("# Style\nBe brief."))
+        self.assertFalse((self.home / ".claude/settings.json").exists()); self.assertEqual(len(store.load("film")), 2)
+
+    def test_uninstall_without_state_and_optional_removals(self):
+        (self.home / ".claude").mkdir(); (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"amoire": {"command": "x"}}})); (self.home / ".claude/settings.json").write_text('{"autoMemoryEnabled": false}')
+        (self.home / ".claude/CLAUDE.md").write_text("old\n\n" + installer.MEMORY_TEXT); (self.home / ".config/opencode").mkdir(parents=True); (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"servers": {"amoire": {"type": "local", "command": ["x"]}}}}))
+        installer.revert_mcp(self.home, env={}, state={}, log=lambda *a: None); installer.revert_main_memory(self.home, env={}, state={}, log=lambda *a: None)
+        self.assertFalse((self.home / ".claude.json").exists()); self.assertFalse((self.home / ".config/opencode/opencode.json").exists()); self.assertEqual((self.home / ".claude/CLAUDE.md").read_text(), "old\n"); self.assertFalse(json.loads((self.home / ".claude/settings.json").read_text())["autoMemoryEnabled"])
+        fake_app = Path(self.d.name) / "fake-app"; fake_app.mkdir(); (fake_app / ".amoire-install").touch(); seen = []
+        with mock.patch.object(installer, "managed_app_dir", lambda: fake_app), mock.patch.object(installer, "remove_app_later", lambda p: seen.append(p)), mock.patch.object(settings, "CHECKOUT", False):
+            (self.home / "amoire-data").mkdir(exist_ok=True); (self.home / "amoire-data/keep.txt").write_text("x"); installer.uninstall(self.home, yes=True, purge_memory=True, env={}, log=lambda *a: None); self.assertEqual(seen, [fake_app]); self.assertFalse((self.home / "amoire-data").exists())
 
 
 if __name__ == "__main__": unittest.main()
