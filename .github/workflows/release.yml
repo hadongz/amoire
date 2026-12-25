@@ -19,8 +19,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: python -m unittest tests/test_server.py
+      # Some tests start /usr/bin/python3 and expect it to hand over to .venv
+      # (settings.own_python), as on a developer machine.
+      - name: Set up .venv
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements.txt
+      - run: .venv/bin/python -m unittest tests/test_server.py
 
   release:
     needs: test
