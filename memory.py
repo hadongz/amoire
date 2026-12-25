@@ -53,6 +53,7 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
         So keep every lesson, show the few that fit.
 Look after it:
   memory.py check     every record complete, no broken link, no committed verdict altered (exit 1 on a problem)
+  repair.py           (installed: amoire repair) older records with empty fields: an agent proposes what to fill in, the user chooses
   memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; how good the sealed guesses were; lessons that were shown, not followed, and right; whether checks before showing held; how many titles were opened
   memory.py adopt     take over a copy (data/projects, or the project's own) that something else changed, if it holds everything we have
   memory.py mirror    write our records over those copies
@@ -185,6 +186,7 @@ def add(o, name, recs, raw):
     if o.kind == "lesson" and "?" not in (o.check or ""): sys.exit(settings.CHECK.format("--check"))
     if o.kind == "trait": sys.exit("a trait is saved with the remember tool (kind trait), always for all projects")
     if o.type == "verdict" and o.score is None and o.felt is None and not o.felt_why: sys.exit("not saved: " + settings.NO_MARK.format("--score", "--felt", "--felt-why"))
+    if o.type == "verdict" and not (str(o.gist or "").strip() and str(o.part or "").strip()): sys.exit("not saved: " + settings.NAMED.format("--gist", "--part"))
     try: o.kind not in settings.LESSONS or name == settings.SHARED or records.reach(d, name, raw, o.general, o.when, o.only_here)
     except ValueError as e: sys.exit(str(e))
     old = {"--link replaces=": [to for rel, to in d["links"] if rel == "replaces"], "--corrects": o.corrects, "--still-true": o.still_true}

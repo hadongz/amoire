@@ -13,7 +13,7 @@ from pathlib import Path
 
 import lookup, records, report, settings, store, tools, worth
 
-VERSION = "0.0.3"  # the only place; pyproject.toml reads it from here
+VERSION = "0.0.0"  # a placeholder, no need to bump it: the release workflow puts the real number in the build, and pyproject.toml reads it from here
 SHARED = settings.SHARED
 MAX_LESSONS, MAX_EVENTS, MAX_SHARED, MAX_TRAITS, MAX_FAR = 3, 5, 4, 5, 2  # placeholders to tune
 MAX_FULL, MAX_TITLES = 2, 10  # past events for a job: the best in full, the next as titles for the agent to open. Of the first 2 in 32 real searches 29 were right on the point and 22 useless, of the next 3 16 and 50.
@@ -248,7 +248,9 @@ def remember(o, args):
     if kind not in tools.KINDS: raise ValueError("kind must be one of " + ", ".join(tools.KINDS))
     if not what: raise ValueError("what is empty")
     if kind == "verdict" and not said: raise ValueError("a verdict needs the user's exact words in said")
-    if kind == "verdict" and score is None and felt is None and not args.get("felt_why"): raise ValueError("not saved: " + settings.NO_MARK.format("score", "felt", "felt_why"))
+    if kind == "verdict":  # all that is missing in one reply, so that one more try is enough
+        miss = [settings.NO_MARK.format("score", "felt", "felt_why")] * (score is None and felt is None and not args.get("felt_why")) + [settings.NAMED.format("gist", "part")] * (not all(str(args.get(k) or "").strip() for k in ("gist", "part")))
+        if miss: raise ValueError("not saved: " + ". Also: ".join(miss))
     if kind != "verdict" and given("score", "felt", *MARKS, "case", "gist", "guess"): raise ValueError(f"score, felt, {', '.join(MARKS)}, case, gist and guess belong to a verdict")
     if kind != "idea" and given("ask"): raise ValueError("ask belongs to an idea")
     if given("unused"): raise ValueError("not saved: unused is now two: not_followed, for a lesson that fitted, and did_not_fit")
