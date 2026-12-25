@@ -14,7 +14,13 @@ A stand-alone memory and reasoning app for AI agents, for any kind of project. W
 Works the same with any agent app that can start a local MCP server (stdio) and call its tools. It needs no shell, no skills or hooks of the app, and no particular model.
 
 ## Install
-Needs Python 3.9 or newer. Two ways:
+Needs Python 3.9 or newer.
+
+**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory (it backs up and edits `~/.claude/settings.json` and the apps' global instructions; old memories are kept), and whether to import Claude Code's project `memory/*.md` files as facts and lessons. Raw session transcripts are left untouched.
+```sh
+curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh | sh
+```
+Run `~/.amoire-app/bin/amoire setup` again at any time (it skips what is already set up) or `amoire setup --home /tmp/test-home` to try it without touching your own configs. Every edited file gets a `.bak-<time>` copy beside it.
 
 **As a package**, in a folder of its own:
 ```sh
