@@ -99,12 +99,6 @@ def fill(recs, items, name):
         if any(reach.values()): records.reach(r, name, recs, *reach.values())
 
 
-def moved(recs, items, name):
-    """Core memories come with every job. A field filled in late can move them, and the user should know."""
-    after = copy.deepcopy(recs); fill(after, items, name); a, b = (list(worth.cores(records.live(x))) for x in (recs, after))
-    return ", ".join([f"{i} becomes one" for i in b if i not in a] + [f"{i} is one no longer" for i in a if i not in b])
-
-
 def propose(name, text):
     """Checks the whole list before it says anything, so that all of it can be put right in one go."""
     try: given = json.loads(text)
@@ -132,7 +126,6 @@ def propose(name, text):
         if r.get("said"): out.append(f"   You said: \"{r['said']}\"")
         out += [f"   + {k}: {v}" for k, v in x["new"].items()] + [f"   stays empty, {k}: {v}" for k, v in x["blank"].items()]
         if x["why"]: out.append(f"   Rests on: {x['why']}")
-        if m := moved(recs, [x], name): out.append(f"   Changes what every job is shown, the core memories: {m}")
     return "\n".join(out + [f"\nFor the agent: show the user this whole list, in their language if they prefer, and ask which numbers to save. Then: {program()} save {name} --only 1,3 --said \"their words\" (or --only all, --only none)"])
 
 

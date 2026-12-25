@@ -9,7 +9,7 @@ Your memory is read by --freeze and by nothing else, and never written. The sets
 
 What is asked
   hidden    one past event at a time is made blank, then recall gets its title, and its description. Right: a lesson that was linked to it is shown. The links were made by agents that saw recall's replies, which favours the ranking of that time
-  real      real.json, by hand: past searches, each on the records that existed then, with marks for what is shown: 2 speaks to this very job, 1 useful background, 0 no use. What a reply only names by its title is counted apart: it helps only if the agent opens it, and that this can't tell
+  real      real.json, by hand: past searches, each on the records that existed then, with marks for what is shown: 2 speaks to this very job, 1 useful background, 0 no use. What a reply only names by its title is counted apart: it helps only if the agent opens it, and that this can't tell. The list of all other lessons is counted apart too (others): it is there whatever the question
   far       far.json, by hand: past searches and the lessons of other projects that fit them
   saves     each past save again, on the records before it, without saying which older record it ends. Right: the reply names that record. Needless: it asks although nothing ended
 What it can't tell: whether an agent then does better work. That takes the same jobs done with and without amoire."""
@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT)); import records, settings
 ASKS = 2  # raise it when a version would be asked differently: older answers then no longer count
 HEAD = re.compile(r"((?:[\w.-]+:)?[eifrlt]\d{3,}) (?:verdict|fault|review|test|score|event|idea|fact|rule|lesson|trait)\b")  # how every version starts a record in a reply
+OTHERS = re.compile(r"\n\nThe other lessons of this project, newest first\..*?(?=\n\n[A-Z]|\Z)", re.S)  # the list of all other lessons: no search picked them, so they are counted apart, or every lesson would be found for free
 BLANK = "blankedrecord"  # no question holds this word
 
 
@@ -111,6 +112,10 @@ class Version:
         raise RuntimeError(f"{self.name} can't load the records: {said[:500]}")
 
 
+def picked(text): return OTHERS.sub("", text)
+def listed(text): return ids("".join(OTHERS.findall(text)))
+
+
 def ids(text, full=True):
     """The records a reply shows in full, in order, or those it only names by their title: nothing indented follows. The first version named shared ones without saying so."""
     out, shared, lines = [], False, text.splitlines()
@@ -136,11 +141,11 @@ def run(v, S):
     out |= {"fixed": info["fixed"], "reply": round(statistics.mean(sizes)), "ms": round(statistics.median(times), 1), "left_out": info["gone"] + sorted(f"every {l}" for l in v.links), "far": [far_by[n] for n in range(len(far))]}
     firsts = []  # letters of the first reply in a session: later ones can be shorter
     def hidden(q):
-        r = by[q["project"], q["id"]][1]; got = [t for t, _ in v.ask(state(every, hide=(q["project"], q["id"])), config, q["project"], [recall({"about": r["tag"]}), recall({"about": r["what"]})])[0]]; firsts.append(len(got[0])); return [ids(t) for t in got]
+        r = by[q["project"], q["id"]][1]; got = [t for t, _ in v.ask(state(every, hide=(q["project"], q["id"])), config, q["project"], [recall({"about": r["tag"]}), recall({"about": r["what"]})])[0]]; firsts.append(len(got[0])); return [ids(picked(t)) for t in got]
     def past(q):
         """On the records of that moment. One without a time of day counts from its day on."""
         there = lambda p, n, r: r["at"] < q["at"] if r.get("at") else r["date"] <= q["at"][:10]
-        text = v.ask(state(every, there), config, q["project"], [recall(q)])[0][0][0]; return [[i for i in ids(text, full) if ":" not in i] for full in (True, False)]
+        text = v.ask(state(every, there), config, q["project"], [recall(q)])[0][0][0]; return [[i for i in x if ":" not in i] for x in (ids(picked(text)), ids(picked(text), False), listed(text))]
     def save(q):
         n, r = by[q["project"], q["id"]]; links = [to for rel, to in r.get("links", []) if rel in ("proven_by", "about")]
         args = {"kind": r["kind"], "what": r["what"], "title": r["tag"], "said": r.get("said"), "part": r.get(called.get(q["project"], "part")), "area": ",".join(r["for"]), "links": links, "ask": r.get("ask"), **{k: r.get(k) for k in ("general", "when")}, "only_here": None if r.get("general") else r.get("only_here") or "the reason was not kept"}
@@ -148,21 +153,21 @@ def run(v, S):
         if r["kind"] == "lesson": args["check"] = r.get("check") or "The question was not kept?"  # versions that don't know it don't get it
         text = v.ask(state(every, lambda p, m, x: p != q["project"] or m < n), config, q["project"], [("remember", args)])[0][0][0]; return {"named": ids(text), "saved": text.startswith("saved")}
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool: got = [list(pool.map(f, qs)) for f, qs in ((hidden, Q["hidden"]), (past, real), (save, Q["saves"]))]
-    out |= {"hidden": got[0], "real": [x for x, _ in got[1]], "titles": [x for _, x in got[1]], "saves": got[2]} | {"first": round(statistics.mean(firsts or [0]))}; file.parent.mkdir(exist_ok=True); file.write_text(json.dumps(out)); return out
+    out |= {"hidden": got[0], "real": [x for x, _, _ in got[1]], "titles": [x for _, x, _ in got[1]], "others": [x for *_, x in got[1]], "saves": got[2]} | {"first": round(statistics.mean(firsts or [0]))}; file.parent.mkdir(exist_ok=True); file.write_text(json.dumps(out)); return out
 
 
 # ---- what the answers are worth ----
 def scores(a, S):
     """{measure: one number per question}. Higher is better, but for those named in FEWER."""
-    Q, real, far = loads(S / "questions.json"), loads(S / "real.json"), loads(S / "far.json"); hit = lambda k: [int(bool(set(q["want"]) & set(x[k]))) for q, x in zip(Q["hidden"], a["hidden"])]; titles = a.get("titles") or [[] for _ in real]; mark = lambda shown, *m: [sum(q["marks"].get(i) in m for i in x) for q, x in zip(real, shown)]  # versions asked before there were titles have none
+    Q, real, far = loads(S / "questions.json"), loads(S / "real.json"), loads(S / "far.json"); hit = lambda k: [int(bool(set(q["want"]) & set(x[k]))) for q, x in zip(Q["hidden"], a["hidden"])]; titles, others = (a.get(k) or [[] for _ in real] for k in ("titles", "others")); mark = lambda shown, *m: [sum(q["marks"].get(i) in m for i in x) for q, x in zip(real, shown)]  # versions asked before there were titles have none
     ended = [(q, x) for q, x in zip(Q["saves"], a["saves"]) if q["want"]]; rest = [x for q, x in zip(Q["saves"], a["saves"]) if not q["want"]]
     return {"hidden, by title": hit(0), "hidden, by description": hit(1), "real, useful shown": mark(a["real"], 1, 2), "real, to the point": mark(a["real"], 2), "real, no use": mark(a["real"], 0),
-            "titles, useful": mark(titles, 1, 2), "titles, to the point": mark(titles, 2), "titles, no use": mark(titles, 0),
+            "titles, useful": mark(titles, 1, 2), "titles, to the point": mark(titles, 2), "titles, no use": mark(titles, 0), "others, useful": mark(others, 1, 2), "others, to the point": mark(others, 2), "others, no use": mark(others, 0),
             "far, right": [len(set(q["want"]) & set(x)) for q, x in zip(far, a["far"])], "far, wrong": [len(set(x) - set(q["want"])) for q, x in zip(far, a["far"])],
             "saves, outdated named": [len(set(q["want"]) & set(x["named"])) for q, x in ended], "saves, asked needlessly": [int(bool(x["named"])) for x in rest]}
 
 
-FEWER = {"real, no use", "titles, no use", "far, wrong", "saves, asked needlessly"}
+FEWER = {"real, no use", "titles, no use", "others, no use", "far, wrong", "saves, asked needlessly"}
 
 
 def chance(won, lost):
@@ -177,7 +182,7 @@ def table(runs, S):
     for m in names:
         if all_[0][1][m]: n = len(all_[0][1][m]); row(f"{m}" + ("  (fewer)" if m in FEWER else ""), [(f"{sum(s[m]) / n:.1%}" if m.startswith("hidden") else f"{sum(s[m])}/{sum(len(q['want']) for q in ended)}" if m == "saves, outdated named" else f"{sum(s[m])}/{n}" if m.startswith("saves") else f"{sum(s[m])}") for _, s in all_])
     row("letters in a first reply", [str(a["first"]) for a in runs]); row("letters in a later one", [str(a["reply"]) for a in runs]); row("letters in every session", [str(a["fixed"]) for a in runs]); row("milliseconds per recall", [f"{a['ms']:.0f}" for a in runs])
-    for k, label in (("real", "real, shown without a mark"), ("titles", "titles, without a mark")):
+    for k, label in (("real", "real, shown without a mark"), ("titles", "titles, without a mark"), ("others", "others, without a mark")):
         if real: row(label, [str(sum(i not in q["marks"] for q, x in zip(real, a.get(k) or []) for i in x)) for a in runs])
     print(f"\n  hidden: {len(Q)} events. Showing the three lessons with the most links whatever the question: {same / max(1, len(Q)):.1%}. real: {len(real)} searches, sums over all of them.")
     for a in runs:

@@ -68,7 +68,6 @@
       const age = p.born ? Math.max(0, now - p.born) : 1e9, grow = still.matches || age > 450 ? 1 : 1 - (1 - age / 450) ** 3, r = p.r * grow; if (grow < 1) busy = true
       c.globalAlpha = lit(p) ? 1 : .16
       shape(c, p, r + 2); c.fillStyle = ink.region; c.fill(); shape(c, p, r); c.fillStyle = ink[p.n.group]; c.fill()
-      if (p.n.core) { c.strokeStyle = ink.ink; c.lineWidth = 1.5; c.beginPath(); c.arc(p.x, p.y, r + 4.5, 0, 7); c.stroke() }
       if (p.key === sel) { c.strokeStyle = ink.ink; c.lineWidth = 2.5 / Math.max(1, k * .7); shape(c, p, r + 1); c.stroke() }
       if (fresh.has(p.key)) {
         c.strokeStyle = ink[p.n.group]; c.lineWidth = 2; c.beginPath(); c.arc(p.x, p.y, r + 9, 0, 7); c.stroke()
@@ -85,7 +84,7 @@
     }
     const face = "system-ui, -apple-system, sans-serif"
     for (const [name, x, y] of names) write(name, X(x), Y(y) - 9, `650 16px ${face}`, ink.ink, 1, true)
-    const rank = p => (p.key === focus ? 1e4 : 0) + (close?.has(p.key) && close.size < 16 ? 5e3 : 0) + (p.n.kind === "part" || p.n.kind === "general" ? 2e3 : 0) + (p.n.core ? 1e3 : 0) + (fresh.has(p.key) ? 3e3 : 0) + p.r
+    const rank = p => (p.key === focus ? 1e4 : 0) + (close?.has(p.key) && close.size < 16 ? 5e3 : 0) + (p.n.kind === "part" || p.n.kind === "general" ? 2e3 : 0) + (fresh.has(p.key) ? 3e3 : 0) + p.r
     for (const p of [...ps].sort((a, b) => rank(b) - rank(a))) {
       if (rank(p) < 2e3 && k < 1.7 || focus && !close.has(p.key) && p.n.kind !== "part") continue
       const t = p.n.title, hub = p.n.group === "hub"; write(t.length > 32 ? t.slice(0, 30) + "…" : t, X(p.x), Y(p.y + p.r) + (fresh.has(p.key) ? 10 * k : 0) + 15, `${hub ? 550 : 450} ${hub ? 13 : 12}px ${face}`, hub ? ink.ink2 : ink.ink, lit(p) ? 1 : .3)

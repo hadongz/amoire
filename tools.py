@@ -8,6 +8,7 @@ number = lambda d: {"type": "number", "description": d}
 
 INSTRUCTIONS = '''Memory shared by the user's agent apps, kept per project; this session's project is picked automatically.
 Call recall before a task whose outcome the user will judge, or when earlier work may matter, and again after a long conversation was shortened; full: true gives the whole starter set for a big job. If a lesson applies, change what you do, and say in a clause what you changed.
+Before each step that is costly to redo, call recall with choosing and instead: it shows how similar choices ended.
 Before you show such work, call guess: it wants the place that shows each lesson was followed.
 When the user comments on work, call feedback with their words before you fix anything. Call remember when they judge work (their exact words), state a lasting fact or preference, or a lesson is proven. Not for what the code or git shows, nor for this conversation only.
 If they give no number and just move on, read their reply and save your reading as felt. When something changed, save how it is now: remember then asks what that does to close older records. With a verdict, say what became of every lesson recall showed, so the next session sees which ones work.
@@ -19,7 +20,9 @@ TOOLS = [
      "annotations": {"readOnlyHint": True},
      "inputSchema": {"type": "object", "properties": {
          "about": text("What you are about to do, in a few concrete words. Empty: the newest records. Only ids, such as \"e012 l003\": those records whole, with their links."),
-         "full": {"type": "boolean", "description": "True: all general ideas, rules, facts and blind spots, instead of the best matches."},
+         "choosing": text("Before a step that is costly to redo, such as building the whole once a part was liked: what you are about to do. Brings the user's verdicts on similar choices."),
+         "instead": text("With choosing, needed: the other ways you could take, and why not."),
+         "full": {"type": "boolean", "description": "True: all general ideas, rules and facts, instead of the best matches."},
          "area": text("With full: only this side of the work, such as design or tests. If a project needs one, the reply lists them."),
          "part": text("With full: also what was said about this part."),
          "project": text("Only to look into another project.")}}},
@@ -28,21 +31,15 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["said"], "properties": {
          "said": text("The user's words."),
          "area": text("Only this side of the work.")}}},
-    {"name": "guess", "description": "Before you show work the user will judge: find the place that shows each lesson was followed, name the complaints they are most likely to have, look for each and fix what you find. A likely one you can't fix: ask about that spot with a small sample first. Tell the user the weak spots that stay, but never what else the guess says. After they judge, name its id in remember.",
+    {"name": "guess", "description": "Before you show work the user will judge: do the check of every lesson recall showed on the finished work, fix what fails, and give the place that shows each one was followed. Tell the user the weak spots that stay. After they judge, name its id in remember.",
      "annotations": {"readOnlyHint": False, "destructiveHint": False},
      "inputSchema": {"type": "object", "required": ["part", "of"], "properties": {
          "part": text("The piece of work. The verdict must name the same one."),
          "of": text("What you are about to show, such as \"first draft\"."),
-         "complaints": {"type": "array", "maxItems": 3, "description": "What they are most likely to criticise, judged as the user and not as its maker.", "items": {"type": "object", "required": ["what", "sure", "now", "checked"], "properties": {
-             "idea": text("The idea it falls under, such as i003. If the project has none, leave it out."), "what": text("In a few words."), "sure": number("How sure you are that they will raise it with the work as it is now, in percent."),
-             "now": {"type": "string", "enum": list(settings.NOW), "description": "fixed: you repaired it. not there: you looked and did not find it. stays: it can't be fixed now."},
-             "checked": text("What you looked at and what you saw. For stays: why."),
-             "asked": text(f"For one that stays at {settings.LIKELY} percent or more: id of the user's verdict on a small sample of that spot, newer than your last guess on this part.")}}},
          "lessons": {"type": "array", "description": "Every lesson recall showed. Do its check on the finished work first.", "items": {"type": "object", "required": ["id", "now", "where"], "properties": {
              "id": text("Its id."), "now": {"type": "string", "enum": list(settings.PROOF)},
              "where": text("applied: the place in the work that shows it, and what is there. Otherwise: why."),
              "file": text("applied, if the work is in files: which one."), "quote": text("Words copied from that file at that place. They are looked up.")}}},
-         "why": text("Why you expect this."),
          "area": text("Side of the work. Empty: all.")}}},
     {"name": "remember", "description": "Save one record for this project: what the user judged, a lasting fact, a lesson, an idea.",
      "annotations": {"readOnlyHint": False, "destructiveHint": False},
@@ -61,7 +58,8 @@ TOOLS = [
          "did_not_fit": ids("Ids that had nothing to do with this work."),
          "case": {"type": "string", "enum": ["right", "wrong"], "description": "For a verdict linked to an idea: did the work go right or wrong on that idea?"},
          "gist": text("Required for a verdict: what failed or worked, without naming the part or the object. No reason given: say so."),
-         "guess": text("For a verdict: id of the sealed guess it answers."),
+         "chose": text("For a verdict, if recall was asked with choosing: what you did in the end, instead of what, and why."),
+         "guess": text("For a verdict: id that guess gave for this work."),
          "ask": text("For an idea: the question to ask of the whole work."),
          "check": text("For a lesson, needed: one yes/no question about the finished work that shows whether it was followed, such as \"Does every chart name its source?\""),
          "general": text("For a lesson or idea that would change a step in a different kind of work: said without this project's words, so a stranger understands it."),

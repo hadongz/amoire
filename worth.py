@@ -64,24 +64,6 @@ def won(every):
     return {i: tuple(n) for i, n in out.items()}
 
 
-def outcome(p, recs):
-    """Guess against verdict, by idea. Computed from the records each time, so nobody grades it by hand."""
-    by = {r["id"]: r for r in recs}; ver = [by[to] for rel, to in p.get("links", []) if rel == "about"]; ids = {v["id"] for v in ver if v.get("case") == "wrong"}
-    said = {r["id"] for r in recs if r["kind"] == "idea" and any(rel == "proven_by" and to in ids for rel, to in r.get("links", []))}
-    told = {c["idea"]: c for c in p["guess"]["complaints"] if c.get("idea")}; loose = any(not c.get("idea") for c in p["guess"]["complaints"])  # made when there were no ideas: whether it foresaw one can't be told by id
-    real = next((v["score"] for v in reversed(ver) if v.get("score") is not None), None)
-    read = next((v["felt"] for v in reversed(ver) if v.get("felt") is not None), None) if real is None else None  # our reading of the reply, never passed on as the user's number
-    return {"score": real, "read": read, "hit": sorted(said & set(told)), "surprise": [] if loose else sorted(said - set(told)), "false": sorted(set(told) - said)}
-
-
-def surprises(recs, area=None):
-    out = {}
-    for p in recs:
-        if p.get("status") == "revealed" and (not area or area in p["for"] or "all" in p["for"]):
-            for i in outcome(p, recs)["surprise"]: out.setdefault(i, []).append(p)
-    return out
-
-
 def taught(recs):
     """{verdict id: the ideas, lessons and rules that rest on it}."""
     out = collections.defaultdict(list)
@@ -91,31 +73,7 @@ def taught(recs):
     return out
 
 
-def returned(recs):
-    """{lesson or idea id: the verdicts, the last one of each piece of work, that went wrong on it after it was saved}: it was known, and the user had to say it again."""
-    at = {r["id"]: n for n, r in enumerate(recs)}; part = {r["id"]: r.get("part") or r["id"] for r in recs}; out = collections.defaultdict(dict)
-    for v, i in sorted((x for x in wrong(recs) if x[1] in at and at[x[1]] < at[x[0]]), key=lambda x: at[x[0]]): out[i].pop(part[v], None); out[i][part[v]] = v
-    return {i: list(vs.values()) for i, vs in out.items()}
-
-
-def cores(recs):
-    """{id: what it taught} of the core memories. The user's own picks first, shown at every job; then, strongest first, the verdicts that were strong, unexpected and taught something;
-    then the last verdict of each complaint that came back in RETURNS pieces of work. By strength alone those would never count, because what keeps happening is not unexpected.
-    The others show only at a job they fit. A strong moment without a lesson would take room and change nothing. Worked out each time, so nothing is stored. recs: live records, with the guesses."""
-    s, t = strengths(recs), taught(recs); own = [r["id"] for r in recs if r.get("core")]
-    more = [r["id"] for r in recs if s.get(r["id"], 0) >= settings.CORE_FROM and r["id"] not in own and not r.get("not_core") and (r.get("lesson") or t[r["id"]])]
-    more = own + sorted(more, key=lambda i: -s[i]); off = {r["id"] for r in recs if r.get("not_core")}
-    more += [vs[-1] for vs in sorted(returned(recs).values(), key=len, reverse=True) if len(vs) >= settings.RETURNS and vs[-1] not in off]
-    return {i: t[i] for i in list(dict.fromkeys(more))[:settings.MAX_CORE]}
-
-
-def news(was, now):
-    """What a save did to the core memories, for the agent to act on and pass on. was, now: the live records before and after it."""
-    a, b, s, old, t = cores(was), cores(now), strengths(now), strengths(was), taught(now); out = []; again = {vs[-1]: (l, len(vs)) for l, vs in returned(now).items() if len(vs) >= settings.RETURNS}; gone = [i for i in a if i not in b]
-    for r in now:
-        i = r["id"]
-        if i in b and i not in a and not r.get("core"):
-            out.append(f"{i} is now a core memory, shown at the jobs it fits" + (f" in place of {gone.pop()}" if gone else "") + ": " + (f"strong, unexpected ({s[i]:.2f}) and it taught something" if s.get(i, 0) >= settings.CORE_FROM else "the user has now said this in {1} pieces of work after {0} was saved".format(*again[i])) + f". Tell the user in one line. If they don't want it: {settings.COMMAND} core {i} --off --said \"their words\"")
-        if s.get(i, 0) >= settings.CORE_FROM > old.get(i, 0) and not r.get("not_core") and not r.get("lesson") and not t[i]:
-            out.append(f"{i} was strong and unexpected ({s[i]:.2f}) but has taught nothing yet. Save the lesson behind it, linked to {i}, and it becomes a core memory by itself")
-    return "\n".join(out)
+def untaught(was, now):
+    """Asks for the lesson behind a verdict that was strong and unexpected and has taught nothing yet. was, now: the live records before and after a save."""
+    s, old, t = strengths(now), strengths(was), taught(now)
+    return "\n".join(f"{r['id']} was strong and unexpected ({s[r['id']]:.2f}) but has taught nothing yet. Save the lesson behind it, linked to {r['id']}" for r in now if s.get(r["id"], 0) >= settings.STRONG > old.get(r["id"], 0) and not r.get("lesson") and not t[r["id"]])

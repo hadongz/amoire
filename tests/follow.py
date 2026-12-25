@@ -3,6 +3,8 @@
   follow.py pilot [VERSION]        8 jobs of their own with one version (none: the last commit): is there enough to improve?
   follow.py run [OLD NEW] [--jobs N]    N jobs (38) with each of both versions (none: the last commit, and the code as it is now). Goes on where it stopped
   follow.py score [OLD NEW]        compares what was run
+  follow.py house [WAY ...] [--jobs N] [--tried]    is amoire worth more than a notes file? The same N jobs (60) in one house with 29 lessons among 100 records, where 8 or 9 fit each job. WAY: none (no lessons), notes (all lessons
+                                   in CLAUDE.md), or a version of amoire; no WAY: none, notes and the code as it is now. Compares each way with the last one. --tried: 8 other jobs, as a pilot
 
 Each job has a memory of its own with three lessons the user taught by turning work down, among records about other things. The agent gets the job and the line most users give it, to call recall before a task; the rest is up to it.
 Everything is invented, nothing of your memory is read. It costs two agent runs a job, on your account: --model NAME takes another model than haiku.
@@ -87,6 +89,39 @@ def memory(job):
     return out
 
 
+# ---- one house with many lessons: what a memory looks like after some months ----
+AWAY = [("letter", "Letters end with a name", "A letter ends with the full name of the sender", "Does the letter end with a full name?", "nobody knew who had written it"), ("letter", "One request in a letter", "A letter asks for one thing only", "Does the letter ask for one thing?", "three requests at once, none was answered"), ("letter", "The date on top", "A letter has its date in the first line", "Is the date in the first line?", "no date on it"),
+        ("slide deck", "Six slides at most", "A slide deck has six slides at most", "Has the deck six slides or fewer?", "a deck without an end"), ("slide deck", "One picture a slide", "Every slide has exactly one picture", "Has every slide one picture?", "slides full of small pictures"), ("slide deck", "Dark ink on light ground", "Slides use dark ink on a light ground", "Is the ink dark and the ground light?", "nobody could read it in the sun"),
+        ("spreadsheet", "Totals on top", "A spreadsheet has its totals in the first row", "Are the totals in the first row?", "scrolling for the total"), ("spreadsheet", "Units in the header", "Every column of a spreadsheet has its unit in the header", "Has every header its unit?", "euros or cents, who knows"), ("spreadsheet", "No merged cells", "A spreadsheet has no merged cells", "Is it free of merged cells?", "sorting broke it"),
+        ("photo", "Faces stay out", "No face can be recognised in a photo", "Is every face hidden?", "a guest complained about a picture"), ("photo", "Upright photos for the wall", "A photo for the wall is upright", "Is the photo upright?", "it did not fit the frame"), ("photo", "Photos keep their colours", "A photo is never tinted", "Are the colours as they were?", "an orange sky")]
+THINGS = ["The boiler", "The van", "The back door", "The bakery next door", "The copy shop", "The cleaning crew", "The heating bill", "The ladder", "The garden shed"]
+NEWS = ["was checked in spring", "costs more since August", "is closed on Tuesdays", "belongs to the landlord", "needs a new lock"]
+
+
+def house(job):
+    """Every lesson of TEXT, CODE and AWAY with the verdict it came from, and 45 facts about nothing that matters here. The order changes from job to job, so that no lesson gains by its place."""
+    rnd = random.Random("house " + job["name"]); taught = [("page" if rules is TEXT else "Python module", *r[:4]) for rules in (TEXT, CODE) for r in rules.values()] + AWAY; news = [f"{a} {b}" for a in THINGS for b in NEWS]; rnd.shuffle(taught); rnd.shuffle(news); facts, out = iter(news), []
+    fact = lambda n, what: {"id": f"f{n:03d}", "kind": "fact", "date": f"2026-10-{1 + n % 28:02d}", "for": ["all"], "tag": " ".join(what.split()[:8]), "what": what, "source": "ours"}
+    for n, (thing, title, lesson, check, bad) in enumerate(taught, 1):
+        out += [fact(n, next(facts)), {"id": f"e{n:03d}", "kind": "event", "type": "verdict", "date": "2026-11-10", "for": ["all"], "tag": f"{thing} turned down: {' '.join(bad.split()[:4])}", "what": f"The user turned down a {thing}: {bad}", "said": f"no, {bad}", "outcome": "rejected", "score": 3, "case": "wrong", "source": "user"},
+                {"id": f"l{n:03d}", "kind": "lesson", "date": "2026-11-10", "for": ["all"], "tag": title, "what": lesson, "check": check, "source": "ours", "only_here": "the style of this house", "links": [["proven_by", f"e{n:03d}"]]}]
+    return out + [fact(len(taught) + n, what) for n, what in enumerate(facts, 1)]
+
+
+def notes(job):
+    """The same lessons as a notes file: what a user without amoire would keep."""
+    return "# What we learned\n" + "".join(f"- {r['tag']}: {r['what']}. Check: {r['check']}\n" for r in house(job) if r["kind"] == "lesson")
+
+
+def housed(js): return [{**j, "rules": list(TEXT if j["file"].endswith(".md") else CODE)} for j in js]
+
+
+class Way:
+    """How the agent gets the lessons of the house. Results are kept apart from those of the small memories."""
+    def __init__(self, what):
+        self.how = what if what in ("none", "notes") else "amoire"; v = None if self.how != "amoire" else bench.Version(None if what == "now" else what); self.name, self.files = (v.name, v.files) if v else (what, {}); self.code = "house-" + (v.code if v else what)
+
+
 def broken(job, folder):
     """{rule: broken?}, or None without a file that can be read: then the agent did not do the job."""
     rules = TEXT if job["file"].endswith(".md") else CODE; p = folder / job["file"]
@@ -97,14 +132,15 @@ def broken(job, folder):
 # ---- one run ----
 def once(job, v, model):
     with tempfile.TemporaryDirectory(prefix="amoire-follow-") as d:
-        d = Path(d); code, data, work = d / "code", d / "memory", d / "house"; work.mkdir(); (data / "projects").mkdir(parents=True); (work / "CLAUDE.md").write_text(ASKED); trial.git(work, "init", "-q")
+        how = getattr(v, "how", None); recs = house(job) if how else memory(job); fit = {r["id"] for r in recs if r["kind"] == "lesson" and r["tag"] in {(TEXT | CODE)[k][0] for k in job["rules"]}}
+        d = Path(d); code, data, work = d / "code", d / "memory", d / "house"; work.mkdir(); (data / "projects").mkdir(parents=True); (work / "CLAUDE.md").write_text({"none": "", "notes": notes(job)}.get(how, ASKED)); trial.git(work, "init", "-q")
         for k, b in v.files.items(): (code / k).parent.mkdir(parents=True, exist_ok=True); (code / k).write_bytes(b)
-        (data / "projects/house.jsonl").write_text("".join(json.dumps(r) + "\n" for r in memory(job))); env = {k: x for k, x in os.environ.items() if not k.startswith(("CLAUDE", "AMOIRE")) or k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")}
-        r = subprocess.run([sys.executable, str(code / "memory.py"), "rebuild"], env={**env, "AMOIRE_DATA": str(data)}, capture_output=True, text=True)
-        if r.returncode: raise RuntimeError(f"{v.name} can't load the invented memory: {r.stdout}{r.stderr}")
-        (d / "mcp.json").write_text(json.dumps({"mcpServers": {"amoire": {"command": sys.executable, "args": [str(code / "server.py")], "env": {"AMOIRE_DATA": str(data)}}}})); t = time.time()
-        try: r = subprocess.run([*AGENT, "--model", model, "--mcp-config", str(d / "mcp.json"), "--", job["job"]], cwd=work, env=env, capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired: return {"failed": f"over {LIMIT} s"}
+        (data / "projects/house.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs)); env = {k: x for k, x in os.environ.items() if not k.startswith(("CLAUDE", "AMOIRE")) or k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN")}
+        servers = {} if how in ("none", "notes") else {"amoire": {"command": sys.executable, "args": [str(code / "server.py")], "env": {"AMOIRE_DATA": str(data)}}}; r = subprocess.run([sys.executable, str(code / "memory.py"), "rebuild"], env={**env, "AMOIRE_DATA": str(data)}, capture_output=True, text=True) if servers else None
+        if r and r.returncode: raise RuntimeError(f"{v.name} can't load the invented memory: {r.stdout}{r.stderr}")
+        (d / "mcp.json").write_text(json.dumps({"mcpServers": servers})); t = time.time()
+        try: r = subprocess.run([*AGENT, "--model", model, "--mcp-config", str(d / "mcp.json"), "--", job["job"]], cwd=work, env=env, capture_output=True, text=True, timeout=LIMIT * (2 if how else 1), stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired: return {"failed": f"over {LIMIT * (2 if how else 1)} s"}
         log = [json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]; end = next((x for x in log if x.get("type") == "result"), {})
         if r.returncode or end.get("is_error") or not end: return {"failed": (r.stderr or str(end.get("result")) or "no result")[-300:]}
         parts = [c for x in log if x.get("type") in ("assistant", "user") for c in (x["message"]["content"] if isinstance(x["message"]["content"], list) else [])]; calls = {c["id"]: c["name"].split("__")[-1] for c in parts if c.get("type") == "tool_use"}
@@ -112,7 +148,7 @@ def once(job, v, model):
         keep = home() / "work" / v.code / job["name"]; shutil.rmtree(keep, ignore_errors=True); keep.mkdir(parents=True)
         if (work / job["file"]).exists(): shutil.copy(work / job["file"], keep)
         (keep / "log.jsonl").write_text(r.stdout)
-        return {"broken": broken(job, work), "shown": len(shown), "recall": sum(k == "recall" for k, _ in got), "guess": sum(k == "guess" and "is sealed" in s for k, s in got), "refused": sum(k == "guess" and "not saved" in s for k, s in got),
+        return {"broken": broken(job, work), "shown": len(shown & fit), "recall": sum(k == "recall" for k, _ in got), "guess": sum(k == "guess" and ("is sealed" in s or "is saved" in s) for k, s in got), "refused": sum(k == "guess" and "not saved" in s for k, s in got),
                 "turns": end.get("num_turns"), "cost": end.get("total_cost_usd"), "seconds": round(time.time() - t), "model": model}
 
 
@@ -127,13 +163,16 @@ def go(todo, model):
         wait = {pool.submit(once, j, v, model): (j, v) for j, v in todo}
         for n, f in enumerate(concurrent.futures.as_completed(wait), 1):
             j, v = wait[f]; r = f.result(); all_ = done(v); all_[j["name"]] = r; (home() / f"{v.code}.json").write_text(json.dumps(all_, indent=1)); bad += "failed" in r  # only this thread writes
-            print(f"{n}/{len(todo)} {j['name']} {v.name}: " + (f"FAILED {r['failed']}" if "failed" in r else "no file" if r["broken"] is None else f"{sum(r['broken'].values())} of 3 broken, guess {r['guess']}, {r['seconds']} s"), flush=True)
+            print(f"{n}/{len(todo)} {j['name']} {v.name}: " + (f"FAILED {r['failed']}" if "failed" in r else "no file" if r["broken"] is None else f"{sum(r['broken'].values())} of {len(r['broken'])} broken, guess {r['guess']}, {r['seconds']} s"), flush=True)
             if bad >= 5: [x.cancel() for x in wait]; sys.exit("five runs failed: stopped. See what they say; the next start goes on from here")
+
+
+def share(r): return sum(r["broken"].values()) / len(r["broken"])
 
 
 def summary(name, rs):
     ok = [r for r in rs if r.get("broken")]; mean = lambda k: statistics.mean(r[k] or 0 for r in ok)
-    if ok: print(f"{name}: {len(ok)} jobs, lessons broken {sum(sum(r['broken'].values()) for r in ok)} of {3 * len(ok)} ({statistics.mean(sum(r['broken'].values()) / 3 for r in ok):.0%}); all 3 lessons shown in {sum(r['shown'] >= 3 for r in ok)}, guess sealed in {sum(r['guess'] > 0 for r in ok)}, refused first in {sum(r['refused'] > 0 for r in ok)}; {mean('turns'):.1f} turns, {mean('seconds'):.0f} s, ${mean('cost'):.3f} a job" + (f"; without a file or failed {len(rs) - len(ok)}" if len(rs) > len(ok) else ""))
+    if ok: print(f"{name}: {len(ok)} jobs, lessons broken {sum(sum(r['broken'].values()) for r in ok)} of {sum(len(r['broken']) for r in ok)} ({statistics.mean(share(r) for r in ok):.0%}); fitting lessons recall showed {mean('shown'):.1f} a job, guess saved in {sum(r['guess'] > 0 for r in ok)}, refused first in {sum(r['refused'] > 0 for r in ok)}; {mean('turns'):.1f} turns, {mean('seconds'):.0f} s, ${mean('cost'):.3f} a job" + (f"; without a file or failed {len(rs) - len(ok)}" if len(rs) > len(ok) else ""))
     return ok
 
 
@@ -147,14 +186,14 @@ def power(base, fall, n, tries=1000, spread=.25):
     return hit / tries
 
 
-def score(a, b):
+def score(a, b, js=None):
     """Looks at the kept files again, so a rule of this test that was unfair can be put right without new runs."""
-    js = {j["name"]: j for j in jobs(90)}; again = lambda v: {n: {**r, "broken": broken(js[n], home() / "work" / v.code / n)} if n in js and "broken" in r else r for n, r in done(v).items()}; x, y = again(a), again(b); both = [n for n in x if not n.startswith("try-") and x[n].get("broken") and y.get(n, {}).get("broken")]
+    js = {j["name"]: j for j in js or jobs(90)}; again = lambda v: {n: {**r, "broken": broken(js[n], home() / "work" / v.code / n)} if n in js and "broken" in r else r for n, r in done(v).items()}; x, y = again(a), again(b); both = [n for n in x if not n.startswith("try-") and x[n].get("broken") and y.get(n, {}).get("broken")]
     summary(a.name, [r for n, r in x.items() if not n.startswith("try-")]); summary(b.name, [r for n, r in y.items() if not n.startswith("try-")])
     if not both: sys.exit("no job was done with both versions yet")
-    share = lambda r: sum(r["broken"].values()) / 3; d = [share(x[n]) - share(y[n]) for n in both]; rnd = random.Random(5); boot = sorted(statistics.mean(rnd.choices(d, k=len(d))) for _ in range(5000)); p = trial.fair(d); fall = statistics.mean(d); base = statistics.mean(share(x[n]) for n in both)
+    d = [share(x[n]) - share(y[n]) for n in both]; rnd = random.Random(5); boot = sorted(statistics.mean(rnd.choices(d, k=len(d))) for _ in range(5000)); p = trial.fair(d); fall = statistics.mean(d); base = statistics.mean(share(x[n]) for n in both)
     print(f"\n{a.name} -> {b.name}, {len(both)} jobs done with both: lessons broken {base:.0%} -> {base - fall:.0%}. Change {-100 * fall:+.0f} points, 95% range {-100 * boot[4874]:+.0f} to {-100 * boot[125]:+.0f}; better in {sum(v > 0 for v in d)}, worse in {sum(v < 0 for v in d)}, same in {sum(v == 0 for v in d)}; chance alone gives this in {p:.1%} of cases")
-    print("BETTER" if p < .05 and fall > 0 else "WORSE" if p < .05 else "NOT PROVEN, which is not the same as no effect", "| a fall this many jobs would show in 8 of 10 tries:", next((f"{f} points" for f in range(5, 100, 1) if base - f / 100 > 0 and power(base, f / 100, len(both)) >= .8), "none"))
+    print("BETTER" if p < .05 and fall > 0 else "WORSE" if p < .05 else "NOT PROVEN, which is not the same as no effect", *(["| a fall this many jobs would show in 8 of 10 tries:", next((f"{f} points" for f in range(5, 100, 1) if base - f / 100 > 0 and power(base, f / 100, len(both)) >= .8), "none")] if len(x[both[0]]["broken"]) == 3 else []))
     each = collections.defaultdict(lambda: [0, 0, 0])
     for n in both:
         for r in x[n]["broken"]: e = each[r]; e[0] += 1; e[1] += x[n]["broken"][r]; e[2] += y[n]["broken"][r]
@@ -162,9 +201,14 @@ def score(a, b):
 
 
 def main(a):
-    if not a or a[0] not in ("pilot", "run", "score") or "--help" in a: sys.exit(__doc__)
-    take = lambda k, other: a.pop(a.index(k) + 1) if k in a else other; model, n = take("--model", "haiku"), int(take("--jobs", 38)); what = [x for x in a[1:] if not x.startswith("--")]
+    if not a or a[0] not in ("pilot", "run", "score", "house") or "--help" in a: sys.exit(__doc__)
+    take = lambda k, other: a.pop(a.index(k) + 1) if k in a else other; model, n = take("--model", "haiku"), int(take("--jobs", 60 if a[0] == "house" else 38)); what = [x for x in a[1:] if not x.startswith("--")]
     if a[0] == "pilot": v = bench.Version(what[0] if what else "HEAD"); js = jobs(8, True); go([(j, v) for j in js], model); ok = summary(v.name, [done(v).get(j["name"], {}) for j in js]); print("broken: " + "; ".join(f"{j['name']} {', '.join(r for r, b in done(v)[j['name']]['broken'].items() if b) or '-'}" for j in js if done(v).get(j["name"], {}).get("broken"))); base = statistics.mean(sum(r["broken"].values()) / 3 for r in ok); print("enough to improve" if .3 <= base <= .75 else "NOT USABLE: under 30% there is nothing to improve, over 75% the lessons are too hard to keep"); return
+    if a[0] == "house":
+        tried = "--tried" in a; js = housed(jobs(8, True) if tried else jobs(n)); ways = [Way(x) for x in what or ["none", "notes", "now"]]; go([(j, w) for j in random.Random(1).sample(js, len(js)) for w in ways], model)
+        if tried: [summary(w.name, [done(w).get(j["name"], {}) for j in js]) for w in ways]; return
+        for w in ways[:-1]: score(w, ways[-1], js); print()
+        return
     pair = [bench.Version(x) for x in what] if len(what) == 2 else [bench.Version("HEAD"), bench.Version(None)]
     if a[0] == "run": go([(j, v) for j in random.Random(1).sample(jobs(n), n) for v in pair], model)
     score(*pair)
