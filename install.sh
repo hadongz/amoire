@@ -7,13 +7,21 @@ set -eu
 APP="${AMOIRE_APP:-$HOME/.amoire-app}"
 PKG="${AMOIRE_PACKAGE:-amoire}"
 
+# `curl ... | sh` leaves stdin at EOF; give the questions the terminal instead.
+ask_on_tty() {
+  if (exec </dev/tty) 2>/dev/null; then
+    exec "$APP/bin/amoire" "$@" </dev/tty
+  fi
+  exec "$APP/bin/amoire" "$@"
+}
+
 if [ "${1:-}" = "--uninstall" ]; then
   if [ ! -x "$APP/bin/amoire" ]; then
     echo "amoire is not installed in $APP" >&2
     exit 1
   fi
   shift
-  exec "$APP/bin/amoire" uninstall "$@"
+  ask_on_tty uninstall "$@"
 fi
 
 if ! python3 - <<'PY'
@@ -35,4 +43,4 @@ fi
 echo "Installing $PKG ..."
 "$APP/bin/python" -m pip install --upgrade --disable-pip-version-check "$PKG"
 touch "$APP/.amoire-install"
-exec "$APP/bin/amoire" setup "$@"
+ask_on_tty setup "$@"

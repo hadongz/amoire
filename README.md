@@ -18,15 +18,15 @@ Needs Python 3.9 or newer.
 
 **One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`), and whether to import Claude Code's project `memory/*.md` files as facts and lessons. Raw session transcripts are left untouched.
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh | sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)"
 ```
-Run `~/.amoire-app/bin/amoire setup` again at any time (it skips what is already set up) or `amoire setup --home /tmp/test-home` to try it without touching your own configs. Every edited file gets a `.bak-<time>` copy beside it.
+This form keeps your terminal on stdin so the questions can read your answers (`curl ... | sh` also works when a terminal is available). Run `~/.amoire-app/bin/amoire setup` again at any time (it skips what is already set up) or `amoire setup --home /tmp/test-home` to try it without touching your own configs. Every edited file gets a `.bak-<time>` copy beside it.
 
 **Uninstall** reverts what setup changed, using the record setup keeps in `~/.amoire/setup.json`: removes the `amoire` MCP entry (or restores the entry it replaced), restores Claude Code's `autoMemoryEnabled` to the value it had before setup, removes the Memory sections (restoring instruction files from backup when unchanged; edits you made after setup are kept), then asks whether to delete the records setup imported, the `~/.amoire-app` install, and your `~/.amoire` memory folder (kept by default).
 ```sh
 ~/.amoire-app/bin/amoire uninstall
 # or, from the same one-liner:
-curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh | sh -s -- --uninstall
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)" sh --uninstall
 ```
 `--yes` takes the default answers without asking (keeps memory unless `--purge-memory`). `--keep-app` keeps `~/.amoire-app`.
 

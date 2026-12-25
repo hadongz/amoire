@@ -820,6 +820,12 @@ class Setup(unittest.TestCase):
         installer.uninstall(self.home, yes=True, env={}, log=lambda *a: None)
         self.assertEqual(json.loads((self.home / ".claude.json").read_text()), claude); self.assertEqual(json.loads((self.home / ".config/opencode/opencode.json").read_text()), oc)
 
+    def test_no_terminal_gives_a_clear_message(self):
+        h = Path(self.d.name) / "h"; (h / ".claude").mkdir(parents=True)
+        env = {**os.environ, "AMOIRE_DATA": str(Path(self.d.name) / "data2")}
+        r = subprocess.run([sys.executable, str(ROOT / "installer.py"), "setup", "--home", str(h)], stdin=subprocess.DEVNULL, capture_output=True, text=True, start_new_session=True, env=env)
+        self.assertEqual(r.returncode, 2); self.assertIn("no terminal was available", r.stdout); self.assertIn("sh -c", r.stdout); self.assertFalse((h / ".claude.json").exists())
+
     def test_uninstall_without_state_and_optional_removals(self):
         (self.home / ".claude").mkdir(); (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"amoire": {"command": "x"}}})); (self.home / ".claude/settings.json").write_text('{"autoMemoryEnabled": false}')
         (self.home / ".claude/CLAUDE.md").write_text("old\n\n" + installer.MEMORY_TEXT); (self.home / ".config/opencode").mkdir(parents=True); (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"servers": {"amoire": {"type": "local", "command": ["x"]}}}}))
