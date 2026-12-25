@@ -92,6 +92,7 @@ def show(r, recs):
     if not r.get("core") and r["id"] in worth.cores(records.live(recs)): print(f"    core: chosen by itself, strength {worth.strengths(records.live(recs))[r['id']]:.2f}")
     n = worth.results(recs).get(r["id"])
     if n: print(f"    results: helped {n[0]}, misled {n[1]}")
+    if r["id"] in (skipped := worth.ignored(recs)): print(f"    not followed in {', '.join(skipped[r['id']])}, and the work went wrong on exactly this")
     by = {x["id"]: x for x in recs}
     for rel, to in r.get("links", []): print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
     for x in recs:
@@ -142,7 +143,17 @@ def stats(recs):
     print(f"\npredictions: {len(ps)} revealed, {sum(p.get('status') == 'sealed' for p in recs)} sealed" + (f"; complaints expected {n['hit']}, surprises {n['surprise']}, guessed but not raised {n['false']}" if ps else ""))
     seen = [(c["now"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"] if c.get("now")]
     if seen: print("complaints checked before showing: " + "; ".join(f"{k} {sum(a == k for a, _ in seen)}, {sum(h for a, h in seen if a == k)} of them raised all the same" for k in settings.NOW))
+    cs = [(c["sure"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"]]
+    if cs:
+        came, real = sum(hit for _, hit in cs), n["hit"] + n["surprise"]; base = came / len(cs); off = lambda say: sum((say(sure) - hit) ** 2 for sure, hit in cs) / len(cs); edges = (0, 25, settings.LIKELY, 60, 101)
+        bands = [(a, min(b - 1, 100), [hit for sure, hit in cs if a <= sure < b]) for a, b in zip(edges, edges[1:])]
+        print(f"  raised by the user: {came} of {len(cs)} expected complaints ({base:.0%}); expected by us: {n['hit']} of the {real} ideas behind what they raised" + (f" ({n['hit'] / real:.0%})" if real else ""))
+        print("  raised, by how sure we were: " + "; ".join(f"{a} to {b}%: {sum(got)} of {len(got)}" for a, b, got in bands if got))
+        print(f"  Brier score {off(lambda sure: sure / 100):.3f}, against {off(lambda sure: base):.3f} for saying {base:.0%} every time. Lower is better; about equal means that being sure told us nothing (Brier 1950, doi 10.1175/1520-0493(1950)078<0001:VOFEIT>2.0.CO;2)")
     user = lambda o: o["score"] if o["score"] is not None else "-" if o["read"] is None else "- (read as {:g})".format(o["read"])
     for p, o in ps: print(f"  {p['id']} {p['part']} {p['what']}: user {user(o)}; expected {len(o['hit'])}, surprises {len(o['surprise'])}, not raised {len(o['false'])}")
     vs = [(r, collections.Counter(rel for rel, _ in {tuple(l) for l in r.get("links", [])}), len(r.get("unused", []))) for r in recs if r.get("type") == "verdict"]; good, bad = (sum(k[x] for _, k, _ in vs) for x in ("helped_by", "misled_by"))
     print(f"lessons accounted for: helped {good}, misled {bad}, unused {sum(u for _, _, u in vs)}, in {sum(bool(u or k['helped_by'] or k['misled_by']) for _, k, u in vs)} of {len(vs)} verdicts")
+    got = worth.results(recs).values(); print(f"  as results: helped {sum(a for a, _ in got)}, misled {sum(b for _, b in got)}; a help counts for nothing where the verdict says the work went wrong on it. As proof that lessons work, the helps are {worth.cases(recs)} cases: several verdicts on one piece of work are one")
+    by = {r["id"]: r for r in recs}; left = worth.ignored(recs)
+    print("  shown, not followed, and the work went wrong on exactly that: " + ("; ".join(f"{i} {by[i]['tag']} ({', '.join(v)})" for i, v in left.items() if i in by) or "none"))

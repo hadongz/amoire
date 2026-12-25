@@ -20,12 +20,31 @@ def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True); tmp = path.with_suffix(".tmp"); tmp.write_text(text, encoding="utf-8"); tmp.replace(path)
 
 
+def mend(held):
+    """A program that is killed while it saves can leave a graph that doesn't open, though nothing in it is lost (measured: 34 of 320 kills). Both causes have a cure that touches no record:
+    a half-written list of the indexes, which Relate itself says to delete because the next save writes it anew, and a log that was only just begun, which opening for writing clears.
+    held: the caller has the lock already. If this doesn't help, connect() says what does."""
+    import relate
+    try:
+        with open(settings.STORE.parent / ".write.lock", "w") as lock:
+            if not held: fcntl.flock(lock, fcntl.LOCK_EX)
+            try: relate.connect(str(settings.STORE), read_only=True).close(); return  # another program was first
+            except relate.Error as e:
+                if "schema mirror" in str(e): shutil.rmtree(settings.STORE / ".relate/schema", ignore_errors=True)
+            relate.connect(str(settings.STORE)).close()
+    except (relate.Error, OSError): pass
+
+
 def connect(read=True, store=None):
     import relate
+    failed = 0
     for n in range(50):
         try: c = relate.connect(str(store or settings.STORE), read_only=read); break
         except relate.Error as e:
-            if "locked" not in str(e): sys.exit(f"Relate can't open {settings.STORE}: {e}\nNothing is lost: the copies in {settings.DATA} hold every record. Tell the user; `memory.py rebuild` builds the graph again from them")
+            if "locked" not in str(e):
+                failed += 1
+                if store or failed > 2: sys.exit(f"Relate can't open {settings.STORE}: {e}\nNothing is lost: the copies in {settings.DATA} hold every record. Tell the user; `memory.py rebuild` builds the graph again from them")
+                mend(held=not read); continue  # only change() opens for writing, and it holds the lock
             if n == 49: sys.exit("the memory is busy: another program holds the graph open")
             time.sleep(.1)
     if not read:
@@ -111,7 +130,7 @@ def foreign(c, name, old):
 
 def change(name, fn, adopt=False):
     """Read, change and write while no one else can. The graph takes the whole change or nothing, and only after reading it back;
-    what the user said is never rewritten. Then the plain copies are written."""
+    what the user said is never rewritten. Then the plain copies are written; if that fails, the record is saved all the same, and the reply says so."""
     settings.STORE.parent.mkdir(parents=True, exist_ok=True); os.chmod(settings.STORE.parent, 0o700)
     with open(settings.STORE.parent / ".write.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX); c = connect(read=False)
@@ -132,11 +151,12 @@ def change(name, fn, adopt=False):
                 c.execute("MATCH (p:Project {name: $n}) SET p.before = p.copy, p.copy = $h", {"n": name, "h": sha(text)}); c.commit()
             except BaseException as e: c.rollback(); sys.exit(f"not saved, the memory is as it was: {e}")
         finally: c.close()
-        if settings.file(name).exists():
+        try:
             day = settings.BACKUP / f"{name}-{datetime.date.today()}.jsonl"  # as it was before the first change of the day
-            if not day.exists(): settings.BACKUP.mkdir(exist_ok=True); shutil.copy2(settings.file(name), day)
-        for p in copies(name):
-            if p == settings.file(name) or p.parent.is_dir(): write(p, text)
+            if settings.file(name).exists() and not day.exists(): write(day, settings.file(name).read_text(encoding="utf-8"))
+            for p in copies(name):
+                if p == settings.file(name) or p.parent.is_dir(): write(p, text)
+        except OSError as e: sys.exit(f"SAVED in the graph, so don't send it again. Only a plain copy could not be written: {e}. Tell the user; the next save writes the copies again")
     return out
 
 

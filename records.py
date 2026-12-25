@@ -125,15 +125,20 @@ def unseal(rs, i, verdicts):
     x["status"] = "revealed"
 
 
-def corrected(recs):
-    """{old id: "id title" of what corrects it}. A correction that was itself replaced hands over to the newer record."""
+def corrections(recs):
+    """{old id: [the records that correct it]}. A correction that was itself replaced hands over to the newer record."""
     after = {to: r for r in recs if not r.get("retired") for rel, to in r.get("links", []) if rel == "replaces"}; out = {}
     for r in recs:
         for i in [] if r.get("retired") else r.get("corrects", []):
             x, been = r, set()
             while x["id"] in after and x["id"] not in been: been.add(x["id"]); x = after[x["id"]]
-            if x["id"] != i and f"{x['id']} {x['tag']}" not in out.setdefault(i, []): out[i].append(f"{x['id']} {x['tag']}")
-    return {i: "; ".join(x) for i, x in out.items() if x}
+            if x["id"] != i and x not in out.setdefault(i, []): out[i].append(x)
+    return {i: xs for i, xs in out.items() if xs}
+
+
+def corrected(recs):
+    """The same in words: {old id: "id title; id title"}."""
+    return {i: "; ".join(f"{x['id']} {x['tag']}" for x in xs) for i, xs in corrections(recs).items()}
 
 
 def live(recs):

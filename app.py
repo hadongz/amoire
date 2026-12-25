@@ -21,17 +21,18 @@ GROUPS = {**dict.fromkeys(settings.LESSONS, "lesson"), "verdict": "verdict"}  # 
 
 def graph():
     """(nodes, links) of every project, as plain dicts. Same records as recall shows: no sealed guess, nothing retired."""
-    nodes, links, ids = {}, [], {}
-    for name in store.names():
-        raw = store.load(name); rs = records.shown(raw); core = worth.cores(records.live(raw))
+    nodes, links, ids = {}, [], {}; every = store.load_all(); won = worth.won(every)
+    for name, raw in every.items():
+        rs = records.shown(raw); core = worth.cores(records.live(raw))
         if not rs: continue
         hub = f"project:{name}"; nodes[hub] = {"key": hub, "label": "Project", "group": "hub", "kind": "project", "title": name, "project": name}
         for r in rs:
             kind = r.get("type") or r.get("kind") or "fact"; key = f"{name}:{r['id']}"; ids[key] = r
             what = str(r.get("what") or "")
             n = {"key": key, "label": "Record", "group": GROUPS.get(kind, "fact"), "kind": kind, "id": r["id"], "project": name, "title": str(r.get("tag") or (what if len(what) < 60 else what[:57] + "…")), "what": what}
-            for k in ("lesson", "ask", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "core", "general", "when", "only_here", "later", "via"):
+            for k in ("lesson", "ask", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "core", "general", "when", "only_here", "via"):
                 if r.get(k) not in (None, ""): n[k] = r[k] if isinstance(r[k], (str, int, float)) else json.dumps(r[k], ensure_ascii=False)
+            if key in won: n["helped"], n["misled"] = won[key]  # counted here and not in the page, so that the map, recall and stats say the same
             if r["id"] in core: n.setdefault("core", "chosen by itself: strong, unexpected and it taught something")
             nodes[key] = n; over = hub
             if r.get("part"):
@@ -43,6 +44,7 @@ def graph():
         for rel, target in r.get("links") or []:
             to = target if ":" in target else f"{key.split(':')[0]}:{target}"; rel = re.sub(r"\W", "_", rel).upper()
             if to in ids and to != key and (key, rel, to) not in links: links.append((key, rel, to))
+    links += [(f"{name}:{x['id']}", "CORRECTS", f"{name}:{i}") for name, raw in every.items() for i, xs in records.corrections(raw).items() for x in xs if {f"{name}:{x['id']}", f"{name}:{i}"} <= ids.keys()]
     links += [(key, "SEEN_IN", to) for key, r in ids.items() for to in r.get("seen", []) if to in ids]  # a trait is shared, the verdicts that show it are in their projects
     shared = [(key, "GENERAL", "general") for key, r in ids.items() if r.get("general")]  # drawn, not stored: recall finds these by the job's words
     if shared: nodes["general"] = {"key": "general", "label": "General", "group": "hub", "kind": "general", "title": "General lessons", "what": "They hold outside their own project. A job in any project can recall them, in their general wording only."}; links += shared

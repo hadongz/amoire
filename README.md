@@ -6,7 +6,7 @@ A stand-alone memory and reasoning app for AI agents, for any kind of project. W
 - **guess**: before it shows you work, it names the complaints you are most likely to have, looks for each one and fixes what it finds. What it can't fix, it must tell you, and if you are likely to mind, it must first show you just that spot. Then it seals its guess: where that differs from your verdict, the memory lacks something.
 - **feedback**: when you comment on the work, it gets the general ideas behind earlier feedback, each with a question to ask of the whole work, before it fixes anything.
 - **remember**: it saves your verdict in your exact words, a fact, a lesson or an idea, and links them to each other.
-- **Results count**: with each verdict the agent must say which of the lessons it was shown helped, misled or went unused. One that helped moves up, one that misled moves down, for every model alike, whoever wrote it.
+- **Results count**: with each verdict the agent must say which of the lessons it was shown helped, misled or went unused. One that helped moves up, one that misled moves down, for every model alike, whoever wrote it. Your verdict outranks the agent's word: a lesson the work went wrong on did not help, and if it was shown but not followed, the next agent is told.
 - **Core memories**: the few moments that were strong, unexpected and taught something. amoire picks them by itself and keeps them in view for every job.
 - **A map** of everything it knows, in your browser.
 - **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
@@ -95,6 +95,7 @@ The same from the command line, and what only you decide:
 | `memory.py feedback "your words"` | from your feedback to the general ideas behind it, each with its question, and the closest past cases |
 | `memory.py chain ID` | from one idea to the ideas it helps or works against, two steps |
 | `memory.py predict`, then `reveal` | the agent seals a guess before you judge; comparing it with your verdict shows what the memory lacks |
+| `memory.py stats` | per piece of work the scores and faults; how often the complaints it expected were really yours; which lessons were shown, not followed, and right |
 | `memory.py sleep` | what tidying at a save does not cover: a report of look-alikes, cases that taught no general idea yet, and memories that led to bad results. It changes nothing |
 
 An idea needs two cases, or your own word. A rule must say what would prove it wrong, and only you approve or reject it.
@@ -104,13 +105,13 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 - `recall` finds what happened before with full-text search, then follows the links to the lessons it taught, because a lesson rarely uses the words of the job.
 - You gave no score? The agent reads your reply and saves its own reading, marked as such, never as your number.
 - How strong a moment was = how good or bad it was × how unexpected. It only decides what gets attention: a strong one that also taught a lesson or idea becomes a core memory by itself, at most 5 per project, and the agent tells you. `memory.py core ID` adds one yourself, and with `--off` takes one off for good. Whether a lesson is trusted depends on its results.
-- It tidies itself when something new is saved. If older records are close to the new one, by their rarer words or because both rest on the same record, the agent must first say whether each is replaced (no longer shown), corrected (still shown, with a pointer to what is right now) or still true. Nothing is deleted, nothing fades just because it is old, and your own words give way only to something you said.
+- It tidies itself when something new is saved. If older records are close to the new one, by their rarer words or because both rest on the same record, the agent must first say whether each is replaced (no longer shown), corrected (still shown, with a pointer to what is right now) or still true. A verdict is never held up: your words are saved first, then the agent is asked about the facts they may have ended. Nothing is deleted, nothing fades just because it is old, and your own words give way only to something you said.
 - How you tend to react to work is kept for all projects, once two verdicts show it or you said it.
-- Projects stay apart, except for lessons and ideas marked general. Whoever saves one must decide: say it without the project's words, with *when* it applies, or give the reason it stays. Other projects see only that general text, at most 2 per `recall`, and only when at least two words of the job match. A verdict anywhere can mark them as helped or misled. On the map, dashed lines join them to one mark, "General lessons": available everywhere, not used everywhere.
+- Projects stay apart, except for lessons and ideas marked general. Whoever saves one must decide: say it without the project's words, with *when* it applies, or give the reason it stays. Other projects see only that general text, at most 2 per `recall`, and only when at least two words of the job match; words like "my" and "from" don't count. A verdict anywhere can mark them as helped or misled. On the map, dashed lines join them to one mark, "General lessons": available everywhere, not used everywhere.
 - A fact or lesson may rest on a verdict from another project, written `project:id`. The map draws that link; `recall` in the other project does not follow it.
 - A save counts only after it is read back the same. Your verdicts can't be altered or removed by a save.
-- After each save a plain copy is written to `data/projects`, and one a day is kept in `data/backup`. If the graph ever breaks: `python3 memory.py rebuild`.
-- **`data/` is your memory.** Git ignores it. Back it up yourself, and don't share it.
+- After each save a plain copy is written to `data/projects`, and one a day is kept in `data/backup`. If a program is stopped in the middle of a save, the graph may not open; the next program that needs it repairs that, and nothing that was reported as saved is lost. If it ever breaks for good: `python3 memory.py rebuild`.
+- **`data/` is your memory.** Git ignores it. Back up the whole folder yourself (if you have a `settings.json`, the copies can't be read right without it), and don't share it.
 
 ## Settings, all optional
 `data/settings.json`, by project name:
@@ -130,7 +131,7 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 
 They use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for the command, the server and the map: another memory, apart from yours.
 
-Two checks read your own memory and change nothing: `tests/recall_check.py PROJECT` (does recall bring the right lesson?) and `tests/skills_check.py` (are the texts in `skills/` still general?).
+Two checks read your own memory and change nothing: `tests/recall_check.py PROJECT` (does recall bring the right lesson? With a file name after it, it saves the result there, and compares with it the next time: before and after a change) and `tests/skills_check.py` (are the texts in `skills/` still general?).
 
 ## The dashboard
 Its source is in `ui/` (Svelte), `web/index.html` is built from it and committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.

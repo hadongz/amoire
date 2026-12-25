@@ -20,13 +20,39 @@ def strengths(recs):
     return out
 
 
+def wrong(recs):
+    """{(verdict id, lesson id)} where the work went wrong on that very lesson. It follows from the verdict (its case, and the lesson that rests on it), not from what an agent says it followed."""
+    bad = {r["id"] for r in recs if r.get("case") == "wrong"}
+    return {(to, r["id"]) for r in recs for rel, to in r.get("links", []) if rel == "proven_by" and to in bad}
+
+
+def marks(recs):
+    """[(verdict, lesson id, link)]: the helped and misled that count, one verdict once for a lesson. Named as a help while the work went wrong on it, a lesson gets nothing:
+    the marks are the agent's own report, the verdict is the outcome, and evidence should come from the outcome (IBM, arXiv 2611.26361)."""
+    bad = wrong(recs)
+    return [(r, to, rel) for r in recs for rel, to in {tuple(l): 0 for l in r.get("links", [])} if rel == "misled_by" or rel == "helped_by" and (r["id"], to) not in bad]
+
+
 def results(recs):
-    """{lesson id: (times it helped, times it misled)}, from the links the verdicts carry."""
+    """{lesson id: (times it helped, times it misled)}. Every verdict counts, also several on one piece of work: a lesson that is followed often is likely to be needed again.
+    Counting a piece of work once put the right lesson lower in 8 of 114 searches and higher in 1 (measured), so cases() is only for the report."""
     out = collections.defaultdict(lambda: [0, 0])
-    for r in recs:
-        for rel, to in {tuple(l) for l in r.get("links", [])}:  # one verdict counts once for a lesson, also if the link was given twice
-            if rel in ("helped_by", "misled_by"): out[to][rel == "misled_by"] += 1
+    for _, to, rel in marks(recs): out[to][rel == "misled_by"] += 1
     return {i: tuple(n) for i, n in out.items()}
+
+
+def cases(recs):
+    """How many cases the helps are as proof: five verdicts on one film are one, not five (pseudoreplication: Hurlbert 1984, doi 10.2307/1942661)."""
+    return len({(to, r.get("part") or r["id"]) for r, to, rel in marks(recs) if rel == "helped_by"})
+
+
+def ignored(recs):
+    """{lesson id: the verdicts that left it unused although the work went wrong on it}: it was shown, it was right, and nobody followed it."""
+    bad, out = wrong(recs), {}
+    for r in recs:
+        for i in r.get("unused", []):
+            if (r["id"], i) in bad: out.setdefault(i, []).append(r["id"])
+    return out
 
 
 def won(every):

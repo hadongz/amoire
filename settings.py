@@ -31,11 +31,13 @@ ASK = ("not saved: you are {1:g}% sure of '{0}', and it stays. From " + str(LIKE
        "Save what they say with remember, under the same part, then give the id of that verdict as asked. It must be newer than your last guess on this part, not the answer to a guess, and not a rejection")
 SETTLE = ("not saved: these older records are close to this one. Put each under {0} (outdated; carry over what still holds, for it is no longer shown), {1} (wrong only on this point; it stays, with a note) "
           "or {2} (both hold):")
+ENDED = "Does this verdict end what these older facts say? If so, save how it is now, with {0} or {1}. If they still hold, leave them:"
 REACH = ("does it hold outside this project? Test it: say it without this project's words. Would it still change a step in a different kind of work? "
          "If yes: {0}, the lesson said that way, and {1}, the sign in a job that it applies. If no, or you can't name such a job: {2}, the reason")
 FAR = re.compile(r"[\w.-]+:[eifrl]\d+")  # a record of another project, as project:id
 EVIDENCE = {"proven_by", "about"}  # what a fact or lesson rests on; it may be a verdict of another project
-MIN_WORDS = 2  # guess: a lesson from another project shows only when at least this many words of the job match it
+MIN_WORDS = 2  # guess: a lesson from another project shows only when at least this many words of the job match it, not counting FILLER
+FILLER = set("i me my myself we our ours ourselves you your yours yourself yourselves he him his himself she her hers herself its itself them theirs themselves what which who whom those am were been being have has had having do does did doing because until while about against between through during before after above below from up down out off over under again further once here when where why how all any both each few more most other some nor only own same so than too very s t can just don should now".split())  # PostgreSQL's English stop words (english.stop), less those the index drops by itself. With them "my" and "from" were a match: see lookup.elsewhere
 ALIKE = 0.6  # guess: share of the shorter record's longer words that the other one also has, for sleep to show a pair
 MAX_CORE = 5  # guess: per project. Core memories are always shown, and a weak model does worse with much than with a little (IBM, arXiv 2611.26361)
 CLOSE = 0.15  # share of rare words from which an older record counts as close to a new one. Measured on 89 past saves, with LINKED: 14 stopped, 6 of 6 outdated ones found

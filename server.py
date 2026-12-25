@@ -109,11 +109,11 @@ def recall(o, args):
     for p, rs, w in ((name, mine, won), (SHARED, shared, swon)):
         by = {r["id"]: r for r in rs}; core += [(by[i], w, "" if rs is mine else "shared:", [by[x] for x in t if x in by]) for i, t in worth.cores(records.live(every.get(p, []))).items() if i in by]
     fixed = {id(r) for r, *_ in core}; traits = [r for r in shared if r["kind"] == "trait"][-MAX_TRAITS:]
-    lessons, events, why = pick(name, mine, about, raw, won); b = [r for r in search(SHARED, shared, about) if r["kind"] != "trait" and id(r) not in fixed]
+    lessons, events, why = pick(name, mine, about, raw, won); skipped = worth.ignored(raw); b = [r for r in search(SHARED, shared, about) if r["kind"] != "trait" and id(r) not in fixed]
     lessons, events = [[r for r in x if id(r) not in fixed] for x in (lessons, events)]
     out = [f"Project: {name or 'none (opened outside a project)'}, {len(mine)} records; shared by all projects: {len(shared)}."]
     if core: out += ["\nCore memories. They hold for every job:"] + [show(r, quotes, *x) for r, *x in core]
-    if lessons: out += ["\nLessons for this job. They are advice:"] + [show(r, quotes, won) + (f"\n  learned from: {', '.join(why[r['id']])}" if r["id"] in why else "") for r in lessons]
+    if lessons: out += ["\nLessons for this job. They are advice:"] + [show(r, quotes, won) + (f"\n  not followed in {', '.join(skipped[r['id']])}, and the work went wrong on exactly this" if r["id"] in skipped else "") + (f"\n  learned from: {', '.join(why[r['id']])}" if r["id"] in why else "") for r in lessons]
     if events: out += ["\nWhat happened before, best match first:"] + [show(r, quotes) for r in events]
     if b: out += ["\nShared:"] + [show(r, quotes, swon, "shared:") for r in b[:MAX_SHARED]]
     more = lookup.elsewhere(name, about, every)[:MAX_FAR]
@@ -240,6 +240,12 @@ def remember(o, args):
     now = records.live(store.load(name)); out = f"saved {r['id']} in {name}" + (f"; {', '.join(reps)} {'is' if len(reps) == 1 else 'are'} kept but no longer shown: say so to the user in a few words" if reps else "") + (f"; {', '.join(old['corrects'])} now show{'s' if len(old['corrects']) == 1 else ''} this as a correction" if old["corrects"] else "") + (f"; it now also supports {', '.join(taught)}" if taught else "")
     if kind == "verdict" and not taught and r["outcome"] not in ("approved", "liked") and any(x["kind"] == "idea" for x in now): out += ". It is under no general idea yet: feedback shows them"
     if sealed: quotes = quoted(o, store.load_all()); out += "\n" + printed(quotes, report.reveal, next(x for x in now if x["id"] == sealed), muted(now, quotes))
+    if r["case"] == "wrong":  # what the verdict itself says about the lessons it accounts for
+        against = lambda k: ", ".join(i for i in told[k] if i in taught)
+        if against("unused"): out += f"\nShown for this job, not followed, and the work went wrong on exactly that: {against('unused')}. In the next version follow it, and check the whole work for it before you show it"
+        if against("helped"): out += f"\nNot counted as a help, because this verdict says the work went wrong on it: {against('helped')}"
+    old = lookup.ended(r, records.shown(now)) if kind == "verdict" else []
+    if old: quotes = quoted(o, store.load_all()); out += "\n" + settings.ENDED.format("replaces", "corrects") + "\n" + "\n".join(printed(quotes, print, f"{x['id']} {x['tag']}: {x['what']}") for x in old)
     core = worth.news(was, now); return out + ("\n" + core if core else "")
 
 
