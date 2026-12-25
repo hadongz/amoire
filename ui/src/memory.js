@@ -26,27 +26,23 @@ export function ago(n, now = new Date()) {
 const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null
 
 /** The numbers on top. A score the user gave and one an agent read from a reply are never mixed into one average. */
-export function metrics(nodes, links, now = new Date()) {
-  const recs = nodes.filter(n => n.group !== "hub"), have = new Set(recs.map(n => n.key))
+export function metrics(nodes, now = new Date()) {
+  const recs = nodes.filter(n => n.group !== "hub"), sum = k => recs.reduce((s, n) => s + (n[k] || 0), 0)
   const back = i => day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i))
   const last = Array.from({ length: 14 }, (_, i) => back(13 - i)), per = Object.fromEntries(last.map(d => [d, 0]))
   for (const n of recs) if (n.date in per) per[n.date]++
-  const lessons = recs.filter(n => n.group === "lesson"), used = {}
-  let helped = 0, misled = 0
-  for (const [, rel, to] of links) if (have.has(to) && (rel === "HELPED_BY" || rel === "MISLED_BY")) { used[to] = true; rel === "HELPED_BY" ? helped++ : misled++ }
+  const lessons = recs.filter(n => n.group === "lesson")
   const given = recs.filter(n => n.score != null).map(n => n.score), read = recs.filter(n => n.score == null && n.felt != null).map(n => n.felt)
   return {
     total: recs.length, week: last.slice(7).reduce((s, d) => s + per[d], 0), days: last.map(d => ({ day: d, n: per[d] })),
     given: mean(given), givenN: given.length, read: mean(read), readN: read.length,
-    helped, misled, lessons: lessons.length, waiting: lessons.filter(n => !used[n.key]).length, core: recs.filter(n => n.core).length,
+    helped: sum("helped"), misled: sum("misled"), lessons: lessons.length, waiting: lessons.filter(n => !n.helped && !n.misled).length, core: recs.filter(n => n.core).length,
   }
 }
 
 /** What following each lesson led to, best first; those without a result yet apart. Same trust as worth.trust: one result moves a lesson only a little */
-export function ranking(nodes, links) {
-  const n = new Map(nodes.filter(x => x.group !== "hub").map(node => [node.key, { node, helped: 0, misled: 0 }]))
-  for (const [, rel, to] of links) { const x = n.get(to); if (x && rel === "HELPED_BY") x.helped++; if (x && rel === "MISLED_BY") x.misled++ }
-  const all = [...n.values()].map(x => ({ ...x, uses: x.helped + x.misled, trust: 1 + .5 * (x.helped - x.misled) / (x.helped + x.misled + 2) }))
+export function ranking(nodes) {
+  const all = nodes.filter(n => n.group !== "hub").map(node => ({ node, helped: node.helped || 0, misled: node.misled || 0 })).map(x => ({ ...x, uses: x.helped + x.misled, trust: 1 + .5 * (x.helped - x.misled) / (x.helped + x.misled + 2) }))
   return { ranked: all.filter(x => x.uses).sort((a, b) => b.trust - a.trust || b.uses - a.uses || newer(a.node, b.node)), waiting: all.filter(x => !x.uses && x.node.group === "lesson").map(x => x.node).sort(newer) }
 }
 

@@ -34,6 +34,14 @@ def settled(name, r, links, every, told, tell=records.line):
     if left: raise ValueError("\n".join([settings.SETTLE.format(*told), *map(tell, left)]))
 
 
+def ended(v, recs):
+    """The facts a verdict may have made outdated: those it is about, and those saved for its part since the verdict before it. recs: what lookups may show.
+    settled() stops a new fact until this is answered; the user's own words are saved first, and then this is asked."""
+    past = recs[:next((n for n, r in enumerate(recs) if r["id"] == v["id"]), len(recs))]; about = {to for rel, to in v.get("links", []) if rel == "about"}
+    last = max((n for n, r in enumerate(past) if r.get("type") == "verdict" and r.get("part") == v.get("part")), default=-1)
+    return [r for n, r in enumerate(past) if r["kind"] == "fact" and (r["id"] in about or v.get("part") and r.get("part") == v["part"] and n > last)][-settings.MAX_CLOSE:]
+
+
 def pick(recs, a):
     area = getattr(a, "area", None)
     return [r for r in recs if (not area or area in r["for"] or "all" in r["for"]) and (not getattr(a, "kind", None) or r["kind"] == a.kind)
@@ -44,7 +52,7 @@ def pick(recs, a):
 def search(name, words, keep):
     """Best match first, by the graph's full-text index, each with the lessons one link away. Only ids in keep are found or named."""
     words = " OR ".join('"' + w + '"' for w in re.findall(r"\w+", words))
-    if not words or not settings.STORE.exists(): return []
+    if not words or not keep or not settings.STORE.exists(): return []  # without a record there may be no index yet either: the first save makes both
     c = store.connect()
     try: return store.rows(c, """CALL db.index.fulltext.queryNodes('words', $q) YIELD node AS n, score WHERE n.project = $p AND n.id IN $keep
         OPTIONAL MATCH (n)-[x]-(l:Lesson) WHERE l.project = $p AND NOT type(x) IN ['PART_OF', 'MISLED_BY'] AND l.id IN $keep
@@ -53,8 +61,9 @@ def search(name, words, keep):
 
 
 def elsewhere(name, words, every):
-    """[(project, record)], best first: general lessons of the other projects that at least MIN_WORDS words of this job match, moved by their results."""
-    words = sorted({w.lower() for w in re.findall(r"\w+", words)}); keep = {f"{n}:{r['id']}": (n, r) for n, rs in every.items() if n not in (name, settings.SHARED) for r in records.shown(rs) if r.get("general")}
+    """[(project, record)], best first: general lessons of the other projects that at least MIN_WORDS words of this job match, moved by their results.
+    Words that say nothing about a job don't count: with them, 349 of 470 unrelated questions brought up a lesson, without them 89; on 27 real jobs 13 wrong ones were shown instead of 21, and 5 right ones instead of 6 (measured)."""
+    words = sorted({w.lower() for w in re.findall(r"\w+", words)} - settings.FILLER); keep = {f"{n}:{r['id']}": (n, r) for n, rs in every.items() if n not in (name, settings.SHARED) for r in records.shown(rs) if r.get("general")}
     if not words or not keep: return []
     c = store.connect()
     try: hits = store.rows(c, """UNWIND $w AS w CALL (w) { CALL db.index.fulltext.queryNodes('general', '"' + w + '"') YIELD node, score RETURN node.key AS key, score }

@@ -41,6 +41,7 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
   memory.py sleep                                     report only: look-alikes, lessons with no idea, memories that led us wrong
   memory.py link eNNN misled_by ID                    we followed ID and this went wrong: the only good reason to retire it
   memory.py link eNNN helped_by ID                    we followed ID and the user liked the result. Both move the lesson's place in recall, a little each time
+  memory.py link ID corrects OLDER                    the newer record settles a point of the older one, which stays: every lookup then names what corrects it
   memory.py core ID --said "the user's words" [--off]     core memories are shown whatever the job, at most 5 per project. A verdict that was strong, unexpected and taught something becomes one by itself; this adds one, or takes one off for good
   memory.py retire ID --said "the user's words" [--into ID]     hide it from every lookup; --into: a true duplicate, its links move to the one kept
   memory.py restore ID --said "the user's words"      undo
@@ -49,7 +50,7 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
         So keep every lesson, show the few that fit.
 Look after it:
   memory.py check     every record complete, no broken link, no committed verdict altered (exit 1 on a problem)
-  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses
+  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; how good the sealed guesses were; lessons that were shown, not followed, and right
   memory.py adopt     take over a copy (data/projects, or the project's own) that something else changed, if it holds everything we have
   memory.py mirror    write our records over those copies
   memory.py rebuild   Relate's files are broken: set them aside and build the graph again from the copies, all projects
@@ -92,7 +93,7 @@ def arguments():
     a.add_argument("--type", choices=settings.TYPES); a.add_argument("--outcome", choices=settings.OUTCOMES); a.add_argument("--source", choices=settings.SOURCES)
     a.add_argument("--cue", action="append", default=[]); a.add_argument("--link", action="append", default=[]); a.add_argument("--corrects", action="append", default=[]); a.add_argument("--still-true", action="append", default=[])
     a.add_argument("--score", type=float); a.add_argument("--felt", type=float); a.add_argument("--felt-why"); a.add_argument("--fails", type=int); a.add_argument("--changes", type=int)
-    l = s.add_parser("link"); l.add_argument("id"); l.add_argument("rel", choices=settings.RELS); l.add_argument("to")
+    l = s.add_parser("link"); l.add_argument("id"); l.add_argument("rel", choices=[*settings.RELS, "corrects"]); l.add_argument("to")
     r = s.add_parser("rule"); r.add_argument("id"); r.add_argument("status", choices=settings.STATUS[1:]); r.add_argument("--said", required=True)
     for x in (a, s.add_parser("reach")):
         if x is not a: x.add_argument("id")
@@ -198,6 +199,8 @@ def add(o, name, recs, raw):
         return d["id"]
     print(store.change(name, new))
     for i in [] if plain else o.idea: print(); report.chain(records.live(store.load(name)), i)
+    old = lookup.ended(d, records.shown(store.load(name))) if o.type == "verdict" else []
+    if old: print("\n" + settings.ENDED.format("--link replaces=ID", "--corrects ID")); lines(old)
 
 
 def predict(o, name, recs, raw):
@@ -217,9 +220,10 @@ def reveal(o, name, recs, raw):
 # These change one record. Each gets its options, that record and all records, inside the save: sys.exit here means that nothing is saved.
 
 def link(o, x, rs):
-    links = x.setdefault("links", [])
-    if [o.rel, o.to] in links: sys.exit(f"{o.id} already has this link")
-    links.append([o.rel, o.to])
+    fix = o.rel == "corrects"; links, new = x.setdefault("corrects" if fix else "links", []), o.to if fix else [o.rel, o.to]
+    if new in links: sys.exit(f"{o.id} already has this link")
+    if fix and x["date"] < one(rs, o.to)["date"]: sys.exit(f"not saved: {o.id} is older than {o.to}, and the newer one corrects the older one")
+    links.append(new)
 
 
 def reach(o, x, rs, name):

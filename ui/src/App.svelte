@@ -24,9 +24,9 @@
   const found = $derived(scope.filter(n => { const t = [n.id, n.title, n.what, n.lesson, n.ask, n.said, n.part, n.kind, n.core && "core memory"].join(" ").toLowerCase(); return words.every(w => t.includes(w)) }))
   const list = $derived(found.filter(n => show[n.group]).sort(newer))
   const hits = $derived(list.length === scope.length ? null : new Set(list.map(n => n.key)))
-  const m = $derived(metrics(scope, g.links, now)), verdicts = $derived(trend(scope)), node = $derived(sel && by.get(sel) || null)
+  const m = $derived(metrics(scope, now)), verdicts = $derived(trend(scope)), node = $derived(sel && by.get(sel) || null)
 
-  const ranks = $derived(ranking(found, g.links)), cores = $derived(found.filter(n => n.core).sort(newer)), traits = $derived(g.nodes.filter(n => n.kind === "trait").sort(newer))  // a trait holds in every project
+  const ranks = $derived(ranking(found)), cores = $derived(found.filter(n => n.core).sort(newer)), traits = $derived(g.nodes.filter(n => n.kind === "trait").sort(newer))  // a trait holds in every project
 
   function pick(key, go) { sel = key; if (key) { fresh.delete(key); if (go) { if (project && by.get(key)?.project !== project) project = ""; map?.show(key) } } }
   onMount(() => {

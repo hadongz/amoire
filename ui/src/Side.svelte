@@ -7,13 +7,13 @@
   let tab = $state("Latest")
   const most = $derived(Math.max(1, ...ranks.ranked.map(x => x.uses)))
   const MOST = 60, ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350
-  const WORDS = { PROVEN_BY: ["Comes from", "Taught"], ABOUT: ["About", "Mentioned by"], HELPS: ["Helps", "Helped by"], AGAINST: ["Pulls against", "Pulls against"], REPLACES: ["Replaces", "Replaced by"], MISSED_BY: ["Missed by", "Missed"], HELPED_BY: ["Helped by", "Helped"], MISLED_BY: ["Misled by", "Misled"], SEEN_IN: ["Seen in", "Shows how you react"] }
+  const WORDS = { PROVEN_BY: ["Comes from", "Taught"], ABOUT: ["About", "Mentioned by"], HELPS: ["Helps", "Helped by"], AGAINST: ["Pulls against", "Pulls against"], REPLACES: ["Replaces", "Replaced by"], MISSED_BY: ["Missed by", "Missed"], HELPED_BY: ["Helped by", "Helped"], MISLED_BY: ["Misled by", "Misled"], SEEN_IN: ["Seen in", "Shows how you react"], CORRECTS: ["Corrects", "Corrected since by"] }
   const sets = $derived.by(() => {
     const m = new Map()
     for (const x of node ? near.get(node.key) : []) { if (!x.real) continue; const t = (WORDS[x.rel] || [x.rel.toLowerCase().replaceAll("_", " "), "Linked from"])[x.back]; m.has(t) || m.set(t, []); m.get(t).push(x.node) }
     return [...m].map(([t, ns]) => [t, ns.sort(newer)])
   })
-  const parts = $derived(node ? [["Lesson", node.lesson], ["Question to ask", node.ask], ["Your score", node.score], ["No score given, read from your reply as", node.felt != null ? `${node.felt} of 10: ${node.felt_why || ""}` : null], ["Core memory", node.core], ["Corrected since by", node.later], ["For other projects", node.general ? `${node.general} Holds when: ${node.when}` : null], ["Stays in this project", node.only_here], ["Status", node.status]].filter(p => p[1] != null && p[1] !== "") : [])
+  const parts = $derived(node ? [["Lesson", node.lesson], ["Question to ask", node.ask], ["Your score", node.score], ["No score given, read from your reply as", node.felt != null ? `${node.felt} of 10: ${node.felt_why || ""}` : null], ["Core memory", node.core], ["For other projects", node.general ? `${node.general} Holds when: ${node.when}` : null], ["Stays in this project", node.only_here], ["Status", node.status]].filter(p => p[1] != null && p[1] !== "") : [])
   let pane; $effect(() => { node?.key; pane.scrollTop = 0 })
 </script>
 
