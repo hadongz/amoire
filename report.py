@@ -105,7 +105,7 @@ def brief(recs, a):
     live = [r for r in mine if r["kind"] == "rule" and r["status"] in ("approved", "kept")]
     print(f"# Memory for {a.area or 'every area'}" + (f", {a.part}" if a.part else ""))
     core, by = worth.cores(recs), {r["id"]: r for r in recs}
-    if core: print("\n## Core memories: they hold for every job")
+    if core: print("\n## Core memories: the moments that taught most")
     for r in map(by.get, core): print(f"- {r['id']} {r['what']}" + (f" User: {r['said']}" if r.get("said") else "") + (f" Lesson: {r['lesson']}" if r.get("lesson") else "") + (f" Taught: {'; '.join(f'{i} ' + by[i]['tag'] for i in core[r['id']])}" if core[r["id"]] else ""))
     print("\n## General ideas: ask each question of the whole work, start to end"); ideas(recs, a.area)
     single = [r for r in mine if r["kind"] == "lesson"]

@@ -1,7 +1,7 @@
 """Finding records: by words, by filter, and in other projects."""
 import collections, math, re
 
-import records, settings, store, worth
+import records, settings, store
 
 
 def verdict(i):
@@ -50,26 +50,30 @@ def pick(recs, a):
 
 
 def search(name, words, keep):
-    """Best match first, by the graph's full-text index, each with the lessons one link away. Only ids in keep are found or named."""
-    words = " OR ".join('"' + w + '"' for w in re.findall(r"\w+", words))
+    """Best match first, by the graph's full-text index, each with the lessons one link away. Only ids in keep are found or named. weak: it shares only words that are common in this project."""
+    each = sorted({w.lower() for w in re.findall(r"\w+", words)}); words = " OR ".join('"' + w + '"' for w in re.findall(r"\w+", words))
     if not words or not keep or not settings.STORE.exists(): return []  # without a record there may be no index yet either: the first save makes both
     c = store.connect()
-    try: return store.rows(c, """CALL db.index.fulltext.queryNodes('words', $q) YIELD node AS n, score WHERE n.project = $p AND n.id IN $keep
+    try:
+        hits = store.rows(c, """CALL db.index.fulltext.queryNodes('words', $q) YIELD node AS n, score WHERE n.project = $p AND n.id IN $keep
         OPTIONAL MATCH (n)-[x]-(l:Lesson) WHERE l.project = $p AND NOT type(x) IN ['PART_OF', 'MISLED_BY'] AND l.id IN $keep
         WITH n, score, collect(DISTINCT l.id) AS near RETURN n.id AS id, n.group AS group, near ORDER BY score DESC, n.pos DESC""", q=words, p=name, keep=list(keep))
+        have = store.rows(c, """UNWIND $w AS w CALL (w) { CALL db.index.fulltext.queryNodes('words', '"' + w + '"') YIELD node RETURN node } WITH w, node WHERE node.project = $p AND node.id IN $keep
+        RETURN collect(node.id) AS ids, w""", w=each, p=name, keep=list(keep))
+        telling = {i for h in have if len(h["ids"]) <= max(3, settings.COMMON * len(keep)) for i in h["ids"]}; return [{**h, "weak": h["id"] not in telling} for h in hits]  # 3: in a small memory every word is common
     finally: c.close()
 
 
 def elsewhere(name, words, every):
-    """[(project, record)], best first: general lessons of the other projects that at least MIN_WORDS words of this job match, moved by their results.
+    """[(project, record)], best first: general lessons of the other projects that at least MIN_WORDS words and MIN_SHARE of this job match.
     Words that say nothing about a job don't count: with them, 349 of 470 unrelated questions brought up a lesson, without them 89; on 27 real jobs 13 wrong ones were shown instead of 21, and 5 right ones instead of 6 (measured)."""
     words = sorted({w.lower() for w in re.findall(r"\w+", words)} - settings.FILLER); keep = {f"{n}:{r['id']}": (n, r) for n, rs in every.items() if n not in (name, settings.SHARED) for r in records.shown(rs) if r.get("general")}
     if not words or not keep: return []
     c = store.connect()
     try: hits = store.rows(c, """UNWIND $w AS w CALL (w) { CALL db.index.fulltext.queryNodes('general', '"' + w + '"') YIELD node, score RETURN node.key AS key, score }
-        WITH key, count(*) AS n, sum(score) AS s WHERE key IN $keep AND n >= $min RETURN key, s ORDER BY s DESC, key""", w=words, keep=list(keep), min=settings.MIN_WORDS)
+        WITH key, count(*) AS n, sum(score) AS s WHERE key IN $keep AND n >= $min RETURN key, s ORDER BY s DESC, key""", w=words, keep=list(keep), min=min(settings.MOST_WORDS, max(settings.MIN_WORDS, math.ceil(settings.MIN_SHARE * len(words)))))
     finally: c.close()
-    n = worth.won(every); return [keep[h["key"]] for h in sorted(hits, key=lambda h: -h["s"] * worth.trust(n.get(h["key"], (0, 0))))]
+    return [keep[h["key"]] for h in hits]
 
 
 def find(name, recs, q):

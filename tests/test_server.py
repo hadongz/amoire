@@ -88,8 +88,21 @@ class Memory(unittest.TestCase):
         for a in ({"kind": "verdict", "felt": 5, "felt_why": "w", "what": "The bridge scene felt dead", "said": "boring", "title": "dead scene"}, {"kind": "lesson", "only_here": "w", "what": "Let the ground react", "links": ["e001"]}, {"kind": "lesson", "only_here": "w", "what": "Weigh voices evenly"},
                   *({"kind": "fact", "what": f"bridge number {i}", "title": "n", "still_true": [f"f{j:03d}" for j in range(1, i + 1)]} for i in range(9))): server.remember(self.cc("a"), a)
         t = server.recall(self.cc("a"), {"about": "animate the bridge scene"}); self.assertLess(t.index("ground react"), t.index("bridge scene")); self.assertIn("learned from: e001", t); self.assertNotIn("voices", t)
-        self.assertEqual(t.count("bridge"), server.MAX_EVENTS); self.assertIn("voices", server.recall(self.cc("a"), {"about": "voice"}))
+        self.assertNotIn("bridge number", t)  # nearly every record here says bridge, so that word alone is no match
+        t = server.recall(self.cc("a"), {"about": "1 2 3 4 5 6 7"}); self.assertEqual((t.count("bridge number"), t.count("[n]")), (server.MAX_FULL, 7)); self.assertIn("f009", self.cmd("a", "find", "bridge")); self.assertIn("voices", server.recall(self.cc("a"), {"about": "voice"}))
         self.film({"id": "r001", "kind": "rule", "what": "short lines", "status": "waiting"}); self.assertIn("not approved", server.recall(self.cc("film"), {"about": "lines"}))
+
+    def test_the_best_events_in_full_and_the_next_as_titles(self):
+        """The agent knows its job better than a search does, so it chooses among the titles, and recall with the ids opens them."""
+        from tests import bench
+        c = self.cc("a"); n = server.MAX_FULL + server.MAX_TITLES + 2; mine = "far too slow for me"; words = "amber birch cedar dahlia ebony fern ginger hazel iris juniper kelp lotus maple nettle".split(); self.assertEqual(len(words), n)
+        store.change("a", lambda rs: rs.extend({"id": f"e{i + 1:03d}", "kind": "event", "type": "verdict", "date": "2026-01-01", "for": ["all"], "tag": mine if i == 8 else f"title {i + 1}", "what": f"story {i + 1}: " + w, "said": mine, "outcome": "liked", "source": "user", "felt": 5, "felt_why": "w", "links": []} for i, w in enumerate(words)))
+        t = server.recall(c, {"about": " ".join(words)}); lines = t.splitlines(); there = [l.split()[0] for l in lines if re.match(r"e\d{3} verdict", l)]
+        self.assertEqual((len(there), t.count("story ")), (server.MAX_FULL + server.MAX_TITLES, server.MAX_FULL)); self.assertLess(t.index("What happened before"), t.index("only the titles"))
+        self.assertEqual((bench.ids(t), bench.ids(t, False)), (there[:server.MAX_FULL], there[server.MAX_FULL:]))  # the benchmark tells the two apart
+        self.assertEqual(server.recall(c, {"about": " ".join(there[-3:])}).count("what: story "), 3)  # several at once, as the reply says
+        self.assertEqual(server.recall(c, {"about": ""}).count("story "), server.MAX_EVENTS); self.assertNotIn("only the titles", server.recall(c, {"about": "amber"}))
+        muted = server.recall({**c, "hide": True}, {"about": " ".join(words)}); self.assertIn(f"[{mine}]", t); self.assertNotIn(mine, muted); self.assertIn(f"[{server.HIDDEN}]", muted)  # a title can repeat the user's words too
 
     def test_no_score_means_read_the_reply(self):
         v = {"kind": "verdict", "what": "intro", "said": "fine, next"}
@@ -100,21 +113,20 @@ class Memory(unittest.TestCase):
         server.remember(self.cc("a"), {**v, "felt": 7, "felt_why": "moves on"}); server.remember(self.cc("a"), {**v, "score": 8, "felt": 2, "felt_why": "w"})
         server.remember(self.cc("a"), {**v, "felt_why": "a bare choice"}); self.assertIsNone(worth.mark(store.load("a")[2]))
         a, b = store.load("a")[:2]; self.assertEqual((a["felt"], a.get("score"), b["score"], b.get("felt")), (7, None, 8, None))  # a reading never sits next to, or poses as, the user's number
-        t = server.recall(self.cc("a"), {"about": "intro"}); self.assertIn("no score given; read from their reply as about 7/10", t); self.assertIn("the user gave it 8/10", t)
+        t = server.recall(self.cc("a"), {}); self.assertIn("no score given; read from their reply as about 7/10", t); self.assertIn("the user gave it 8/10", t)
 
-    def test_results_move_lessons(self):
-        self.assertEqual(worth.trust((0, 0)), 1); self.assertAlmostEqual(worth.trust((1, 0)), 7 / 6); self.assertAlmostEqual(worth.trust((0, 1)), 5 / 6); self.assertLess(worth.trust((999, 0)), 1.5); self.assertGreater(worth.trust((0, 999)), .5)
+    def test_results_are_shown_and_move_nothing(self):
         c, V = self.cc("a"), {"kind": "verdict", "said": "s", "score": 5}
         server.remember(c, {**V, "what": "bridge dull"}); server.remember(c, {"kind": "lesson", "only_here": "w", "what": "Alpha", "links": ["e001"]}); server.remember(c, {"kind": "lesson", "only_here": "w", "what": "Beta", "links": ["e001"]})
         order = lambda: [r["id"] for r in server.pick("a", server.visible("a"), "bridge")[0]]
-        self.assertEqual(order(), ["l001", "l002"]); server.remember(c, {**V, "what": "roof", "misled": ["l001"], "helped": ["l002"]}); self.assertEqual(order(), ["l002", "l001"])
+        self.assertEqual(order(), ["l001", "l002"]); server.remember(c, {**V, "what": "roof", "misled": ["l001"], "helped": ["l002"]}); self.assertEqual(order(), ["l001", "l002"])
         t = server.recall(c, {"about": "bridge"}); self.assertIn("helped 1, misled 0", t); self.assertIn("helped 0, misled 1", t)
         self.assertNotIn("l001", [i for h in lookup.search("a", "roof", ["e002", "l001", "l002"]) for i in h["near"]])  # being misled is no recommendation
         for bad in ({**V, "what": "x", "helped": ["l009"]}, {"kind": "fact", "what": "x", "helped": ["l001"]}):
             with self.assertRaises(ValueError): server.remember(c, bad)
 
-    def test_every_help_moves_a_lesson_and_stats_counts_the_cases(self):
-        """Three rounds on one film move a lesson three times, but as proof that it works they are one case."""
+    def test_every_help_counts_and_stats_counts_the_cases(self):
+        """Three rounds on one film are three helps, but as proof that it works they are one case."""
         c = self.cc("a"); V = {"kind": "verdict", "said": "s", "score": 6}; server.remember(c, {"kind": "lesson", "what": "Alpha", "only_here": "w"})
         for w, part in (("one", "film"), ("two", "film"), ("three", "film"), ("four", "reel"), ("five", "")): server.remember(c, {**V, "what": w, "part": part, "helped": ["l001"]})  # without a part a verdict stands for itself
         server.remember(c, {**V, "what": "six", "part": "film", "misled": ["l001"]}); self.assertEqual(worth.results(store.load("a")), {"l001": (5, 1)}); self.assertIn("helped 5, misled 1", server.recall(c, {"about": "alpha"}))
@@ -139,16 +151,17 @@ class Memory(unittest.TestCase):
         self.assertEqual(worth.strengths([g, v(1, 8)]), {})  # the score in an old guess counts for nothing: it was no better than a fixed number
 
     def test_core_memories_choose_themselves(self):
-        """Strong, unexpected and it taught something: then it is shown at every job, without the user doing anything."""
+        """Strong, unexpected and it taught something: then it is shown at the jobs it fits, without the user doing anything. The user's own pick is shown at every job."""
         c = self.cc("a"); cmd = lambda *a: self.cmd("a", *a); V = lambda what, score, **k: server.remember(c, {"kind": "verdict", "what": what, "said": SECRET, "score": score, **k})
         for i in range(3): V(f"draft {i}", 8)
         t = V("The first film", 1); self.assertIn("taught nothing yet", t); self.assertNotIn("Core memories", server.recall(c, {"about": "zzz"}))  # strong, but it would change nothing at the next job
         t = server.remember(c, {"kind": "lesson", "title": "Test the walk first", "what": "Test the walk before the scene", "only_here": "w", "links": ["e004"]}); self.assertIn("e004 is now a core memory", t); self.assertIn("Tell the user", t)
-        t = server.recall(c, {"about": "zzz"}); self.assertIn("Core memories", t); self.assertIn(SECRET, t); self.assertIn("taught: l001 Test the walk first", t); self.assertNotIn("Nothing matches", t); self.assertNotIn("never make", server.recall(self.oc("a"), {"about": "zzz"}))
+        fit = {"about": "a film"}; self.assertNotIn("Core memories", server.recall(c, {"about": "zzz"})); self.assertIn("Core memories", server.recall(c, {}))
+        t = server.recall(c, fit); self.assertIn("Core memories", t); self.assertIn(SECRET, t); self.assertIn("taught: l001 Test the walk first", t); self.assertNotIn("never make", server.recall(self.oc("a"), fit))
         self.assertEqual(server.recall(c, {"about": "first film"}).count("e004 verdict"), 1); full = server.recall(c, {"full": True}); self.assertIn("Core memories", full); self.assertIn("Taught: l001 Test the walk first", full); self.assertIn("core: chosen by itself", cmd("get", "e004"))
         self.assertFalse(any("core" in r for r in store.load("a")))  # worked out from the records, nothing extra is stored
-        self.assertNotIn("core memory", V("A usual one", 6, links=["l001"], unused=["l001"])); self.assertNotIn("e005", server.recall(c, {"about": "zzz"}).split("Core memories")[1].split("Lessons for")[0].split("What happened")[0])
-        cmd("core", "e004", "--said", "not this one", "--off"); self.assertNotIn("Core memories", server.recall(c, {"about": "zzz"})); V("Another usual one", 6, unused=["l001"]); self.assertNotIn("Core memories", server.recall(c, {"about": "zzz"}))  # a no from the user holds
+        self.assertNotIn("core memory", V("A usual one", 6, links=["l001"], unused=["l001"])); self.assertNotIn("e005", server.recall(c, fit).split("Core memories")[1].split("Lessons for")[0].split("What happened")[0])
+        cmd("core", "e004", "--said", "not this one", "--off"); self.assertNotIn("Core memories", server.recall(c, fit)); V("Another usual one", 6, unused=["l001"]); self.assertNotIn("Core memories", server.recall(c, fit))  # a no from the user holds
         cmd("core", "e004", "--said", "yes, back"); self.assertIn("Core memories", server.recall(c, {"about": "zzz"}))
         with self.assertRaisesRegex(SystemExit, "is not a core memory"): cmd("core", "e001", "--said", "x", "--off")
 
@@ -160,7 +173,7 @@ class Memory(unittest.TestCase):
     def test_core_memories_have_room_for_five(self):
         rec = lambda i, score, **k: {"id": f"e{i:03d}", "kind": "event", "type": "verdict", "score": score, "lesson": "x", **k}; some = lambda *scores: [rec(i, s) for i, s in enumerate((5, 5, 5) + scores, 1)]
         five = some(1, 9, 1, 9, 1); self.assertEqual(set(worth.cores(five)), {"e004", "e005", "e006", "e007", "e008"}); weakest = list(worth.cores(five))[-1]
-        six = some(1, 9, 1, 9, 1, 10); got = list(worth.cores(six)); self.assertEqual((got[0], len(got), weakest in got), ("e009", 5, False)); self.assertIn(f"e009 is now a core memory, shown at every job in place of {weakest}", worth.news(five, six))
+        six = some(1, 9, 1, 9, 1, 10); got = list(worth.cores(six)); self.assertEqual((got[0], len(got), weakest in got), ("e009", 5, False)); self.assertIn(f"e009 is now a core memory, shown at the jobs it fits in place of {weakest}", worth.news(five, six))
         self.assertEqual(worth.news(six, six), ""); six[0]["core"] = "2026: keep"; got = list(worth.cores(six)); self.assertEqual((got[:2], len(got)), (["e001", "e009"], 5))  # the user's own pick comes first and always fits
         self.assertEqual(worth.cores([*some(), rec(4, 0, lesson=None)]), {}); self.assertEqual(worth.cores([*some(), rec(4, 0, not_core="2026: no")]), {})
 
@@ -179,8 +192,25 @@ class Memory(unittest.TestCase):
             with self.assertRaises(ValueError): server.remember(c, {**T, **bad})
         server.remember(c, {**T, "seen": ["a:e001", "a:e002"]}); self.assertEqual(store.load("shared")[0]["id"], "t001")
         self.assertIn(("shared:t001", "SEEN_IN", "a:e002"), app.graph()[1])
-        t = server.recall(self.cc("other"), {"about": "zzz"}); self.assertIn("tends to react", t); self.assertIn("Moving on", t); self.assertIn("Moving on", server.recall(c, {"full": True}))
-        server.remember(c, {"kind": "trait", "what": "Says so when unhappy", "said": "I will tell you", "replaces": "t001"}); self.assertNotIn("Moving on", server.recall(c, {"about": "zzz"}))
+        ask = lambda: server.feedback(self.cc("other"), {"said": "too slow"}); t = ask(); self.assertIn("tends to react", t); self.assertIn("Moving on", t); self.assertIn("Moving on", server.recall(c, {"full": True}))
+        self.assertNotIn("Moving on", server.recall(self.cc("other"), {"about": "moving on"}))  # they help to read a reply, not to start a job
+        server.remember(c, {"kind": "trait", "what": "Says so when unhappy", "said": "I will tell you", "replaces": "t001"}); self.assertNotIn("Moving on", ask())
+
+    def test_the_steps_come_once_and_again_after_an_hour(self):
+        c = self.cc("a"); ask = lambda c: "3. Risk" in server.recall(c, {"about": "x"}); now = [50.0]
+        with mock.patch.object(server.time, "monotonic", lambda: now[0]):
+            self.assertEqual((ask(c), ask(c), ask(self.cc("a"))), (True, False, True)); now[0] += server.STEPS_AGAIN; self.assertEqual((ask(c), ask(c)), (True, False))
+            self.assertIn("full: true", server.recall(c, {"about": "x"})); self.assertIn("3. Risk", server.recall(c, {"full": True}))  # the way back for an agent that never saw them
+
+    def test_a_long_job_needs_more_words_in_common(self):
+        """Two words of a long text match by accident. What the user says in feedback can be longer still, so the number stops growing."""
+        server.remember(self.cc("one-app"), {"kind": "lesson", "what": "w", "general": "Look at the first draft", "when": "showing a sketch early"}); long = " ".join(f"w{i}" for i in range(16)); found = lambda q: [r["id"] for _, r in lookup.elsewhere("b", q, store.load_all())]
+        self.assertEqual((found("first look"), found(f"first look {long}"), found(f"first look draft {long}")), (["l001"], [], ["l001"])); self.assertEqual(found(f"first look draft sketch {long} {long.replace('w', 'v')} {long.replace('w', 'u')}"), ["l001"])
+
+    def test_what_every_session_loads_does_not_grow_unnoticed(self):
+        """It tripled in two days, a sentence at a time. Raise the number only with a measured reason (tests/bench.py), or shorten something."""
+        o = {"client": "x", "hide": False, "project": "a"}; ask = lambda m: server.answer(o, {"id": 1, "method": m})["result"]
+        self.assertLess(len(ask("initialize")["instructions"].replace(settings.COMMAND, "")) + len(json.dumps(ask("tools/list")["tools"], ensure_ascii=False)), 10050)
 
     def test_only_general_lessons_travel(self):
         c, G = self.cc("film"), {"kind": "lesson", "what": "Scene 4 bug: e001 again", "area": "all"}; server.remember(c, {"kind": "verdict", "what": "bridge", "said": SECRET, "score": 3, "part": "bridge"})
@@ -543,6 +573,23 @@ class Memory(unittest.TestCase):
         code = "import sys;sys.path.insert(0,sys.argv[1]);import server as s\nfor i in range(25): s.remember({'client':'x','hide':False,'project':'a'},{'kind':'fact','what':str(i)})"
         ps = [subprocess.Popen([sys.executable, "-c", code, str(ROOT)], stdout=subprocess.DEVNULL) for _ in range(4)]; [p.wait() for p in ps]
         ids = [r["id"] for r in store.load("a")]; self.assertEqual((len(ids), len(set(ids))), (100, 100))
+
+
+    def test_the_benchmark_tells_versions_apart(self):
+        """On an invented memory: the same code gives the same answers, code whose events no longer lead to their lessons gives worse ones, and nothing but its own folder is touched."""
+        from tests import bench
+        topics = ("violet harbour", "copper meadow", "silent granite", "amber lantern"); told = ("wider doors", "slower trains", "fewer clouds", "darker paint")
+        self.film(*[{"id": f"e00{n}", "kind": "event", "type": "verdict", "tag": t, "what": f"{t} was {k}"} for n, (t, k) in enumerate([(t, k) for t in topics for k in ("late", "early")], 1)],
+                  *[{"id": f"l00{n + 1}", "kind": "lesson", "tag": x, "what": x, "links": [["proven_by", f"e00{2 * n + 1}"], ["proven_by", f"e00{2 * n + 2}"]]} for n, x in enumerate(told)])
+        before = self.copy.read_text(), store.load("film")
+        with mock.patch.object(settings, "SETTINGS", {"film": {"copy": str(self.copy), "areas": ["story", "all"]}}): S = bench.freeze("s")
+        self.assertNotIn("copy", (S / "settings.json").read_text()); self.assertRaises(SystemExit, bench.freeze, "s")
+        now = bench.run(bench.Version(None), S); (S / "answers" / f"{now['code']}.json").unlink(); again = bench.run(bench.Version(None), S); same = ("hidden", "real", "far", "saves", "first", "reply", "fixed"); self.assertEqual([now[k] for k in same], [again[k] for k in same])
+        self.assertEqual(sum(bench.scores(now, S)["hidden, by title"]), 8)
+        worse = Path(self.d.name) / "worse"; (worse / "skills").mkdir(parents=True)
+        for f in [*ROOT.glob("*.py"), *ROOT.glob("skills/*.md"), ROOT / "requirements.txt"]: (worse / f.relative_to(ROOT)).write_bytes(f.read_bytes())
+        (worse / "server.py").write_text(re.sub(r"^LOOK = \d+", "LOOK = 0", (worse / "server.py").read_text(), flags=re.M)); bad = bench.run(bench.Version(worse), S); self.assertEqual(sum(bench.scores(bad, S)["hidden, by title"]), 0)
+        self.assertNotIn("harbour", "".join(f.read_text() for f in (S / "answers").iterdir())); self.assertEqual((self.copy.read_text(), store.load("film")), before)
 
 
 if __name__ == "__main__": unittest.main()

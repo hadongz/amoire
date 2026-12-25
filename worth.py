@@ -1,4 +1,4 @@
-"""What a verdict felt like, and what a lesson was worth. Strength decides what gets attention, results decide what gets trusted."""
+"""What a verdict felt like, and what a lesson was worth. Strength decides what gets attention. Results are shown with a lesson and counted, but they don't move it."""
 import collections
 
 import settings
@@ -34,8 +34,7 @@ def marks(recs):
 
 
 def results(recs):
-    """{lesson id: (times it helped, times it misled)}. Every verdict counts, also several on one piece of work: a lesson that is followed often is likely to be needed again.
-    Counting a piece of work once put the right lesson lower in 8 of 114 searches and higher in 1 (measured), so cases() is only for the report."""
+    """{lesson id: (times it helped, times it misled)}. Every verdict counts, also several on one piece of work; cases() counts those once."""
     out = collections.defaultdict(lambda: [0, 0])
     for _, to, rel in marks(recs): out[to][rel == "misled_by"] += 1
     return {i: tuple(n) for i, n in out.items()}
@@ -62,11 +61,6 @@ def won(every):
         for i, n in results(recs).items():
             for k in (0, 1): out[i if ":" in i else f"{name}:{i}"][k] += n[k]
     return {i: tuple(n) for i, n in out.items()}
-
-
-def trust(n):
-    """What a lesson's results do to its place: 1 without any, between 0.5 and 1.5. The + 2 keeps one verdict from deciding (1.17 or 0.83): a good result doesn't prove the lesson caused it."""
-    good, bad = n; return 1 + .5 * (good - bad) / (good + bad + 2)
 
 
 def outcome(p, recs):
@@ -97,8 +91,8 @@ def taught(recs):
 
 
 def cores(recs):
-    """{id: what it taught} of the memories shown at every job. The user's own picks first; then, strongest first, the verdicts that were strong, unexpected and taught something.
-    A strong moment without a lesson would take room at every job and change nothing. Worked out each time, so nothing is stored. recs: live records, with the guesses."""
+    """{id: what it taught} of the core memories. The user's own picks first, shown at every job; then, strongest first, the verdicts that were strong, unexpected and taught something.
+    The others show only at a job they fit. A strong moment without a lesson would take room and change nothing. Worked out each time, so nothing is stored. recs: live records, with the guesses."""
     s, t = strengths(recs), taught(recs); own = [r["id"] for r in recs if r.get("core")]
     more = [r["id"] for r in recs if s.get(r["id"], 0) >= settings.CORE_FROM and r["id"] not in own and not r.get("not_core") and (r.get("lesson") or t[r["id"]])]
     return {i: t[i] for i in (own + sorted(more, key=lambda i: -s[i]))[:settings.MAX_CORE]}
@@ -110,7 +104,7 @@ def news(was, now):
     for r in now:
         i = r["id"]
         if i in b and i not in a and not r.get("core"):
-            out.append(f"{i} is now a core memory, shown at every job" + (f" in place of {gone.pop()}" if gone else "") + f": strong, unexpected ({s[i]:.2f}) and it taught something. Tell the user in one line. If they don't want it: {settings.COMMAND} core {i} --off --said \"their words\"")
+            out.append(f"{i} is now a core memory, shown at the jobs it fits" + (f" in place of {gone.pop()}" if gone else "") + f": strong, unexpected ({s[i]:.2f}) and it taught something. Tell the user in one line. If they don't want it: {settings.COMMAND} core {i} --off --said \"their words\"")
         if s.get(i, 0) >= settings.CORE_FROM > old.get(i, 0) and not r.get("not_core") and not r.get("lesson") and not t[i]:
             out.append(f"{i} was strong and unexpected ({s[i]:.2f}) but has taught nothing yet. Save the lesson behind it, linked to {i}, and it becomes a core memory by itself")
     return "\n".join(out)
