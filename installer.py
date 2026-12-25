@@ -502,6 +502,7 @@ def uninstall(home, read=None, env=None, log=print, yes=False, purge_memory=Fals
 # ---- the wizard ----
 
 def tty_input(prompt):
+    if sys.stdin.isatty(): return input(prompt).strip()
     try:
         with open("/dev/tty", "r+") as t:
             t.write(prompt); t.flush()
@@ -509,7 +510,7 @@ def tty_input(prompt):
             if line == "": raise EOFError
             return line.strip()
     except OSError:
-        return input(prompt).strip()
+        return input(prompt).strip()  # piped answers, or EOFError when stdin was the script pipe
 
 
 def ask_yes(prompt, default, read=None):
@@ -587,8 +588,14 @@ def main(argv=None):
         p.add_argument("--keep-app", action="store_true", help="do not remove the ~/.amoire-app installation")
         a = p.parse_args(argv); home = Path(a.home).expanduser().resolve() if a.home else Path.home()
         try: uninstall(home, yes=a.yes, purge_memory=a.purge_memory, keep_app=a.keep_app)
-        except (EOFError, KeyboardInterrupt):
+        except KeyboardInterrupt:
             print("\nStopped; nothing else was changed."); raise SystemExit(2)
+        except EOFError:
+            print("\nStopped: no terminal was available to read your answers, so nothing else was changed.")
+            print("Run it in an interactive terminal. If you use the curl one-liner, keep stdin on the terminal:")
+            print('  sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)" sh --uninstall')
+            print("Or, if the app is installed: ~/.amoire-app/bin/amoire uninstall")
+            raise SystemExit(2)
         return
     p = argparse.ArgumentParser(prog="amoire setup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--home", help="home folder to configure (default: your home; useful for testing)")
@@ -596,8 +603,14 @@ def main(argv=None):
     home = Path(a.home).expanduser().resolve() if a.home else Path.home()
     try:
         run(home)
-    except (EOFError, KeyboardInterrupt):
+    except KeyboardInterrupt:
         print("\nStopped; nothing else was changed.")
+        raise SystemExit(2)
+    except EOFError:
+        print("\nStopped: no terminal was available to read your answers, so nothing else was changed.")
+        print("Run it in an interactive terminal. If you use the curl one-liner, keep stdin on the terminal:")
+        print('  sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)"')
+        print("Or, if the app is installed: ~/.amoire-app/bin/amoire setup")
         raise SystemExit(2)
 
 
