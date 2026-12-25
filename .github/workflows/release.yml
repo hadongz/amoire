@@ -1,0 +1,103 @@
+name: Release
+
+# Every push to master runs the tests, then publishes to PyPI and creates a
+# GitHub release (tag vX.Y.Z). VERSION in server.py is the version that gets
+# published when it is newer than anything already on PyPI; otherwise the patch
+# number is bumped above PyPI's newest release and written back to master.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m unittest tests/test_server.py
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write   # PyPI trusted publishing (OIDC), no password or token
+      contents: write   # commit the version bump, push the tag, create the release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pick version
+        id: version
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.error, urllib.request
+          from pathlib import Path
+
+          path = Path("server.py")
+          text = path.read_text()
+          local_text = re.search(r'^VERSION = "([^"]+)"', text, re.M).group(1)
+          local = tuple(int(x) for x in local_text.split("."))
+
+          # A 404 means nothing is published yet; any other error stops the run.
+          try:
+              with urllib.request.urlopen("https://pypi.org/pypi/amoire/json", timeout=30) as r:
+                  data = json.load(r)
+              latest = max((tuple(int(x) for x in v.split(".")) for v in data["releases"]), default=(0, 0, 0))
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+              latest = (0, 0, 0)
+
+          if local > latest:
+              version = local_text
+              changed = False
+          else:
+              new = (latest[0], latest[1], latest[2] + 1)
+              version = ".".join(map(str, new))
+              changed = new != local
+
+          if changed:
+              path.write_text(re.sub(r'^VERSION = "[^"]+"', f'VERSION = "{version}"', text, count=1, flags=re.M))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"version={version}\nchanged={'true' if changed else 'false'}\n")
+          print(f"version {version} (server.py had {local_text}, PyPI has {'.'.join(map(str, latest))})")
+          PY
+
+      - name: Build
+        run: |
+          pip install build
+          python -m build
+
+      # If this fails, nothing below runs: no commit, no tag, no GitHub release.
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: Commit version bump, tag, and create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CHANGED: ${{ steps.version.outputs.changed }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$CHANGED" = "true" ]; then
+            git add server.py
+            git commit -m "chore: bump version to $VERSION [skip ci]"
+            git push origin HEAD:master
+          fi
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          gh release create "v$VERSION" --title "v$VERSION" --generate-notes
