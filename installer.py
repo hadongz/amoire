@@ -1,16 +1,16 @@
 """The `amoire setup` wizard: find the agent apps on this machine, add amoire's MCP server to them,
 add the Memory instruction section if asked, optionally turn Claude Code's own auto memory off
-(recording its previous value so `amoire uninstall` turns it back on), and import Claude Code's
-project memory files. `amoire uninstall` reverts every setup change, then asks before removing
-imported records, the app folder and the memory folder.
+(recording its previous value so `amoire uninstall` turns it back on), and say how an agent can bring
+earlier sessions and memory files over (migrate.py). `amoire uninstall` reverts every setup change, then
+asks before removing migrated records, the app folder and the memory folder.
 
 Every file it edits is backed up beside itself with a `.bak-<time>` suffix first, and running setup
-again changes nothing that is already right. Raw session transcripts are never touched.
+again changes nothing that is already right. Session transcripts are counted, never changed.
 """
 import argparse, copy, datetime, hashlib, json, os, re, shlex, shutil, stat, subprocess, sys
 from pathlib import Path
 
-import records, settings, store
+import migrate, settings, store
 
 LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "copilot": "GitHub Copilot CLI"}
 MEMORY_MARK = "amoire is the only memory"
@@ -224,135 +224,6 @@ def set_auto_memory(home, off=True, log=print):
     return True
 
 
-# ---- migrating Claude Code's project memory files ----
-
-def claude_memory_files(home):
-    projects = Path(home) / ".claude/projects"
-    if not projects.is_dir(): return []
-    return [f for d in sorted(projects.iterdir()) if (m := d / "memory").is_dir() for f in sorted(m.glob("*.md")) if f.name.lower() != "memory.md"]
-
-
-def claude_cwd(project_dir):
-    """The project folder Claude Code stored transcripts for; its sessions all carry the same cwd."""
-    for f in sorted(Path(project_dir).glob("*.jsonl")):
-        try:
-            with f.open(encoding="utf-8", errors="replace") as fh:
-                for n, line in enumerate(fh):
-                    if n >= 50: break
-                    if '"cwd"' not in line: continue
-                    try: d = json.loads(line)
-                    except ValueError: continue
-                    if isinstance(d, dict) and d.get("cwd"): return d["cwd"]
-        except OSError: continue
-    return None
-
-
-def project_for_memory(project_dir, home):
-    project_dir = Path(project_dir); cwd = claude_cwd(project_dir)
-    if cwd:
-        old = settings.HOME; settings.HOME = Path(home)
-        try:
-            name = settings.project(Path(cwd))
-            if name: return name
-        finally:
-            settings.HOME = old
-    raw = project_dir.name.lstrip("-")
-    m = re.search(r"Projects-(.+)$", raw)
-    return settings.clean(m.group(1) if m else raw.split("-")[-1]) or "claude-memory"
-
-
-def _scalar(value):
-    s = value.strip()
-    if len(s) >= 2 and s[0] == s[-1] == '"':
-        try: return json.loads(s)
-        except ValueError: pass
-    if len(s) >= 2 and s[0] == s[-1] == "'": return s[1:-1]
-    return s
-
-
-def parse_memory(text):
-    """Claude memory markdown: simple YAML frontmatter plus a body."""
-    meta = {}
-    if text.startswith("---"):
-        lines = text.splitlines(keepends=True)
-        if lines and lines[0].strip() == "---":
-            end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), None)
-            if end is not None:
-                for l in lines[1:end]:
-                    if ":" not in l: continue
-                    k, v = l.split(":", 1)
-                    if k[:1].isspace(): meta["metadata." + k.strip()] = _scalar(v)
-                    else: meta[k.strip()] = _scalar(v)
-                return meta, "".join(lines[end + 1:]).strip()
-    return meta, text.strip()
-
-
-def build_import_record(path, home):
-    """A memory file becomes one fact, or a lesson when Claude marked it as feedback."""
-    path = Path(path)
-    text = path.read_text(encoding="utf-8")
-    meta, body = parse_memory(text)
-    description = meta.get("description") or ""
-    title = meta.get("name") or ""
-    if title: title = re.sub(r"[-_]+", " ", title)
-    else: title = " ".join((description or body).split()[:8])
-    title = " ".join(title.split()[:8]).strip()
-    what = body or description or title
-    if not title or not what: return None
-
-    kind = "lesson" if meta.get("metadata.type") == "feedback" else "fact"
-    modified = meta.get("metadata.modified") or ""
-    date = modified[:10] if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", modified) else datetime.date.today().isoformat()
-    rec = {"kind": kind, "date": date, "for": ["all"], "tag": title, "what": what,
-           "source": "user" if meta.get("metadata.type") in ("feedback", "user") else "ours", "cues": ["claude-memory"]}
-    if kind == "lesson":
-        question = description or title
-        rec["check"] = question if question.rstrip().endswith("?") else f"Did the work follow this: {question.rstrip('. ')}?"
-        rec["only_here"] = "Imported from Claude Code's project memory; not checked for use elsewhere"
-    return project_for_memory(path.parent.parent, home), rec
-
-
-def add_imported(name, rec):
-    """Save unless an identical record (same tag and what) is already there. Returns (id, added)."""
-    def change(rs):
-        for r in rs:
-            if r.get("tag") == rec.get("tag") and r.get("what") == rec.get("what"): return r["id"], False
-        new = {**rec, "id": records.next_id(rs, rec["kind"])}
-        rs.append(new)
-        return new["id"], True
-    return store.change(name, change)
-
-
-def migrate_claude_memory(home, log=print):
-    """Import Claude Code's project memory/*.md files once each; a manifest in amoire's data folder makes reruns no-ops."""
-    home = Path(home); files = claude_memory_files(home)
-    if not files: return {"files": 0, "added": 0, "skipped": 0, "failed": 0, "projects": []}
-    manifest_path = settings.DATA.parent / "imports.json"
-    try: manifest = load_json(manifest_path)
-    except ValueError: manifest = {}
-    added = skipped = failed = 0; projects = []
-    for f in files:
-        try:
-            raw = f.read_bytes(); digest = hashlib.sha256(raw).hexdigest(); key = str(f.resolve())
-            if manifest.get(key, {}).get("sha") == digest:
-                skipped += 1; continue
-            built = build_import_record(f, home)
-            if not built:
-                skipped += 1; continue
-            name, rec = built
-            try: rid, was_new = add_imported(name, rec)
-            except SystemExit as e:
-                failed += 1; log(f"  skipped {f}: {e}"); continue
-            manifest[key] = {"sha": digest, "project": name, "record": rid}
-            if was_new:
-                added += 1; projects.append(name); log(f"  imported {name}/{rid}: {rec['tag']}")
-            else: skipped += 1
-        except Exception as e:
-            failed += 1; log(f"  skipped {f}: {e}")
-    write_text(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", backup=False)
-    return {"files": len(files), "added": added, "skipped": skipped, "failed": failed, "projects": sorted(set(projects))}
-
-
 # ---- uninstalling: revert what setup changed ----
 
 def revert_mcp(home, env=None, state=None, log=print):
@@ -429,7 +300,7 @@ def revert_main_memory(home, env=None, state=None, log=print):
 
 
 def remove_imported_records(log=print):
-    """Delete records created by setup's memory import that nothing else points at. Returns counts."""
+    """Delete the migrated facts and lessons that nothing else points at. A verdict holds the user's own words and stays. Returns counts."""
     manifest_path = settings.DATA.parent / "imports.json"
     if not manifest_path.exists(): return {"removed": 0, "kept": 0}
     try: manifest = load_json(manifest_path)
@@ -440,15 +311,15 @@ def remove_imported_records(log=print):
     cand = {(v["project"], v["record"]) for v in entries.values()}; incoming = set()
     for p, rs in every.items():
         for r in rs:
-            if (p, r["id"]) in cand: continue
+            if (p, r["id"]) in cand and r.get("kind") in ("fact", "lesson"): continue
             for rel, to in r.get("links", []):
                 incoming.add(to if ":" in to else f"{p}:{to}")
             for c in r.get("corrects", []): incoming.add(f"{p}:{c}")
     removed = kept = 0; new_manifest = dict(manifest)
     for p in sorted({p for p, _ in cand}):
         by_id = {r["id"]: r for r in every.get(p, [])}
-        ids = [rid for pp, rid in cand if pp == p and rid in by_id and by_id[rid].get("kind") in ("fact", "lesson")]
-        safe = [rid for rid in ids if f"{p}:{rid}" not in incoming]
+        ids = [rid for pp, rid in cand if pp == p and rid in by_id]
+        safe = [rid for rid in ids if by_id[rid].get("kind") in ("fact", "lesson") and f"{p}:{rid}" not in incoming]
         kept += len(ids) - len(safe)
         if safe:
             def change(rs, ids=safe):
@@ -459,6 +330,8 @@ def remove_imported_records(log=print):
                     if v.get("project") == p and v.get("record") in safe: new_manifest.pop(k, None)
             except SystemExit as e:
                 log(f"  could not remove imported records in {p}: {e}"); kept += len(safe)
+    new_manifest = {k: v for k, v in new_manifest.items() if not k.startswith("read:")}  # so that a later migration sees those sessions again
+    shutil.rmtree(settings.DATA.parent / "migration", ignore_errors=True)  # our own lists of proposals
     if new_manifest != manifest: write_text(manifest_path, json.dumps(new_manifest, indent=2, ensure_ascii=False) + "\n", backup=False)
     return {"removed": removed, "kept": kept}
 
@@ -484,9 +357,9 @@ def uninstall(home, read=None, env=None, log=print, yes=False, purge_memory=Fals
     try: imported = {k: v for k, v in load_json(manifest_path).items() if isinstance(v, dict) and v.get("project") and v.get("record")} if manifest_path.exists() else {}
     except ValueError: imported = {}
     if imported:
-        if yes or ask_yes(f"Remove {len(imported)} memories imported by setup from amoire? ", True, read):
+        if yes or ask_yes(f"Remove {len(imported)} migrated memories from amoire? ", True, read):
             s = remove_imported_records(log=log)
-            log(f"  removed {s['removed']} imported record(s)" + (f", kept {s['kept']} still linked" if s["kept"] else ""))
+            log(f"  removed {s['removed']} migrated record(s)" + (f", kept {s['kept']}: your own verdicts, or still linked" if s["kept"] else ""))
     if state_path().exists(): state_path().unlink()
     mem = settings.STORE.parent
     if not settings.CHECKOUT and mem.exists():
@@ -533,6 +406,20 @@ def choose_subset(found, read, log=print):
     return [t for t in found if t in picked]
 
 
+def offer_migration(home, log=print):
+    """Which sessions are worth keeping is a judgement, so an agent reads them and the user chooses. Setup only says that they are there. What goes wrong here must not stop a setup that is done."""
+    old = settings.HOME; settings.HOME = Path(home)
+    try: sources, _ = migrate.gather()
+    except Exception as e: log(f"Couldn't look for earlier sessions: {e!r}"); return
+    finally: settings.HOME = old
+    if not sources: return
+    files = sum(s["app"].endswith("memory") for s in sources)
+    log(f"Found {len(sources) - files} earlier session(s) and {files} memory file(s) in {len({s['project'] for s in sources})} project(s). Nothing was imported.")
+    log("To bring over what they taught, open the agent app that may read them (its model will see their text) and say:")
+    log("  " + migrate.sentence())
+    log("The agent proposes a list, and you choose what is saved. Claude Code deletes old sessions after a while, so don't wait long.")
+
+
 def run(home, read=None, env=None, log=print, command=None):
     home = Path(home); read = read or tty_input
     found = detect(home, env=env)
@@ -563,13 +450,7 @@ def run(home, read=None, env=None, log=print, command=None):
         else:
             log("  kept each app's own memory settings")
 
-    files = claude_memory_files(home)
-    if files:
-        log(f"Found {len(files)} Claude Code memory file(s).")
-        if ask_yes("Import them into amoire (leaves raw session transcripts untouched)? ", False, read):
-            s = migrate_claude_memory(home, log=log)
-            log(f"  imported {s['added']}, skipped {s['skipped']}" + (f", failed {s['failed']}" if s["failed"] else ""))
-            if s["projects"]: log("  updated projects: " + ", ".join(s["projects"]))
+    offer_migration(home, log)
 
     log("Done. Close and reopen your agent apps; open a new session so amoire is loaded.")
     launcher = Path(sys.executable).parent / "amoire"

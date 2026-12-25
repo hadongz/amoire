@@ -16,19 +16,34 @@ Works the same with any agent app that can start a local MCP server (stdio) and 
 ## Install
 Needs Python 3.9 or newer.
 
-**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`), and whether to import Claude Code's project `memory/*.md` files as facts and lessons. Raw session transcripts are left untouched.
+**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`). It imports nothing by itself: if there are earlier sessions, it prints the sentence that starts a migration (below).
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)"
 ```
 This form keeps your terminal on stdin so the questions can read your answers (`curl ... | sh` also works when a terminal is available). Run `~/.amoire-app/bin/amoire setup` again at any time (it skips what is already set up) or `amoire setup --home /tmp/test-home` to try it without touching your own configs. Every edited file gets a `.bak-<time>` copy beside it.
 
-**Uninstall** reverts what setup changed, using the record setup keeps in `~/.amoire/setup.json`: removes the `amoire` MCP entry (or restores the entry it replaced), restores Claude Code's `autoMemoryEnabled` to the value it had before setup, removes the Memory sections (restoring instruction files from backup when unchanged; edits you made after setup are kept), then asks whether to delete the records setup imported, the `~/.amoire-app` install, and your `~/.amoire` memory folder (kept by default).
+**Uninstall** reverts what setup changed, using the record setup keeps in `~/.amoire/setup.json`: removes the `amoire` MCP entry (or restores the entry it replaced), restores Claude Code's `autoMemoryEnabled` to the value it had before setup, removes the Memory sections (restoring instruction files from backup when unchanged; edits you made after setup are kept), then asks whether to delete the migrated facts and lessons (your own verdicts stay), the `~/.amoire-app` install, and your `~/.amoire` memory folder (kept by default).
 ```sh
 ~/.amoire-app/bin/amoire uninstall
 # or, from the same one-liner:
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)" sh --uninstall
 ```
 `--yes` takes the default answers without asking (keeps memory unless `--purge-memory`). `--keep-app` keeps `~/.amoire-app`.
+
+**Bring over what earlier sessions taught.** Which of it is worth keeping is a judgement, so an agent reads and you choose. Tell your agent:
+```
+Run `~/.amoire-app/bin/amoire migrate` and follow the steps it prints.
+```
+It reads one project at a time: your messages in Claude Code and OpenCode sessions, each with the end of what the agent had said before, and Claude Code's own memory files. Then it shows you a list, with your exact words, why each find is worth keeping, and which sessions gave nothing. You say which numbers to save. The command checks what an agent could get wrong: a quote must stand in your message, every session must be accounted for, and a find close to a saved record must say what it does to it. The sessions are only read, never changed.
+- The model of the app you use sees the text of those sessions, also of the ones from other apps. Obvious passwords and keys are left out, but not every kind is recognised.
+- A model may refuse some material, such as security work. Nothing is saved then; another model may do it.
+- Claude Code deletes old sessions after a while, so do it soon. GitHub Copilot CLI's sessions can't be read yet.
+
+**Fill in what older records lack.** A verdict must now say what failed or worked and which piece of work it was about; older ones may not. Tell your agent:
+```
+Run `~/.amoire-app/bin/amoire repair` and follow the steps it prints.
+```
+It finds the empty fields of one project, proposes what to put in, and you say which numbers to save. It fills only what is empty: your words, the outcomes, the scores and the descriptions can't be changed by it. What nothing in a record supports stays empty, with the reason, and is not asked about again. Whether a proposed text is true is for you to judge; the command can't tell.
 
 **As a package**, in a folder of its own:
 ```sh
@@ -110,6 +125,7 @@ The same from the command line, and what only you decide:
 | `memory.py chain ID` | from one idea to the ideas it helps or works against, two steps |
 | `memory.py predict`, then `reveal` | the agent seals a guess before you judge; comparing it with your verdict shows what the memory lacks |
 | `memory.py stats` | per piece of work the scores and faults; how often the complaints it expected were really yours; which lessons were shown, not followed, and right; whether the places named before showing held |
+| `repair.py` | the empty fields of older records, for an agent to propose and you to choose |
 | `memory.py sleep` | what tidying at a save does not cover: a report of look-alikes, cases that taught no general idea yet, and memories that led to bad results. It changes nothing |
 
 An idea needs two cases, or your own word. A rule must say what would prove it wrong, and only you approve or reject it.
