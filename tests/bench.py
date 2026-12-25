@@ -145,6 +145,7 @@ def run(v, S):
         n, r = by[q["project"], q["id"]]; links = [to for rel, to in r.get("links", []) if rel in ("proven_by", "about")]
         args = {"kind": r["kind"], "what": r["what"], "title": r["tag"], "said": r.get("said"), "part": r.get(called.get(q["project"], "part")), "area": ",".join(r["for"]), "links": links, "ask": r.get("ask"), **{k: r.get(k) for k in ("general", "when")}, "only_here": None if r.get("general") else r.get("only_here") or "the reason was not kept"}
         if r["kind"] == "fact": args["only_here"] = None
+        if r["kind"] == "lesson": args["check"] = r.get("check") or "The question was not kept?"  # versions that don't know it don't get it
         text = v.ask(state(every, lambda p, m, x: p != q["project"] or m < n), config, q["project"], [("remember", args)])[0][0][0]; return {"named": ids(text), "saved": text.startswith("saved")}
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) - 2)) as pool: got = [list(pool.map(f, qs)) for f, qs in ((hidden, Q["hidden"]), (past, real), (save, Q["saves"]))]
     out |= {"hidden": got[0], "real": [x for x, _ in got[1]], "titles": [x for _, x in got[1]], "saves": got[2]} | {"first": round(statistics.mean(firsts or [0]))}; file.parent.mkdir(exist_ok=True); file.write_text(json.dumps(out)); return out

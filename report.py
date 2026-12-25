@@ -77,19 +77,24 @@ def reveal(p, recs):
     print(f"{p['id']} {p['what']}\n  score: the user gave {'none' if o['score'] is None else format(o['score'], 'g')}" + (f", read from their reply as about {o['read']:g}" if o["read"] is not None else ""))
     for k, name in (("hit", "expected"), ("false", "guessed, not raised")):
         for c in g["complaints"]:
-            if c["idea"] in o[k]: print(f"  {name}: {c['idea']} {by.get(c['idea'], OLD)['tag']}: {c['what']} ({c['sure']:g} % sure)" + (f"; you had it as {c['now']}: {c['checked']}" if c.get("now") else ""))
-    late = sorted({c["idea"] for c in g["complaints"] if c["idea"] in o["hit"] and c.get("now") in ("fixed", "not there")})
+            if c.get("idea") in o[k]: print(f"  {name}: {c['idea']} {by.get(c['idea'], OLD)['tag']}: {c['what']} ({c['sure']:g} % sure)" + (f"; you had it as {c['now']}: {c['checked']}" if c.get("now") else ""))
+    for c in g["complaints"]:
+        if not c.get("idea"): print(f"  expected, not rated because there were no ideas yet: {c['what']} ({c['sure']:g} % sure); you had it as {c.get('now')}: {c.get('checked')}. Compare it with what the user said")
+    late = sorted({c["idea"] for c in g["complaints"] if c.get("idea") in o["hit"] and c.get("now") in ("fixed", "not there")})
     if late: print(f"  Your check missed {', '.join(late)}: find out how you looked and what would have shown it, and save that as a lesson.")
     for i in o["surprise"]: print(f"  SURPRISE: {i} {by[i]['tag']}. " + ("Seen once: a maybe, not a rule." if len(worth.surprises(recs)[i]) < 2 else f"Surprised us {len(worth.surprises(recs)[i])}x: a blind spot, tell the user."))
+    bad = {i for v, i in worth.wrong(recs) if ["about", v] in p.get("links", [])}
+    for x in g.get("lessons") or []:
+        if x["id"] in bad: print(f"  The work went wrong on {x['id']} {by.get(x['id'], OLD)['tag']}; you had it as {x['now']}: {x['where']}." + (" So its check, or the place you looked, did not show it: save a lesson with a sharper check" if x["now"] == "applied" else ""))
     if g.get("why"): print(f"  why: {g['why']}")
 
 
 def show(r, recs):
     print(records.line(r))
-    for f in ("date", "at", "what", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "felt", "felt_why", "seen", "unused", "corrects", "core", "general", "when", "only_here", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
+    for f in ("date", "at", "what", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "felt", "felt_why", "seen", "check", "not_followed", "did_not_fit", "unused", "titles", "opened", "corrects", "core", "general", "when", "only_here", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
         if r.get(f) not in (None, "", []): print(f"    {f}: {r[f]}")
-    if r["id"] in (late := records.corrected(recs)): print(f"    corrected since by: {late[r['id']]}")
-    if not r.get("core") and r["id"] in worth.cores(records.live(recs)): print(f"    core: chosen by itself, strength {worth.strengths(records.live(recs))[r['id']]:.2f}")
+    for x in records.corrections(recs).get(r["id"], []): print(f"    corrected since by: {x['id']} {x['tag']}: {x['what']}")
+    if not r.get("core") and r["id"] in worth.cores(records.live(recs)): print(f"    core: chosen by itself, strength {worth.strengths(records.live(recs)).get(r['id'], 0):.2f}")
     n = worth.results(recs).get(r["id"])
     if n: print(f"    results: helped {n[0]}, misled {n[1]}")
     if r["id"] in (skipped := worth.ignored(recs)): print(f"    not followed in {', '.join(skipped[r['id']])}, and the work went wrong on exactly this")
@@ -109,7 +114,7 @@ def brief(recs, a):
     for r in map(by.get, core): print(f"- {r['id']} {r['what']}" + (f" User: {r['said']}" if r.get("said") else "") + (f" Lesson: {r['lesson']}" if r.get("lesson") else "") + (f" Taught: {'; '.join(f'{i} ' + by[i]['tag'] for i in core[r['id']])}" if core[r["id"]] else ""))
     print("\n## General ideas: ask each question of the whole work, start to end"); ideas(recs, a.area)
     single = [r for r in mine if r["kind"] == "lesson"]
-    if single: print("\n## Lessons from single cases"); [print(f"- {r['id']} {r['what']}") for r in single]
+    if single: print("\n## Lessons from single cases"); [print(f"- {r['id']} {r['what']}" + (f"\n  check the finished work: {r['check']}" if r.get("check") else "")) for r in single]
     print("\n## Rules"); [print(f"- {r['id']} {r['what']}") for r in live] or print("- none approved yet")
     print("\n## Facts"); [print(f"- {r['id']} {r['what']} ({r['source']})" + (f" Corrected since by: {r['later']}" if r.get("later") else "")) for r in mine if r["kind"] == "fact" and not any(rel == "about" and to.startswith("i") for rel, to in r.get("links", []))]
     ev = [r for r in mine if r["kind"] == "event" and r.get("type") in ("verdict", "fault", "test")]
@@ -141,9 +146,10 @@ def stats(recs):
     print(f"proposals that survived: {s['kept']} of {done} decided on a later part" if done else "proposals that survived: none judged yet")
     ps = [(p, worth.outcome(p, recs)) for p in recs if p.get("status") == "revealed"]; n = {k: sum(len(o[k]) for _, o in ps) for k in ("hit", "surprise", "false")}
     print(f"\npredictions: {len(ps)} revealed, {sum(p.get('status') == 'sealed' for p in recs)} sealed" + (f"; complaints expected {n['hit']}, surprises {n['surprise']}, guessed but not raised {n['false']}" if ps else ""))
-    seen = [(c["now"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"] if c.get("now")]
+    seen = [(c["now"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"] if c.get("now") and c.get("idea")]
     if seen: print("complaints checked before showing: " + "; ".join(f"{k} {sum(a == k for a, _ in seen)}, {sum(h for a, h in seen if a == k)} of them raised all the same" for k in settings.NOW))
-    cs = [(c["sure"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"]]
+    cs = [(c["sure"], c["idea"] in o["hit"]) for p, o in ps for c in p["guess"]["complaints"] if c.get("idea")]; loose = sum(not c.get("idea") for p, _ in ps for c in p["guess"]["complaints"])
+    if loose: print(f"complaints without an idea, not rated: {loose}")
     if cs:
         came, real = sum(hit for _, hit in cs), n["hit"] + n["surprise"]; base = came / len(cs); off = lambda say: sum((say(sure) - hit) ** 2 for sure, hit in cs) / len(cs); edges = (0, 25, settings.LIKELY, 60, 101)
         bands = [(a, min(b - 1, 100), [hit for sure, hit in cs if a <= sure < b]) for a, b in zip(edges, edges[1:])]
@@ -152,8 +158,12 @@ def stats(recs):
         print(f"  Brier score {off(lambda sure: sure / 100):.3f}, against {off(lambda sure: base):.3f} for saying {base:.0%} every time. Lower is better; about equal means that being sure told us nothing (Brier 1950, doi 10.1175/1520-0493(1950)078<0001:VOFEIT>2.0.CO;2)")
     user = lambda o: o["score"] if o["score"] is not None else "-" if o["read"] is None else "- (read as {:g})".format(o["read"])
     for p, o in ps: print(f"  {p['id']} {p['part']} {p['what']}: user {user(o)}; expected {len(o['hit'])}, surprises {len(o['surprise'])}, not raised {len(o['false'])}")
-    vs = [(r, collections.Counter(rel for rel, _ in {tuple(l) for l in r.get("links", [])}), len(r.get("unused", []))) for r in recs if r.get("type") == "verdict"]; good, bad = (sum(k[x] for _, k, _ in vs) for x in ("helped_by", "misled_by"))
-    print(f"lessons accounted for: helped {good}, misled {bad}, unused {sum(u for _, _, u in vs)}, in {sum(bool(u or k['helped_by'] or k['misled_by']) for _, k, u in vs)} of {len(vs)} verdicts")
+    vs = [(r, collections.Counter(rel for rel, _ in {tuple(l) for l in r.get("links", [])}), [len(r.get(x, [])) for x in ("not_followed", "did_not_fit", "unused")]) for r in recs if r.get("type") == "verdict"]; good, bad = (sum(k[x] for _, k, _ in vs) for x in ("helped_by", "misled_by")); left, unfit, old = (sum(u[n] for *_, u in vs) for n in range(3))
+    print(f"lessons accounted for: helped {good}, misled {bad}, fitted but not followed {left}, did not fit {unfit}" + (f", unused {old} (from before those two were told apart)" if old else "") + f", in {sum(bool(any(u) or k['helped_by'] or k['misled_by']) for _, k, u in vs)} of {len(vs)} verdicts")
     got = worth.results(recs).values(); print(f"  as results: helped {sum(a for a, _ in got)}, misled {sum(b for _, b in got)}; a help counts for nothing where the verdict says the work went wrong on it. As proof that lessons work, the helps are {worth.cases(recs)} cases: several verdicts on one piece of work are one")
+    ls = [(x, p) for p, _ in ps for x in p["guess"].get("lessons") or []]; missed = lambda x, p: any(["about", v] in p.get("links", []) and i == x["id"] for v, i in worth.wrong(recs))
+    if ls: print("  before showing the work: " + "; ".join(f"{k} {sum(x['now'] == k for x, _ in ls)}" + (f" ({sum(bool(x.get('quote')) for x, _ in ls)} with a quote found in the work)" if k == "applied" else "") + f", {sum(x['now'] == k and missed(x, p) for x, p in ls)} of them went wrong all the same" for k in settings.PROOF))
+    seen = [r for r in recs if r.get("titles")]
+    if seen: print(f"  past events shown only as titles: {sum(r['titles'] for r in seen)}, opened {sum(r['opened'] for r in seen)}; none opened before {sum(not r['opened'] for r in seen)} of {len(seen)} verdicts")
     by = {r["id"]: r for r in recs}; left = worth.ignored(recs)
     print("  shown, not followed, and the work went wrong on exactly that: " + ("; ".join(f"{i} {by[i]['tag']} ({', '.join(v)})" for i, v in left.items() if i in by) or "none"))

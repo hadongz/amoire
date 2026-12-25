@@ -30,10 +30,10 @@ def graph():
             kind = r.get("type") or r.get("kind") or "fact"; key = f"{name}:{r['id']}"; ids[key] = r
             what = str(r.get("what") or "")
             n = {"key": key, "label": "Record", "group": GROUPS.get(kind, "fact"), "kind": kind, "id": r["id"], "project": name, "title": str(r.get("tag") or (what if len(what) < 60 else what[:57] + "…")), "what": what}
-            for k in ("lesson", "ask", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "core", "general", "when", "only_here", "via"):
+            for k in ("lesson", "ask", "check", "said", "date", "at", "part", "status", "score", "felt", "felt_why", "core", "general", "when", "only_here", "via"):
                 if r.get(k) not in (None, ""): n[k] = r[k] if isinstance(r[k], (str, int, float)) else json.dumps(r[k], ensure_ascii=False)
             if key in won: n["helped"], n["misled"] = won[key]  # counted here and not in the page, so that the map, recall and stats say the same
-            if r["id"] in core: n.setdefault("core", "chosen by itself: strong, unexpected and it taught something")
+            if r["id"] in core: n.setdefault("core", "chosen by itself: strong, unexpected and it taught something, or the user had to say it again and again")
             nodes[key] = n; over = hub
             if r.get("part"):
                 over = f"part:{name}/{r['part']}"

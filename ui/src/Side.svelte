@@ -13,7 +13,7 @@
     for (const x of node ? near.get(node.key) : []) { if (!x.real) continue; const t = (WORDS[x.rel] || [x.rel.toLowerCase().replaceAll("_", " "), "Linked from"])[x.back]; m.has(t) || m.set(t, []); m.get(t).push(x.node) }
     return [...m].map(([t, ns]) => [t, ns.sort(newer)])
   })
-  const parts = $derived(node ? [["Lesson", node.lesson], ["Question to ask", node.ask], ["Your score", node.score], ["No score given, read from your reply as", node.felt != null ? `${node.felt} of 10: ${node.felt_why || ""}` : null], ["Core memory", node.core], ["For other projects", node.general ? `${node.general} Holds when: ${node.when}` : null], ["Stays in this project", node.only_here], ["Status", node.status]].filter(p => p[1] != null && p[1] !== "") : [])
+  const parts = $derived(node ? [["Lesson", node.lesson], ["Question to ask", node.ask], ["Check of the finished work", node.check], ["Your score", node.score], ["No score given, read from your reply as", node.felt != null ? `${node.felt} of 10: ${node.felt_why || ""}` : null], ["Core memory", node.core], ["For other projects", node.general ? `${node.general} Holds when: ${node.when}` : null], ["Stays in this project", node.only_here], ["Status", node.status]].filter(p => p[1] != null && p[1] !== "") : [])
   let pane; $effect(() => { node?.key; pane.scrollTop = 0 })
 </script>
 

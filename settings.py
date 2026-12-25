@@ -26,6 +26,10 @@ RELS = {"caused_by": "caused", "missed_by": "missed", "proven_by": "proves", "re
 NO_MARK = "did the user give a number? Then {0}. If not, read their reply and give {1} from 0 to 10, with {2}: the words it rests on (delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts over 1 to 3). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
 NOW = ("fixed", "not there", "stays")  # what became of an expected complaint before the work was shown
 CHECKED = ("not saved: {0}. A fault you expect and still show costs the user a round. Look for each complaint in the work first, and fix what you can. Then give for each: now, one of " + ", ".join(NOW) + ", and checked, what you looked at and saw (for stays: why it can't be fixed now)")
+PROOF = ("applied", "not applied", "does not fit")  # what became of a lesson recall showed, before the work is shown
+PROVE = ("not saved: {0}. Reading a lesson is not following it. Give under lessons, for each one recall showed: now, one of " + ", ".join(PROOF) + ", and where: for applied the place in the work that shows it, found by looking there now (with file and quote if the work is in files); for the others why")
+CHECK = "not saved: a lesson needs {0}, one yes/no question about the finished work that shows whether it was followed, such as \"Does every chart name its source?\""
+QUOTE = 8  # guess: letters a quote from the work needs at least, or it would be found in any file
 LIKELY = 40  # guess, resting on 3 past cases: from this many percent on, an expected complaint may not just stay in the work
 ASK = ("not saved: you are {1:g}% sure of '{0}', and it stays. From " + str(LIKELY) + "% on, the user is asked before they get the whole work. Fix it, or show them only that spot, as the smallest version they can judge (that needs no guess). "
        "Save what they say with remember, under the same part, then give the id of that verdict as asked. It must be newer than your last guess on this part, not the answer to a guess, and not a rejection")
@@ -47,6 +51,8 @@ CLOSE = 0.15  # share of rare words from which an older record counts as close t
 LINKED = 0.05  # the same for two facts that rest on the same record: they can be about one thing and hardly share a word
 MAX_CLOSE = 3  # guess: more is a reading list, not a question
 CORE_FROM = 0.2  # guess: from this strength on, a verdict that taught something becomes a core memory by itself. 0.15 would have let in 16 of 73 past verdicts, before asking what they taught
+SHORT = 600  # letters up to which a correction is shown whole beside the record it corrects. Of 11 corrections 6 had 99 to 345 letters and 5 had 964 to 1,608; with the long ones a reply grew by 15%, without them not at all (measured, 59 searches)
+RETURNS = 3  # guess: from this many pieces of work on in which the user raised it again after it was saved, a complaint becomes a core memory. Once would have let in 10 of the 11 ideas of the largest project, 2 pieces of work 8, 3 pieces 2
 EXPECT = 5  # guess: what we expected is the average of this many earlier scores; at least 3
 
 
