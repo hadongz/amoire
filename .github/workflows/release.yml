@@ -1,5 +1,9 @@
 name: Release
 
+# Changes are collected on the branch pre-release, by PR, and go out together when
+# it is merged into master. The tests run on both branches and on PRs into them;
+# only master publishes.
+#
 # Every push to master runs the tests, then publishes to PyPI and creates a
 # GitHub release (tag vX.Y.Z). The version is PyPI's newest with the patch number
 # one higher. VERSION in server.py is a placeholder that only the build changes:
@@ -8,7 +12,9 @@ name: Release
 # VERSION to it in a PR: a number newer than PyPI's is published as it is.
 on:
   push:
-    branches: [master]
+    branches: [master, pre-release]
+  pull_request:
+    branches: [master, pre-release]
 
 permissions:
   contents: read
@@ -31,6 +37,7 @@ jobs:
 
   release:
     needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

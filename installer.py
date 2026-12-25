@@ -184,6 +184,12 @@ def add_memory_section(path):
     return write_text(path, text.rstrip() + sep + MEMORY_TEXT)
 
 
+def shares_claude(home, env=None):
+    """OpenCode reads its own global AGENTS.md or, only if there is none, Claude Code's CLAUDE.md (seen in 2.6.7). So a file made for it would hide the user's other rules."""
+    env = os.environ if env is None else env; off = any(str(env.get(k, "")).strip().lower() in ("1", "true") for k in ("OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"))
+    return not off and (Path(home) / ".claude/CLAUDE.md").exists()
+
+
 def setup_main_memory(home, targets, env=None, log=print):
     """Turn amoire into the main memory of each target app, with backups. Returns changed paths."""
     home = Path(home); changed = []; state = load_state(); mm = state.setdefault("main_memory", {}); dirty = False
@@ -198,7 +204,12 @@ def setup_main_memory(home, targets, env=None, log=print):
             dirty = True
 
     if "claude" in targets: add_instructions("claude.instructions", home / ".claude/CLAUDE.md")
-    if "opencode" in targets: add_instructions("opencode.instructions", home / ".config/opencode/AGENTS.md")
+    if "opencode" in targets:
+        own, theirs = home / ".config/opencode/AGENTS.md", home / ".claude/CLAUDE.md"; share = shares_claude(home, env); e = mm.get("opencode.instructions") or {}
+        if share and own.exists() and e.get("created") and _sha_text(own.read_text(encoding="utf-8")) == e.get("written_sha"):  # made by setup up to 0.0.7, and nothing written in it since
+            own.unlink(); del mm["opencode.instructions"]; dirty = True; changed.append(str(own)); log(f"  removed: {own}. An earlier setup made it, and it kept OpenCode from reading {theirs}")
+        if share and not own.exists(): log(f"  OpenCode has no instructions file of its own, so it reads Claude Code's: {theirs}. The Memory section goes there, for both"); add_instructions("claude.instructions", theirs)
+        else: add_instructions("opencode.instructions", own)
     if "copilot" in targets: add_instructions("copilot.instructions", copilot_dir(home, env) / "copilot-instructions.md")
     if dirty: save_state(state)
     return changed

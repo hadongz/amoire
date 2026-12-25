@@ -741,12 +741,26 @@ class Setup(unittest.TestCase):
         (self.home / ".claude").mkdir(); sp = self.home / ".claude/settings.json"; sp.write_text('{"model": "opus", "autoMemoryEnabled": true}'); cp = self.home / ".claude/CLAUDE.md"; cp.write_text("# Style\nBe brief.\n")
         (self.home / ".copilot").mkdir(); ip = self.home / ".copilot/copilot-instructions.md"; ip.write_text("Rules.\n")
         changed = installer.setup_main_memory(self.home, ["claude", "opencode", "copilot"], log=lambda *a: None)
-        self.assertEqual(len(changed), 3)
+        self.assertEqual(len(changed), 2)  # OpenCode reads CLAUDE.md here
         self.assertEqual(json.loads(sp.read_text()), {"model": "opus", "autoMemoryEnabled": True}); self.assertEqual(list(self.home.glob(".claude/settings.json.bak-*")), [])  # setup must not touch Claude's own auto memory
         self.assertEqual(sorted(self.home.glob(".claude/CLAUDE.md.bak-*"))[0].read_text(), "# Style\nBe brief.\n")
-        self.assertIn("# Style\nBe brief.", cp.read_text()); self.assertEqual(cp.read_text().count(installer.MEMORY_MARK), 1); self.assertIn(installer.MEMORY_MARK, (self.home / ".config/opencode/AGENTS.md").read_text()); self.assertIn("Rules.", ip.read_text()); self.assertEqual(ip.read_text().count(installer.MEMORY_MARK), 1)
+        self.assertIn("# Style\nBe brief.", cp.read_text()); self.assertEqual(cp.read_text().count(installer.MEMORY_MARK), 1); self.assertFalse((self.home / ".config/opencode/AGENTS.md").exists()); self.assertIn("Rules.", ip.read_text()); self.assertEqual(ip.read_text().count(installer.MEMORY_MARK), 1)
         self.assertEqual(installer.setup_main_memory(self.home, ["claude", "opencode", "copilot"], log=lambda *a: None), []); self.assertEqual(cp.read_text().count(installer.MEMORY_MARK), 1); self.assertEqual(len(list(self.home.glob(".claude/CLAUDE.md.bak-*"))), 1)
-        own = self.home / ".config/opencode/AGENTS.md"; own.write_text("Use amoire's recall.\n"); self.assertEqual(installer.setup_main_memory(self.home, ["opencode"], log=lambda *a: None), [])
+        own = self.home / ".config/opencode/AGENTS.md"; own.parent.mkdir(parents=True); own.write_text("Use amoire's recall.\n"); self.assertEqual(installer.setup_main_memory(self.home, ["opencode"], log=lambda *a: None), [])
+
+    def test_opencode_keeps_the_rules_it_shares_with_claude_code(self):
+        """OpenCode reads its own AGENTS.md or CLAUDE.md, never both: a file made for it hid every other rule (up to 0.0.7)."""
+        own, cp = self.home / ".config/opencode/AGENTS.md", self.home / ".claude/CLAUDE.md"; go = lambda *t, env={}: (logs.clear(), installer.setup_main_memory(self.home, t or ["opencode"], env=env, log=logs.append))[1]; logs = []
+        self.assertEqual(go(), [str(own)]); self.assertIn(installer.MEMORY_MARK, own.read_text())  # nothing to share: a file of its own
+        cp.parent.mkdir(); cp.write_text("# Style\nBe brief.\n"); self.assertEqual(go(), [str(own), str(cp)]); self.assertFalse(own.exists()); self.assertIn("Be brief.", cp.read_text()); self.assertIn(installer.MEMORY_MARK, cp.read_text()); self.assertIn("An earlier setup made it", logs[0]); self.assertIn("for both", logs[1])
+        self.assertEqual(go(), []); self.assertEqual(go("claude", "opencode"), []); self.assertFalse(own.exists()); self.assertEqual(cp.read_text().count(installer.MEMORY_MARK), 1)
+        installer.revert_main_memory(self.home, env={}, log=lambda *a: None); self.assertEqual(cp.read_text(), "# Style\nBe brief.\n"); self.assertFalse(own.exists())
+
+    def test_opencode_instructions_of_the_user_stay(self):
+        own, cp = self.home / ".config/opencode/AGENTS.md", self.home / ".claude/CLAUDE.md"; cp.parent.mkdir(); go = lambda env={}: installer.setup_main_memory(self.home, ["opencode"], env=env, log=lambda *a: None)
+        self.assertEqual(go(), [str(own)]); own.write_text(own.read_text() + "\nMine.\n"); cp.write_text("Be brief.\n"); self.assertEqual(go(), []); self.assertIn("Mine.", own.read_text()); self.assertEqual(cp.read_text(), "Be brief.\n")  # made by setup, but the user wrote in it
+        own.write_text("Only mine.\n"); self.assertEqual(go(), [str(own)]); self.assertIn("Only mine.", own.read_text()); self.assertEqual(cp.read_text(), "Be brief.\n")
+        own.unlink(); self.assertEqual(go({"OPENCODE_DISABLE_CLAUDE_CODE": "1"}), [str(own)]); self.assertEqual(cp.read_text(), "Be brief.\n")  # sharing is switched off
 
     def test_auto_memory_choice_is_reversible(self):
         (self.home / ".claude").mkdir(); sp = self.home / ".claude/settings.json"; sp.write_text('{"model": "opus", "autoMemoryEnabled": true}')
@@ -765,7 +779,7 @@ class Setup(unittest.TestCase):
         installer.run(self.home, read=lambda p: next(answers), env={}, log=lambda s: logs.append(s), command=["/x/amoire", "server"])
         self.assertIn("Found: Claude Code, OpenCode", "\n".join(logs)); self.assertIn("amoire", (self.home / ".claude.json").read_text()); self.assertIn("amoire", (self.home / ".config/opencode/opencode.json").read_text()); self.assertFalse(json.loads((self.home / ".claude/settings.json").read_text())["autoMemoryEnabled"])
         self.assertIn("turn it back on", "\n".join(logs))
-        self.assertIn(installer.MEMORY_MARK, (self.home / ".config/opencode/AGENTS.md").read_text()); self.assertIn("Done.", logs[-2])
+        self.assertIn(installer.MEMORY_MARK, (self.home / ".claude/CLAUDE.md").read_text()); self.assertFalse((self.home / ".config/opencode/AGENTS.md").exists()); self.assertIn("Done.", logs[-2])  # one file for both
         home2 = Path(self.d.name) / "second"; (home2 / ".claude").mkdir(parents=True); (home2 / ".config/opencode").mkdir(parents=True)
         answers = iter(["n", "2", "y"]); logs = []
         installer.run(home2, read=lambda p: next(answers), env={}, log=lambda s: logs.append(s), command=["/x/amoire", "server"])
