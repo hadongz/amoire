@@ -3,7 +3,8 @@ name: Release
 # Every push to master runs the tests, then publishes to PyPI and creates a
 # GitHub release (tag vX.Y.Z). VERSION in server.py is the version that gets
 # published when it is newer than anything already on PyPI; otherwise the patch
-# number is bumped above PyPI's newest release and written back to master.
+# number is bumped above PyPI's newest release. The bump is only in the build and
+# tag: the workflow never pushes to master, since master only takes changes by PR.
 on:
   push:
     branches: [master]
@@ -33,7 +34,7 @@ jobs:
     environment: pypi
     permissions:
       id-token: write   # PyPI trusted publishing (OIDC), no password or token
-      contents: write   # commit the version bump, push the tag, create the release
+      contents: write   # create the tag and GitHub release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,7 +78,7 @@ jobs:
               path.write_text(re.sub(r'^VERSION = "[^"]+"', f'VERSION = "{version}"', text, count=1, flags=re.M))
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"version={version}\nchanged={'true' if changed else 'false'}\n")
+              f.write(f"version={version}\nchanged={'true' if changed else 'false'}\nbase={local_text}\n")
           print(f"version {version} (server.py had {local_text}, PyPI has {'.'.join(map(str, latest))})")
           PY
 
@@ -86,23 +87,16 @@ jobs:
           pip install build
           python -m build
 
-      # If this fails, nothing below runs: no commit, no tag, no GitHub release.
+      # If this fails, nothing below runs: no tag and no GitHub release.
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
 
-      - name: Commit version bump, tag, and create GitHub release
+      - name: Tag and create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-          CHANGED: ${{ steps.version.outputs.changed }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ "$CHANGED" = "true" ]; then
-            git add server.py
-            git commit -m "chore: bump version to $VERSION [skip ci]"
-            git push origin HEAD:master
-          fi
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
-          gh release create "v$VERSION" --title "v$VERSION" --generate-notes
+        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+
+      - name: Note source version
+        if: steps.version.outputs.changed == 'true'
+        run: echo "Released ${{ steps.version.outputs.version }} from a build that bumped server.py from ${{ steps.version.outputs.base }}. master's server.py was not changed (PRs only); bump VERSION there in a PR if you want the source to match." >> "$GITHUB_STEP_SUMMARY"
