@@ -803,6 +803,23 @@ class Setup(unittest.TestCase):
         text = (self.home / ".claude/CLAUDE.md").read_text(); self.assertIn("More notes.", text); self.assertNotIn(installer.MEMORY_MARK, text); self.assertTrue(text.startswith("# Style\nBe brief."))
         self.assertFalse((self.home / ".claude/settings.json").exists()); self.assertEqual(len(store.load("film")), 2)
 
+    def test_wizard_can_keep_claude_auto_memory_on(self):
+        (self.home / ".claude").mkdir(); (self.home / ".claude/settings.json").write_text('{"model": "opus", "autoMemoryEnabled": true}')
+        logs = []; answers = iter(["y", "y", "n"])
+        installer.run(self.home, read=lambda p: next(answers), env={}, log=lambda s: logs.append(s), command=["/x/amoire", "server"])
+        self.assertEqual(json.loads((self.home / ".claude/settings.json").read_text()), {"model": "opus", "autoMemoryEnabled": True})
+        self.assertIn("both memories stay active", "\n".join(logs)); self.assertIn("amoire", (self.home / ".claude.json").read_text())
+
+    def test_uninstall_restores_replaced_manual_entries(self):
+        (self.home / ".claude").mkdir(); manual = {"command": "/usr/bin/python3", "args": ["/old/server.py"], "env": {}, "type": "stdio"}
+        claude = {"theme": "dark", "mcpServers": {"amoire": manual, "other": {"command": "x"}}}; (self.home / ".claude.json").write_text(json.dumps(claude))
+        (self.home / ".config/opencode").mkdir(parents=True); manual_oc = {"type": "local", "command": ["/usr/bin/python3", "/old/server.py"], "--hide-said": True}
+        oc = {"model": "m", "mcp": {"servers": {"amoire": manual_oc, "other": {"type": "local", "command": ["y"]}}}}; (self.home / ".config/opencode/opencode.json").write_text(json.dumps(oc))
+        installer.install_mcp(self.home, ["/new/amoire", "server"], ["claude", "opencode"], log=lambda *a: None)
+        self.assertEqual(json.loads((self.home / ".claude.json").read_text())["mcpServers"]["amoire"]["command"], "/new/amoire")
+        installer.uninstall(self.home, yes=True, env={}, log=lambda *a: None)
+        self.assertEqual(json.loads((self.home / ".claude.json").read_text()), claude); self.assertEqual(json.loads((self.home / ".config/opencode/opencode.json").read_text()), oc)
+
     def test_uninstall_without_state_and_optional_removals(self):
         (self.home / ".claude").mkdir(); (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"amoire": {"command": "x"}}})); (self.home / ".claude/settings.json").write_text('{"autoMemoryEnabled": false}')
         (self.home / ".claude/CLAUDE.md").write_text("old\n\n" + installer.MEMORY_TEXT); (self.home / ".config/opencode").mkdir(parents=True); (self.home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"servers": {"amoire": {"type": "local", "command": ["x"]}}}}))
