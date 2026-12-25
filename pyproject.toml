@@ -37,4 +37,5 @@ bypass-selection = true
 "skills/job.md" = "amoire/skills/job.md"
 "skills/feedback.md" = "amoire/skills/feedback.md"
 "app.py" = "amoire/app.py"
+"installer.py" = "amoire/installer.py"
 "web/index.html" = "amoire/web/index.html"
