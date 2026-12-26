@@ -2,7 +2,7 @@
   import { Tween } from "svelte/motion"
   import { cubicOut } from "svelte/easing"
   import Trend from "./Trend.svelte"
-  let { m, verdicts, sel, onpick } = $props()
+  let { m, asked, verdicts, sel, onpick } = $props()
   const quick = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 600
   const total = new Tween(0, { duration: quick, easing: cubicOut })
   $effect(() => { total.set(m.total) })
@@ -32,9 +32,9 @@
     <p>{uses ? `${m.misled} misled. ` : ""}{m.waiting} of {m.lessons} lessons have no result yet</p>
   </div>
   <div class="tile">
-    <h2>Core memories</h2>
-    <div class="row"><strong>{m.core}</strong></div>
-    <p>Recalled when they fit the job</p>
+    <h2>Sessions that asked</h2>
+    <div class="row"><strong>{asked.sessions ? asked.asked : "–"}</strong>{#if asked.sessions}<span class="of">of {asked.sessions}</span>{/if}</div>
+    <p>{asked.sessions ? "Before a costly step" : "Counts from the next session on"}</p>
   </div>
   <div class="tile wide"><Trend {verdicts} {sel} {onpick} /></div>
 </section>

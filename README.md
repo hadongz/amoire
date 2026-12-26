@@ -2,12 +2,12 @@
 
 A stand-alone memory and reasoning app for AI agents, for any kind of project. What you said about their work, the lessons from it and the facts that stay true are kept in one graph on your own computer, shared by every agent app you connect, separate for each project.
 
-- **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned, and a few general steps to think through before it acts.
-- **guess**: before it shows you work, it must name the place in the work that shows each lesson was followed (a quote is looked up in the file), and the complaints you are most likely to have; it looks for each one and fixes what it finds. What it can't fix, it must tell you, and if you are likely to mind, it must first show you just that spot. Then it seals its guess: where that differs from your verdict, the memory lacks something.
+- **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned, once a session the other lessons of the project (up to 30, then what is new), and a few general steps to think through before it acts.
+- **recall, at a choice**: before a step that is costly to redo, the agent says what it is about to do and what else it could do. It gets up to three of your earlier verdicts on similar choices, first those that went wrong, and must tell you what is different this time before it goes on. Your verdict then keeps what was chosen in the end, for the next choice like it. The agent has to ask by itself: no app can be made to.
+- **guess**: before it shows you work, it must do the check of each lesson it was shown and name the place in the work that shows it was followed (a quote is looked up in the file). When you have judged the work, a check that did not hold is named, so that the lesson gets a sharper one.
 - **feedback**: when you comment on the work, it gets the general ideas behind earlier feedback, each with a question to ask of the whole work, before it fixes anything.
 - **remember**: it saves your verdict in your exact words, a fact, a lesson or an idea, and links them to each other.
 - **Results count**: with each verdict the agent must say which of the lessons it was shown helped, misled, fitted but were not followed, or did not fit. The next agent sees the results beside the lesson, for every model alike, whoever wrote it. They don't move a lesson up or down; one that helped can also be found through that verdict, one that misled can't. Your verdict outranks the agent's word: a lesson the work went wrong on did not help, and if it was shown but not followed, the next agent is told.
-- **Core memories**: the few moments that were strong, unexpected and taught something, and complaints you had to repeat. amoire picks them by itself and shows them at the jobs they fit; the ones you pick yourself are shown at every job.
 - **A map** of everything it knows, in your browser.
 - **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
 
@@ -16,7 +16,7 @@ Works the same with any agent app that can start a local MCP server (stdio) and 
 ## Install
 Needs Python 3.9 or newer.
 
-**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`). It imports nothing by itself: if there are earlier sessions, it prints the sentence that starts a migration (below).
+**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up; OpenCode reads Claude Code's `CLAUDE.md` when it has no `AGENTS.md` of its own, so then the section goes there, for both), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`). It imports nothing by itself: if there are earlier sessions, it prints the sentence that starts a migration (below).
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)"
 ```
@@ -105,9 +105,9 @@ Just work. The agent is told to call `recall` before a job you will judge, `feed
 
 | | |
 |---|---|
-| `python3 app.py` | the dashboard with the map, at http://127.0.0.1:4747. Leave it open: a new memory appears within seconds, with a ring until you click it. Above it the numbers, beside it the latest memories, the lessons by their results, and the core memories |
+| `python3 app.py` | the dashboard with the map, at http://127.0.0.1:4747. Leave it open: a new memory appears within seconds, with a ring until you click it. Above it the numbers, beside it the latest memories, the lessons by their results, and the choices: how many sessions asked before a costly step, what they were about to do, which past cases they saw, and what they did in the end |
 | `python3 memory.py list` | your memories with day and time, newest first; `--oldest` turns it around, `--all` takes every project. In the dashboard: **Table**, then click a column |
-| `python3 memory.py --help` | everything else: search, general ideas, rules, sealed guesses, tidying up |
+| `python3 memory.py --help` | everything else: search, general ideas, rules, tidying up |
 | `python3 memory.py ask "MATCH (l:Lesson)-[:PROVEN_BY]->(v:Verdict) RETURN l.title, count(v) AS n ORDER BY n DESC"` | your own question to the graph, in Cypher, read only |
 
 A project is recognised by the name of its git repository. Two repositories with the same name share a memory.
@@ -122,9 +122,7 @@ The same from the command line, and what only you decide:
 | | |
 |---|---|
 | `memory.py feedback "your words"` | from your feedback to the general ideas behind it, each with its question, and the closest past cases |
-| `memory.py chain ID` | from one idea to the ideas it helps or works against, two steps |
-| `memory.py predict`, then `reveal` | the agent seals a guess before you judge; comparing it with your verdict shows what the memory lacks |
-| `memory.py stats` | per piece of work the scores and faults; how often the complaints it expected were really yours; which lessons were shown, not followed, and right; whether the places named before showing held |
+| `memory.py stats` | per piece of work the scores and faults; which lessons were shown, not followed, and right; whether the places named before showing held |
 | `repair.py` | the empty fields of older records, for an agent to propose and you to choose |
 | `memory.py sleep` | what tidying at a save does not cover: a report of look-alikes, cases that taught no general idea yet, and memories that led to bad results. It changes nothing |
 
@@ -134,7 +132,7 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 - The memory is a graph in [Relate](https://pypi.org/project/relate-db/), in `data/graph`. No server: each save or lookup opens it for a moment. Many can read at once, writers wait for each other.
 - `recall` finds what happened before with full-text search, then follows the links to the lessons it taught, because a lesson rarely uses the words of the job. The two best past events come in full, up to ten more as titles: the agent knows its job better than a search can, so it is asked to choose, and how many it opens is counted with the next verdict (`memory.py stats`). A record that was corrected comes with the correction after it, or with its title if that is long. A past event that shares only words found all over the project is left out.
 - You gave no score? The agent reads your reply and saves its own reading, marked as such, never as your number.
-- How strong a moment was = how good or bad it was × how unexpected. It only decides what gets attention: a strong one that also taught a lesson or idea becomes a core memory by itself, at most 5 per project, and the agent tells you. So does the last case of a complaint that came back in 3 pieces of work after its lesson was saved: it is no surprise any more, but it is the costly kind. It is shown at the jobs it fits. `memory.py core ID` adds one yourself, shown at every job, and with `--off` takes one off for good. How a lesson did so far is shown with it, for the agent to weigh.
+- How strong a moment was = how good or bad it was × how unexpected. A strong one that taught nothing yet makes amoire ask the agent for the lesson behind it. How a lesson did so far is shown with it, for the agent to weigh.
 - It tidies itself when something new is saved. If older records are close to the new one, by their rarer words or because both rest on the same record, the agent must first say whether each is replaced (no longer shown), corrected (still shown, with a pointer to what is right now) or still true. A verdict is never held up: your words are saved first, then the agent is asked about the facts they may have ended. Nothing is deleted, nothing fades just because it is old, and your own words give way only to something you said.
 - How you tend to react to work is kept for all projects, once two verdicts show it or you said it. The agent gets it with `feedback`, when it reads your reply.
 - Projects stay apart, except for lessons and ideas marked general. Whoever saves one must decide: say it without the project's words, with *when* it applies, or give the reason it stays. Other projects see only that general text, at most 2 per `recall`, and only when at least two words of the job match, up to four for a long one; words like "my" and "from" don't count. A verdict anywhere can mark them as helped or misled. On the map, dashed lines join them to one mark, "General lessons": available everywhere, not used everywhere.

@@ -14,11 +14,13 @@ import migrate, settings, store
 
 LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "copilot": "GitHub Copilot CLI"}
 MEMORY_MARK = "amoire is the only memory"
+MEMORY_CHOICE = "- Before a step that is costly to redo, such as building the whole once a part was liked, call `recall` with choosing and instead. Then tell me what is different this time, before you go on.\n"
 MEMORY_TEXT = """# Memory
 - amoire is the only memory. Call its `recall` before starting a task, and again after a compaction.
-- Save my verdicts, lasting preferences and proven lessons with its `remember`.
+""" + MEMORY_CHOICE + """- Save my verdicts, lasting preferences and proven lessons with its `remember`.
 - If amoire isn't available, say so at once. Don't save memories anywhere else.
 """
+MEMORY_BEFORE = [MEMORY_TEXT.replace(MEMORY_CHOICE, "")]  # what earlier versions wrote, word for word: setup brings it up to date, uninstall still removes it
 
 
 def state_path(): return settings.DATA.parent / "setup.json"
@@ -179,9 +181,17 @@ def has_memory_section(text):
 def add_memory_section(path):
     path = Path(path)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    if has_memory_section(text): return False
+    for old in (o.rstrip("\n") for o in MEMORY_BEFORE):
+        if old in text: return write_text(path, text.replace(old, MEMORY_TEXT.rstrip("\n"), 1))
+    if has_memory_section(text): return False  # the user's own wording stays
     sep = "\n\n" if text.strip() else ""
     return write_text(path, text.rstrip() + sep + MEMORY_TEXT)
+
+
+def shares_claude(home, env=None):
+    """OpenCode reads its own global AGENTS.md or, only if there is none, Claude Code's CLAUDE.md (seen in 2.6.7). So a file made for it would hide the user's other rules."""
+    env = os.environ if env is None else env; off = any(str(env.get(k, "")).strip().lower() in ("1", "true") for k in ("OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"))
+    return not off and (Path(home) / ".claude/CLAUDE.md").exists()
 
 
 def setup_main_memory(home, targets, env=None, log=print):
@@ -190,15 +200,21 @@ def setup_main_memory(home, targets, env=None, log=print):
 
     def add_instructions(key, path):
         nonlocal dirty
-        existed = path.exists()
-        if add_memory_section(path):
+        existed = path.exists(); had = existed and has_memory_section(path.read_text(encoding="utf-8"))
+        if add_memory_section(path) and had: changed.append(str(path)); log(f"  updated Memory section: {path}")  # not noted in setup.json: the backup made now holds the older section, so uninstall must cut it out instead of restoring that
+        elif not had and has_memory_section(path.read_text(encoding="utf-8")):
             changed.append(str(path)); log(f"  added Memory section: {path}")
             mm.setdefault(key, {"path": str(path), "created": not existed, "written_sha": _sha_text(path.read_text(encoding="utf-8")),
                                 "backup": _newest_backup(path) if existed else None})
             dirty = True
 
     if "claude" in targets: add_instructions("claude.instructions", home / ".claude/CLAUDE.md")
-    if "opencode" in targets: add_instructions("opencode.instructions", home / ".config/opencode/AGENTS.md")
+    if "opencode" in targets:
+        own, theirs = home / ".config/opencode/AGENTS.md", home / ".claude/CLAUDE.md"; share = shares_claude(home, env); e = mm.get("opencode.instructions") or {}
+        if share and own.exists() and e.get("created") and _sha_text(own.read_text(encoding="utf-8")) == e.get("written_sha"):  # made by setup up to 0.0.7, and nothing written in it since
+            own.unlink(); del mm["opencode.instructions"]; dirty = True; changed.append(str(own)); log(f"  removed: {own}. An earlier setup made it, and it kept OpenCode from reading {theirs}")
+        if share and not own.exists(): log(f"  OpenCode has no instructions file of its own, so it reads Claude Code's: {theirs}. The Memory section goes there, for both"); add_instructions("claude.instructions", theirs)
+        else: add_instructions("opencode.instructions", own)
     if "copilot" in targets: add_instructions("copilot.instructions", copilot_dir(home, env) / "copilot-instructions.md")
     if dirty: save_state(state)
     return changed
@@ -252,7 +268,7 @@ def revert_mcp(home, env=None, state=None, log=print):
 
 
 def strip_memory_section(text):
-    block = re.escape(MEMORY_TEXT.rstrip("\n"))
+    block = "(?:" + "|".join(re.escape(t.rstrip("\n")) for t in (MEMORY_TEXT, *MEMORY_BEFORE)) + ")"
     new = re.sub(r"(?:\n\n)?" + block + r"\n?", "", text)
     if new != text and text.endswith("\n") and new and not new.endswith("\n"): new += "\n"
     return new, new != text

@@ -6,7 +6,7 @@
   import Metrics from "./Metrics.svelte"
   import Side from "./Side.svelte"
   import Table from "./Table.svelte"
-  import { KINDS, metrics, newer, ranking, trend, watch } from "./memory.js"
+  import { KINDS, choices, metrics, newer, ranking, trend, watch } from "./memory.js"
 
   let g = $state.raw({ nodes: [], links: [] }), status = $state("wait"), trouble = $state(""), project = $state(""), q = $state(""), sel = $state(null), table = $state(false), now = $state(new Date()), map = $state()
   let show = $state({ lesson: true, verdict: true, fact: true })
@@ -21,12 +21,13 @@
   const projects = $derived(g.nodes.filter(n => n.kind === "project").map(n => n.project))
   const scope = $derived(g.nodes.filter(n => n.group !== "hub" && (!project || n.project === project)))
   const words = $derived(q.trim().toLowerCase().split(/\s+/).filter(Boolean))
-  const found = $derived(scope.filter(n => { const t = [n.id, n.title, n.what, n.lesson, n.ask, n.said, n.part, n.kind, n.core && "core memory"].join(" ").toLowerCase(); return words.every(w => t.includes(w)) }))
+  const found = $derived(scope.filter(n => { const t = [n.id, n.title, n.what, n.lesson, n.ask, n.said, n.part, n.kind].join(" ").toLowerCase(); return words.every(w => t.includes(w)) }))
   const list = $derived(found.filter(n => show[n.group]).sort(newer))
   const hits = $derived(list.length === scope.length ? null : new Set(list.map(n => n.key)))
   const m = $derived(metrics(scope, now)), verdicts = $derived(trend(scope)), node = $derived(sel && by.get(sel) || null)
 
-  const ranks = $derived(ranking(found)), cores = $derived(found.filter(n => n.core).sort(newer)), traits = $derived(g.nodes.filter(n => n.kind === "trait").sort(newer))  // a trait holds in every project
+  const asked = $derived(choices(g, project, by, words))
+  const ranks = $derived(ranking(found)), traits = $derived(g.nodes.filter(n => n.kind === "trait").sort(newer))  // a trait holds in every project
 
   function pick(key, go) { sel = key; if (key) { fresh.delete(key); if (go) { if (project && by.get(key)?.project !== project) project = ""; map?.show(key) } } }
   onMount(() => {
@@ -50,14 +51,14 @@
     <input id="q" type="search" bind:value={q} placeholder="Search" aria-label="Search the memory">
     <div class="kinds view" role="group" aria-label="View"><button aria-pressed={!table} onclick={() => (table = false)}>Map</button><button aria-pressed={table} onclick={() => (table = true)}>Table</button></div>
   </header>
-  <Metrics {m} {verdicts} {sel} onpick={k => pick(k, true)} />
+  <Metrics {m} {asked} {verdicts} {sel} onpick={k => pick(k, true)} />
   <main>
     <div class="stage">
       <Map_ bind:this={map} nodes={g.nodes} links={g.links} {near} {project} {hits} {sel} {fresh} onpick={k => pick(k)} />
       {#if table}<Table {list} {near} {sel} onpick={k => pick(k, true)} />{/if}
       {#if status === "off" && !g.nodes.length}<div class="msg">The memory could not load. {trouble.includes("fetch") ? "Start it with: amoire map (from the source: python3 app.py)" : trouble}</div>{/if}
     </div>
-    <Side {list} {ranks} {cores} {traits} {node} {near} {fresh} {now} many={scope.length} onpick={pick} />
+    <Side {list} {asked} {ranks} {traits} {node} {near} {fresh} {now} many={scope.length} onpick={pick} />
   </main>
 </div>
 

@@ -17,7 +17,7 @@
   <table>
     <thead><tr>{#each COLS as [k, name]}<th class={{ n: k === "mark" || k === "ties" }} aria-sort={by === k ? (down ? "descending" : "ascending") : "none"}><button onclick={() => order(k)}>{name}<i>{by === k ? (down ? "↓" : "↑") : ""}</i></button></th>{/each}</tr></thead>
     <tbody>{#each rows as n (n.key)}<tr class={{ sel: n.key === sel }} onclick={() => onpick(n.key)}>
-      <td><div class="title"><Icon group={n.group} core={!!n.core} /><button onclick={e => { e.stopPropagation(); onpick(n.key) }}>{n.title}</button></div></td>
+      <td><div class="title"><Icon group={n.group} /><button onclick={e => { e.stopPropagation(); onpick(n.key) }}>{n.title}</button></div></td>
       <td>{n.kind}</td><td>{n.project}</td><td>{n.part || ""}</td>
       <td class="n">{#if n.score != null}<b>{n.score}</b>{:else if n.felt != null}<span title="Read by the agent from your reply">~{n.felt}</span>{/if}</td>
       <td class="n">{ties(n) || ""}</td><td class="date">{when(n)}</td></tr>{/each}</tbody>
