@@ -234,7 +234,7 @@
             <h3>Did in the end</h3>
             {#if c.end}<p>{c.end.chose || "Not said."}</p>
               {@render past(c.end)}{:else}<p class="open">
-                {c.verdict ? "Its verdict is no longer shown." : "You have not judged it yet."}
+                {c.verdict ? "Its verdict is no longer shown." : "No verdict yet."}
               </p>{/if}
           </li>{:else}<li class="none">
             {asked.sessions

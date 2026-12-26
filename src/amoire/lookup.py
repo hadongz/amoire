@@ -18,6 +18,10 @@ from records import Record, linked
 FOUND = 12  # find: more is a list nobody reads
 
 
+class Unsettled(ValueError):
+    """Nothing is wrong with the new record: only what it does to close older ones is still open."""
+
+
 def verdict(i: str) -> None:
     """Raises unless i, as project:id, is a verdict lookups may show. Call it before a save: only the other project
     knows, and a save holds the graph.
@@ -96,7 +100,7 @@ def settled(
         return
     left = [x for x in close(name, r, links, every) if x["id"] not in named]
     if left:
-        raise ValueError("\n".join([settings.SETTLE.format(*told), *map(tell, left)]))
+        raise Unsettled("\n".join([settings.SETTLE.format(*told), *map(tell, left)]))
 
 
 def ended(v: Record, recs: list[Record]) -> list[Record]:

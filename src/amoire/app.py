@@ -22,6 +22,7 @@ import sys
 import webbrowser
 from typing import Any
 
+import choicelog
 import records
 import settings
 import store
@@ -138,38 +139,22 @@ def record_links(every: dict[str, list[Record]], shown: dict[str, Record]) -> li
 
 
 def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """What agents asked before a costly step, newest first, and how many sessions asked at all.
+    """What agents asked before a costly step, newest first, and how many sessions asked at all."""
+    asked, sessions = choicelog.read()
 
-    From the log tools_read.noted writes; a verdict closes the choices its session asked about before it.
-    """
-    try:
-        text = settings.choices().read_text(encoding="utf-8")
-    except FileNotFoundError:
-        text = ""
-    asked: list[dict[str, Any]] = []
-    sessions: dict[str, dict[str, Any]] = {}
-    waiting: dict[str, list[dict[str, Any]]] = {}
-    for line in text.splitlines():
-        try:
-            entry = json.loads(line)
-            session, project, what = entry["session"], entry["project"], entry["what"]
-        except (ValueError, KeyError, TypeError):
-            continue  # a line cut off by a kill
-        sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0})
-        if what == "choice":
-            choice = {
-                "key": f"{session}:{len(asked)}",
-                "project": project,
-                **{field: entry.get(field) for field in ("at", "client", "choosing", "instead")},
-                "shown": [f"{project}:{i}" for i in entry.get("shown") or []],
-            }
-            sessions[session]["asked"] += 1
-            asked.append(choice)
-            waiting.setdefault(session, []).append(choice)
-        elif what == "judged":
-            for choice in waiting.pop(session, []):
-                choice["verdict"] = f"{project}:{entry.get('verdict')}"
-    return asked[::-1], list(sessions.values())
+    def key(choice: dict[str, Any], i: str) -> str:
+        return f"{choice['project']}:{i}"
+
+    out = [
+        {
+            **{field: choice[field] for field in ("project", "at", "client", "choosing", "instead")},
+            "key": key(choice, choice["id"]),
+            "shown": [key(choice, i) for i in choice["shown"]],
+            **({"verdict": key(choice, choice["verdict"])} if choice["verdict"] else {}),
+        }
+        for choice in asked
+    ]
+    return out[::-1], list(sessions.values())
 
 
 def version() -> str:

@@ -19,11 +19,11 @@ import settings
 import tools
 from reply import Session
 from tools_read import feedback, recall
-from tools_save import guess, remember
+from tools_save import remember, unsaved
 
 VERSION = "0.0.0"  # a placeholder, no need to bump it: the release workflow puts the real number in the build, and pyproject.toml reads it from here
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-TOOLS = {"recall": recall, "feedback": feedback, "guess": guess, "remember": remember}
+TOOLS = {"recall": recall, "feedback": feedback, "remember": remember}
 NOT_JSON, NOT_A_REQUEST, NO_METHOD, NO_TOOL = -32700, -32600, -32601, -32602  # JSON-RPC 2.0
 
 
@@ -38,7 +38,6 @@ def new_session(client: str | None, hide: bool) -> Session:
         "named": bool(client),
         "hide": hide,
         "project": settings.project(folder),
-        "folder": folder,
     }
 
 
@@ -81,7 +80,9 @@ def initialize(session: Session, params: dict[str, Any]) -> dict[str, Any]:
 
 def call(session: Session, params: dict[str, Any]) -> dict[str, Any]:
     try:
-        text = TOOLS[params["name"]](session, params.get("arguments") or {})
+        args = params.get("arguments") or {}
+        before = set(session.get("drafts", {})) - {str(args.get("draft"))}
+        text = TOOLS[params["name"]](session, args) + unsaved(session, before)
     except (Exception, SystemExit) as error:  # the agent reads what went wrong and can try again; the server goes on
         return {"content": [{"type": "text", "text": str(error) or repr(error)}], "isError": True}
     return {"content": [{"type": "text", "text": text}]}
