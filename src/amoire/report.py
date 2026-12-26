@@ -14,7 +14,6 @@ import settings
 import worth
 from records import Record, linked
 
-OLD = {"tag": "(retired or replaced since)"}  # an idea that an old guess still names
 DETAILS = (  # the fields show() prints, in this order
     "date at what chose gist ask said lesson source test where score felt felt_why seen check not_followed did_not_fit unused titles "
     "opened corrects core general when only_here fails changes used sample decided guess retired into"
@@ -151,23 +150,6 @@ def look_alikes(recs: list[Record]) -> list[tuple[float, Record, Record]]:
 
 
 # ---- one record, and the starter set ----
-
-
-def reveal(guess: Record, recs: list[Record]) -> None:
-    """Where the check made before showing the work did not hold."""
-    by = {r["id"]: r for r in recs}
-    verdicts = linked(guess, "about")
-    bad = {i for verdict, i in worth.wrong(recs) if verdict in verdicts}
-    for lesson in guess["guess"].get("lessons") or []:
-        i, now = lesson["id"], lesson["now"]
-        if i not in bad:
-            continue
-        sharper = (
-            " So its check, or the place you looked, did not show it: save a lesson with a sharper check"
-            if now == "applied"
-            else ""
-        )
-        print(f"  The work went wrong on {i} {by.get(i, OLD)['tag']}; you had it as {now}: {lesson['where']}.{sharper}")
 
 
 def show(r: Record, recs: list[Record]) -> None:

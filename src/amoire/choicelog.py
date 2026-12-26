@@ -1,0 +1,96 @@
+"""The log of choices: what agents asked before a costly step, and which verdict judged it. It outlives a session, for the
+verdict often comes in a later one. Lines are only ever added; of two about the same choice the last one counts.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+from typing import Any
+
+import settings
+from reply import Quotes, Session, safe
+
+Choice = dict[str, Any]
+
+RECENT = 14  # days a choice is still asked about; a guess: the longest wait for a verdict so far was two hours
+MAX_OPEN = 3  # of those, the newest
+CUT = 160  # letters of one in a reply: enough to tell it from the others
+
+
+def noted(session: Session, what: str, **more: Any) -> None:
+    """One line, so that the user can see whether agents ask at all. It must never stand in the way of a reply."""
+    if not session["project"]:
+        return
+    session.setdefault("log", os.urandom(6).hex())
+    entry = {
+        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "session": session["log"],
+        "project": session["project"],
+        "client": session["client"],
+        "what": what,
+        **more,
+    }
+    path = settings.choices()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as log:
+            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # the reply matters more than the log
+
+
+def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
+    """Every choice, oldest first, and {session: how often it asked}. The id of a choice is its place among those of
+    its project, so the lines from before there were ids have one too.
+    """
+    try:
+        text = settings.choices().read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    asked: list[Choice] = []
+    sessions: dict[str, dict[str, Any]] = {}
+    for line in text.splitlines():
+        try:
+            entry = json.loads(line)
+            session, project, what = entry["session"], entry["project"], entry["what"]
+        except (ValueError, KeyError, TypeError):
+            continue  # a line cut off by a kill
+        sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0})
+        mine = [choice for choice in asked if choice["project"] == project]
+        if what == "choice":
+            sessions[session]["asked"] += 1
+            asked.append(
+                {
+                    "id": f"c{len(mine) + 1:03d}",
+                    "session": session,
+                    "project": project,
+                    "verdict": None,
+                    **{field: entry.get(field) for field in ("at", "client", "choosing", "instead")},
+                    "shown": entry.get("shown") or [],
+                }
+            )
+        elif what == "judged":
+            named = entry.get("choices")  # older lines don't name any: they closed all their session had open
+            for choice in mine:
+                if choice["id"] in named if named else choice["session"] == session and not choice["verdict"]:
+                    choice["verdict"] = entry.get("verdict")
+    return asked, sessions
+
+
+def still_open(project: str | None) -> list[Choice]:
+    """The newest choices of a project that no verdict has judged, newest first."""
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=RECENT)).isoformat()
+    waiting = [
+        choice
+        for choice in read()[0]
+        if choice["project"] == project and not choice["verdict"] and str(choice["at"]) >= since
+    ]
+    return waiting[::-1][:MAX_OPEN]
+
+
+def line(choice: Choice, quotes: Quotes) -> str:
+    text = " ".join(str(choice["choosing"]).split())
+    short = text if len(text) <= CUT else text[:CUT].rsplit(" ", 1)[0] + " ..."
+    return f"{choice['id']} {str(choice['at'])[:10]}: {safe(short, quotes)}"

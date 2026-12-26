@@ -4,7 +4,7 @@ the same for every agent app (server.py, over MCP) and this command.
 The project is the git repository you are in, or --project NAME before the command. --project shared: true of the user everywhere.
 A part is one piece of the work: a feature, a page, a chapter. An area is a side of it: design, code, tests.
 
-Agents with MCP have recall, feedback, guess and remember, and need no shell. This command does the same and more.
+Agents with MCP have recall, feedback and remember, and need no shell. This command does the same and more.
 
 The user gave feedback? Start here, before touching the work:
   memory.py feedback "their words" [--for design]     the general ideas with their question, and the closest past cases

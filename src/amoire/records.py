@@ -233,53 +233,10 @@ def next_id(recs: list[Record], kind: str) -> str:
 # ---- a guess: what the agent checked before the user judged ----
 
 
-def seal(recs: list[Record], part: str | None, of: str | None, areas: list[str], lessons: list[dict[str, str]]) -> str:
-    """Keep where the work shows each lesson, until the verdict comes: only then can it be told whether the check held.
-
-    complaints stays empty, but in the record: sessions with older code ask for the field.
-    """
-    i = next_id(recs, "event")
-    recs.append(
-        {
-            "id": i,
-            "kind": "event",
-            "type": "prediction",
-            "date": datetime.date.today().isoformat(),
-            "part": part,
-            "for": areas,
-            "cues": ["prediction"],
-            "tag": "lessons checked before the verdict",
-            "what": of,
-            "guess": {"complaints": [], "lessons": lessons},
-            "status": "sealed",
-            "source": "guess",
-        }
-    )
-    return i
-
-
-def unseal(recs: list[Record], i: str, verdicts: list[str]) -> None:
-    """Open a guess with the verdicts that answer it."""
-    by = {r["id"]: r for r in recs}
-    guess = by.get(i)
-    if not guess:
-        raise ValueError(f"no record {i}")
-    if guess.get("status") != "sealed":
-        raise ValueError(f"{i} is not a sealed prediction")
-    for v in verdicts:
-        verdict = by.get(v)
-        if not verdict:
-            raise ValueError(f"no record {v}")
-        if verdict.get("type") != "verdict" or verdict.get("part") != guess["part"]:
-            raise ValueError(f"{v} is not a verdict on {guess['part']}")
-        if int(v[1:]) < int(i[1:]):
-            raise ValueError(f"{v} was saved before the guess: that is no prediction")
-        guess.setdefault("links", []).append(["about", v])
-    guess["status"] = "revealed"
-
-
 def veil(recs: list[Record]) -> list[Record]:
-    """A sealed guess shows that it exists, not what it says: read early, it would sway the user or the work."""
+    """A sealed guess shows that it exists, not what it says. Only older records are guesses: the tool that wrote them was
+    removed on 2026-12-26, for work done without it was as good (measured, tests/follow.py house).
+    """
     return [{k: v for k, v in r.items() if k != "guess"} if r.get("status") == "sealed" else r for r in recs]
 
 
