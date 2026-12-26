@@ -23,6 +23,12 @@ const oneFile = () => ({
 
 export default defineConfig({
   plugins: [svelte(), oneFile()],
-  build: { outDir: "../web", emptyOutDir: false, modulePreload: false, rollupOptions: { input: "index.html" } },
+  build: {
+    outDir: "../web",
+    emptyOutDir: false,
+    modulePreload: false,
+    assetsInlineLimit: 1e6,
+    rollupOptions: { input: "index.html" },
+  },
   server: { proxy: { "/api": { target: "http://127.0.0.1:4747", changeOrigin: true } } },
 })

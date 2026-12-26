@@ -1,6 +1,15 @@
 // What the page knows about the memory: plain functions on the nodes and links of /api/graph, so they can be tested without a browser
 
 export const KINDS = { lesson: "Lessons", verdict: "Verdicts", fact: "Facts" }
+/** The name of the colour a memory is drawn in, see app.css */
+export function tone(n) {
+  if (n.group === "verdict" && n.went === "wrong") return "wrong"
+  return n.group in KINDS ? n.group : "quiet"
+}
+
+/** Marks saved today glow */
+export const isToday = (n, today) => n.date === today
+
 const pad = (x) => String(x).padStart(2, "0")
 export const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 export const newer = (a, b) =>
@@ -28,7 +37,21 @@ export function ago(n, now = new Date()) {
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
 
-/** The numbers on top. A score the user gave and one an agent read from a reply are never mixed into one average. */
+/** For the name of each project on the map: how many memories it has, how many are found, how many verdicts went wrong */
+export function perProject(nodes, hits) {
+  const count = new Map()
+  for (const n of nodes) {
+    if (n.group === "hub") continue
+    if (!count.has(n.project)) count.set(n.project, { all: 0, found: 0, wrong: 0 })
+    const c = count.get(n.project)
+    c.all++
+    if (!hits || hits.has(n.key)) c.found++
+    if (n.went === "wrong") c.wrong++
+  }
+  return count
+}
+
+/** The numbers of the memory. A score the user gave and one an agent read from a reply are never mixed into one average. */
 export function metrics(nodes, now = new Date()) {
   const recs = nodes.filter((n) => n.group !== "hub")
   const sum = (k) => recs.reduce((s, n) => s + (n[k] || 0), 0)

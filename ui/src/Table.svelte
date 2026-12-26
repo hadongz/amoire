@@ -46,7 +46,7 @@
       >{#each rows as n (n.key)}<tr class={{ sel: n.key === sel }} onclick={() => onpick(n.key)}>
           <td
             ><div class="title">
-              <Icon group={n.group} /><button
+              <Icon node={n} /><button
                 onclick={(e) => {
                   e.stopPropagation()
                   onpick(n.key)
@@ -64,7 +64,7 @@
         >{/each}</tbody
     >
   </table>
-  {#if !rows.length}<p>No memory matches.</p>{:else}<p>A score with ~ was read by the agent from your reply.</p>{/if}
+  <p>A score with ~ was read by the agent from your reply.</p>
 </div>
 
 <style>
@@ -85,13 +85,14 @@
     z-index: 1;
     background: var(--ground);
     text-align: left;
-    font-weight: 550;
+    font-weight: 400;
     color: var(--ink2);
     font-size: 13px;
     box-shadow: inset 0 -1px var(--line);
   }
   th button {
-    padding: 12px 0;
+    min-width: 44px;
+    height: 44px;
     white-space: nowrap;
   }
   th button:hover,
@@ -110,10 +111,10 @@
   }
   th:first-child,
   td:first-child {
-    padding-left: 20px;
+    padding-left: 24px;
   }
   td {
-    padding-block: 9px;
+    padding-block: 11px;
     border-bottom: 1px solid var(--line);
     vertical-align: top;
     color: var(--ink2);
@@ -134,8 +135,10 @@
     margin-top: 4px;
   }
   .title button {
+    margin-block: -11px;
+    padding-block: 11px;
     color: var(--ink);
-    font-weight: 500;
+    font-weight: 400;
   }
   .n {
     text-align: right;
@@ -143,14 +146,14 @@
   }
   .n b {
     color: var(--ink);
-    font-weight: 600;
+    font-weight: 400;
   }
   .date {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
   p {
-    padding: 14px 20px;
+    padding: 14px 24px;
     font-size: 13px;
     color: var(--ink2);
   }

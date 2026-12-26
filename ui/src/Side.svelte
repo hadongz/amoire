@@ -1,10 +1,26 @@
 <script>
   import { flip } from "svelte/animate"
   import { slide } from "svelte/transition"
+  import { tick } from "svelte"
   import Icon from "./Icon.svelte"
+  import Scores from "./Scores.svelte"
   import { ago, day, newer, when } from "./memory.js"
-  let { list, asked, ranks, traits, node, near, fresh, many, now, onpick } = $props()
-  let tab = $state("Latest")
+  let {
+    tab = $bindable(),
+    pane = $bindable(),
+    list,
+    m,
+    asked,
+    ranks,
+    traits,
+    verdicts,
+    node,
+    near,
+    fresh,
+    message,
+    now,
+    onpick,
+  } = $props()
   const most = $derived(Math.max(1, ...ranks.ranked.map((x) => x.uses)))
   const MOST = 60
   const ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350
@@ -50,24 +66,59 @@
   )
   const WENT = { right: "went right", wrong: "went wrong" }
   const since = (c) => ago({ at: c.at, date: day(new Date(c.at)) }, now)
-  let pane
-  $effect(() => {
-    node?.key
-    pane.scrollTop = 0
+  const days = $derived.by(() => {
+    const out = []
+    for (const n of list.slice(0, MOST)) {
+      if (out.at(-1)?.date !== n.date) out.push({ date: n.date, items: [] })
+      out.at(-1).items.push(n)
+    }
+    return out
   })
+  const dayName = (date) => ago({ date }, now).replace(/^./, (letter) => letter.toUpperCase())
+  // the day stands above the list, so only a recent moment is worth saying again
+  const minutes = (n) => (/ago|now/.test(ago(n, now)) && !/days/.test(ago(n, now)) ? ago(n, now) : "")
+  const uses = $derived(m.helped + m.misled)
+  const most14 = $derived(Math.max(1, ...m.days.map((d) => d.n)))
+  const short = (d) => new Date(d + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })
+
+  let opened = null
+  $effect(() => {
+    const key = node?.key || null
+    pane.scrollTop = 0
+    if (key === opened) return
+    const before = opened
+    opened = key
+    keepFocus(key, before)
+  })
+  /** What had the focus is gone when a record opens or closes: it goes to the way back, or back to the record in the list */
+  async function keepFocus(key, before) {
+    await tick()
+    if (document.activeElement !== document.body) return
+    const items = [...pane.querySelectorAll("[data-key]")]
+    const next = key ? pane.querySelector(".back") : items.find((item) => item.dataset.key === before)
+    next?.focus({ preventScroll: !!key })
+  }
 </script>
 
-{#snippet item(n, extra)}
-  <button class="item" onclick={() => onpick(n.key, true)}
-    ><Icon group={n.group} /><span
-      ><b>{n.title}</b>{#if extra}<small>{n.project}{n.part ? `, ${n.part}` : ""}</small>{/if}</span
-    >{#if extra}<time class={{ new: fresh.has(n.key) }}>{fresh.has(n.key) ? "New" : ago(n, now)}</time>{/if}</button
+{#snippet item(n, full)}
+  <button class="item" data-key={n.key} onclick={() => onpick(n.key, true)}
+    ><Icon node={n} /><span
+      ><b>{n.title}</b>{#if full && n.said}<q>{n.said}</q>{/if}{#if full}<small
+          >{n.project}{n.part ? `, ${n.part}` : ""}{#if minutes(n)}, <time>{minutes(n)}</time>{/if}</small
+        >{/if}</span
+    >{#if fresh.has(n.key)}<em>New</em>{:else if full}{@render mark(n)}{/if}</button
   >
 {/snippet}
 
+{#snippet mark(n)}
+  {#if n.score != null}<strong>{n.score}</strong>{:else if n.felt != null}<strong title="Read from your reply"
+      >~{n.felt}</strong
+    >{/if}
+{/snippet}
+
 {#snippet past(n)}
-  <button class="item" onclick={() => onpick(n.key, true)}
-    ><Icon group={n.group} /><span
+  <button class="item" data-key={n.key} onclick={() => onpick(n.key, true)}
+    ><Icon node={n} /><span
       ><b>{n.title}</b><small
         >{WENT[n.went] || "in between"}{(n.score ?? n.felt) != null
           ? `, ${n.score != null ? "" : "~"}${n.score ?? n.felt} of 10`
@@ -80,7 +131,11 @@
 <aside bind:this={pane}>
   {#if node}
     <button class="back" onclick={() => onpick(null)}>← {tab}</button>
-    <div class="kind"><Icon group={node.group} />{node.kind}, {node.project}{node.part ? `, ${node.part}` : ""}</div>
+    <div class="kind">
+      <Icon {node} />{node.kind}{WENT[node.went] ? ` that ${WENT[node.went]}` : ""}, {node.project}{node.part
+        ? `, ${node.part}`
+        : ""}
+    </div>
     <h2>{node.title}</h2>
     <p class="meta">{when(node)} <span>{node.id}</span></p>
     {#if node.said}<blockquote>{node.said}</blockquote>{/if}
@@ -93,7 +148,7 @@
       </ul>{/each}
   {:else}
     <div class="tabs" role="group" aria-label="Side bar">
-      {#each ["Latest", "Lessons", "Choices"] as t}<button
+      {#each ["Latest", "Lessons", "Choices", "Scores"] as t}<button
           aria-pressed={tab === t}
           onclick={() => {
             tab = t
@@ -102,23 +157,35 @@
           >{t}{#if t === "Latest" && fresh.size}<span>{fresh.size}<i class="sr"> new</i></span>{/if}</button
         >{/each}
     </div>
-    {#if tab === "Latest"}
-      <ul class="feed">
-        {#each list.slice(0, MOST) as n (n.key)}<li animate:flip={{ duration: ms }} in:slide={{ duration: ms }}>
-            {@render item(n, true)}
-          </li>{:else}<li class="none">
-            {many ? "No memory matches." : "Nothing is saved yet. Memories appear here once a session saves one."}
-          </li>{/each}
-      </ul>
+    {#if message && tab !== "Choices"}<p class="none">{message}</p>
+    {:else if tab === "Latest"}
+      <div class="days">
+        <p>{m.week} new in 7 days</p>
+        <span role="img" aria-label="New per day, last 14 days: {m.days.map((d) => d.n).join(', ')}"
+          >{#each m.days as d (d.day)}<i title="{short(d.day)}: {d.n} new" style="height:{(d.n / most14) * 100}%"
+            ></i>{/each}</span
+        ><small>{short(m.days[0].day)} to today</small>
+      </div>
+      {#each days as d (d.date)}<h3>{dayName(d.date)}</h3>
+        <ul>
+          {#each d.items as n (n.key)}<li animate:flip={{ duration: ms }} in:slide={{ duration: ms }}>
+              {@render item(n, true)}
+            </li>{/each}
+        </ul>{/each}
       {#if list.length > MOST}<p class="none">{list.length - MOST} older ones. The table has them all.</p>{/if}
     {:else if tab === "Lessons"}
-      {#if ranks.ranked.length}<p class="hint">
-          Best results first. For you to see: they don't change what agents are shown.
+      {#if uses}<h2 class="finding">Agents say lessons helped in {m.helped} of {uses} uses</h2>
+        <div class="bar whole" aria-hidden="true">
+          <i style="flex:{m.helped}"></i><i class="bad" style="flex:{m.misled}"></i>
+        </div>
+        <p class="hint">
+          They misled {m.misled === 1 ? "once" : `${m.misled} times`}. {m.waiting} of {m.lessons} lessons have no result yet.
+          Best results first; the order doesn't change what agents are shown.
         </p>{/if}
       <ul>
         {#each ranks.ranked as x (x.node.key)}<li animate:flip={{ duration: ms }}>
-            <button class="item" onclick={() => onpick(x.node.key, true)}
-              ><Icon group={x.node.group} /><span
+            <button class="item" data-key={x.node.key} onclick={() => onpick(x.node.key, true)}
+              ><Icon node={x.node} /><span
                 ><b>{x.node.title}</b>
                 <span class="bar" aria-hidden="true"
                   ><i style="width:{(x.helped / most) * 100}%"></i><i
@@ -145,6 +212,8 @@
         <ul>
           {#each traits as n (n.key)}<li>{@render item(n)}</li>{/each}
         </ul>{/if}
+    {:else if tab === "Scores"}
+      <Scores {m} {verdicts} sel={node?.key} onpick={(key) => onpick(key, true)} />
     {:else}
       <p class="hint">Before a costly step, an agent should look at how similar choices ended.</p>
       {#if asked.sessions}<p class="sum">
@@ -181,97 +250,52 @@
   aside {
     height: 100%;
     overflow: auto;
-    padding: 18px 20px 28px;
-    border-left: 1px solid var(--line);
+    padding: 0 24px 32px;
     overflow-wrap: anywhere;
   }
-  h2 {
-    font-size: 20px;
-    line-height: 1.25;
-    font-weight: 640;
-    letter-spacing: -0.01em;
-    margin: 6px 0 4px;
-  }
   .tabs {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     display: flex;
-    gap: 2px;
-    padding: 3px;
-    margin-bottom: 10px;
-    border-radius: 12px;
-    background: var(--raise);
+    gap: 22px;
+    background: var(--ground);
   }
   .tabs button {
-    flex: 1;
-    height: 30px;
-    border-radius: 9px;
-    text-align: center;
+    min-width: 44px;
+    height: 44px;
     color: var(--ink2);
+  }
+  .tabs button:hover {
+    color: var(--ink);
   }
   .tabs button[aria-pressed="true"] {
-    background: var(--ground);
     color: var(--ink);
-    font-weight: 550;
+    box-shadow: inset 0 -2px var(--lesson);
   }
   .tabs span {
-    margin-left: 6px;
-    padding: 0 6px;
-    border-radius: 99px;
-    background: var(--ink);
-    color: var(--ground);
-    font-size: 12px;
-    font-weight: 600;
+    margin-left: 5px;
+    font-weight: 500;
+    color: var(--lesson);
   }
-  .hint {
-    font-size: 13px;
-    color: var(--ink2);
-    margin-bottom: 6px;
-  }
-  .item .bar {
-    display: flex;
-    gap: 2px;
-    height: 6px;
-    margin: 6px 0 3px;
-  }
-  .bar i {
-    border-radius: 3px;
-    background: var(--lesson);
-  }
-  .bar i.bad {
-    background: var(--hub);
-  }
-  .sum {
-    padding: 2px 0 8px;
-  }
-  .sum b {
-    font-weight: 620;
-  }
-  .choice {
-    padding: 14px 0 12px;
-    border-top: 1px solid var(--line);
-  }
-  .choice > small {
-    font-size: 13px;
-    color: var(--ink2);
-  }
-  .choice h3 {
-    margin-top: 10px;
-  }
-  .open {
-    color: var(--ink2);
+  h2 {
+    font-size: 23px;
+    line-height: 1.2;
+    font-weight: 500;
+    margin: 8px 0 6px;
   }
   h3 {
     font-size: 13px;
-    font-weight: 550;
+    font-weight: 400;
     color: var(--ink2);
-    margin: 18px 0 3px;
+    margin: 20px 0 4px;
   }
   .item {
     display: flex;
     gap: 10px;
-    width: calc(100% + 20px);
-    margin-inline: -10px;
-    padding: 8px 10px;
-    border-radius: 10px;
+    width: calc(100% + 24px);
+    margin-inline: -12px;
+    padding: 9px 12px;
     align-items: flex-start;
   }
   .item:hover {
@@ -285,7 +309,7 @@
   }
   .item b {
     display: block;
-    font-weight: 500;
+    font-weight: 400;
     line-height: 1.35;
   }
   .item small {
@@ -293,21 +317,105 @@
     color: var(--ink2);
   }
   time {
-    font-size: 13px;
-    color: var(--ink2);
     white-space: nowrap;
   }
-  time.new {
-    padding: 0 8px;
-    border-radius: 99px;
-    background: var(--ink);
-    color: var(--ground);
-    font-weight: 600;
+  .item strong {
+    font-size: 17px;
+    font-weight: 400;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+  .item em {
+    font-style: normal;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.6;
+    color: var(--lesson);
+  }
+  q {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    margin: 1px 0 2px;
+    font: 16px/1.35 var(--words);
+    quotes: "“" "”";
+  }
+  .item .bar {
+    display: flex;
+    gap: 2px;
+    height: 5px;
+    margin: 6px 0 3px;
+  }
+  .finding {
+    margin-top: 16px;
+  }
+  .whole {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+    margin-top: 12px;
+  }
+  .days {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: end;
+    gap: 2px 16px;
+    padding-top: 14px;
+    color: var(--ink2);
+    font-size: 14px;
+  }
+  .days small {
+    grid-column: 2;
+    font-size: 13px;
+  }
+  .days span {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    width: 124px;
+    height: 28px;
+  }
+  .days i {
+    width: 6px;
+    min-height: 1px;
+    background: var(--sky);
+  }
+  .bar i {
+    background: var(--lesson);
+  }
+  .bar i.bad {
+    background: var(--wrong);
+  }
+  .hint,
+  .sum {
+    padding-top: 14px;
+    color: var(--ink2);
+    font-size: 14px;
+  }
+  .sum b {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .choice {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+  .choice > small,
+  .open {
+    color: var(--ink2);
+  }
+  .choice > small {
+    font-size: 13px;
+  }
+  .choice h3 {
+    margin-top: 12px;
   }
   .back {
-    font-weight: 550;
+    height: 44px;
     color: var(--ink2);
-    padding: 2px 0 14px;
   }
   .back:hover {
     color: var(--ink);
@@ -321,27 +429,32 @@
     font-size: 13px;
     color: var(--ink2);
   }
+  .kind {
+    margin-top: 8px;
+  }
   .meta {
     justify-content: space-between;
-    margin-bottom: 14px;
+    margin-bottom: 16px;
   }
   .none {
-    padding: 8px 0;
+    padding: 16px 0;
   }
   blockquote {
-    font-size: 18px;
-    line-height: 1.4;
-    padding: 14px 16px;
-    margin: 0 0 14px;
-    border-radius: 12px;
-    background: var(--raise);
+    margin: 0 0 18px;
+    font: 24px/1.32 var(--words);
     white-space: pre-line;
+  }
+  blockquote::before {
+    content: "“";
+  }
+  blockquote::after {
+    content: "”";
   }
   @media (max-width: 900px) {
     aside {
       height: auto;
+      overflow: visible;
       border-left: 0;
-      border-top: 1px solid var(--line);
       padding-inline: 16px;
     }
   }

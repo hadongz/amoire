@@ -1,32 +1,34 @@
-/* Kind colours: three validated slots, checked for colour blindness in both modes; each kind also has its own shape */
-:root {
-  color-scheme: light dark;
-  --ground: #fff;
-  --region: #f2f2f0;
-  --raise: #f2f2f0;
-  --ink: #191919;
-  --ink2: #666;
-  --line: #e4e4e1;
-  --link: #bdbdb8;
-  --lesson: #257de0;
-  --verdict: #f47230;
-  --fact: #00b894;
-  --hub: #8a8a86;
+/*! Plus Jakarta Sans, Copyright 2020 The Plus Jakarta Sans Project Authors, SIL Open Font License 1.1 */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-weight: 400;
+  src: url("@fontsource/plus-jakarta-sans/files/plus-jakarta-sans-latin-400-normal.woff2") format("woff2");
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #141414;
-    --region: #1f1f1e;
-    --raise: #262625;
-    --ink: #f1f1ef;
-    --ink2: #a3a39f;
-    --line: #30302e;
-    --link: #575753;
-    --lesson: #338ced;
-    --verdict: #e76624;
-    --fact: #00a888;
-    --hub: #83837e;
-  }
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-weight: 500;
+  src: url("@fontsource/plus-jakarta-sans/files/plus-jakarta-sans-latin-500-normal.woff2") format("woff2");
+}
+
+/* Stars are light on black, so the page is always dark. The dust of the galaxy has a quiet colour; the strong ones
+   say something: lessons blue, verdicts orange, facts green, went wrong red. The shape of a mark says the same without colour.
+   Contrast on the ground: at least 4.5:1 for text and 3:1 for marks and lines of fields */
+:root {
+  color-scheme: dark;
+  --ground: #05080c;
+  --raise: #101a21;
+  --ink: #dde7ec;
+  --ink2: #9db1bc;
+  --line: #1f2d36;
+  --field: #5f7683;
+  --sky: #8b9fab;
+  --lesson: #338ced;
+  --verdict: #ff9f38;
+  --fact: #3ecf8e;
+  --wrong: #ff5a4d;
+  --quiet: #8299a6;
+  --words:
+    Charter, "Iowan Old Style", Georgia, serif; /* what the user said, nothing else: a person among the machine */
 }
 * {
   box-sizing: border-box;
@@ -42,11 +44,10 @@ body {
   background: var(--ground);
   color: var(--ink);
   font:
-    15px/1.5 system-ui,
-    -apple-system,
-    "Segoe UI",
+    15px/1.5 "Plus Jakarta Sans",
+    system-ui,
     sans-serif;
-  -webkit-font-smoothing: antialiased;
+  scrollbar-color: var(--line) transparent;
 }
 button,
 input,
@@ -54,17 +55,22 @@ select {
   font: inherit;
   color: inherit;
 }
-button {
+button,
+select {
   cursor: pointer;
+}
+button {
   background: none;
   border: 0;
   padding: 0;
   text-align: left;
 }
+button:active {
+  background: var(--raise);
+}
 :focus-visible {
   outline: 2px solid var(--lesson);
   outline-offset: 2px;
-  border-radius: 6px;
 }
 h1,
 h2,
