@@ -1,149 +1,185 @@
 # amoire
 
-A stand-alone memory and reasoning app for AI agents, for any kind of project. What you said about their work, the lessons from it and the facts that stay true are kept in one graph on your own computer, shared by every agent app you connect, separate for each project.
+A memory for AI agents that stays on your computer. It keeps what you said about their work, the lessons from it, and facts that stay true. Every agent app you connect reads and writes the same memory, and each project has its own part of it.
 
-- **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned, once a session the other lessons of the project (up to 30, then what is new), and a few general steps to think through before it acts.
-- **recall, at a choice**: before a step that is costly to redo, the agent says what it is about to do and what else it could do. It gets up to three of your earlier verdicts on similar choices, first those that went wrong, and must tell you what is different this time before it goes on. Your verdict then keeps what was chosen in the end, for the next choice like it. The agent has to ask by itself: no app can be made to.
-- **guess**: a check, not a guess; the name is left from when it also predicted your complaints. Before the agent shows you work, it must do the check of each lesson it was shown and name the place in the work that shows it was followed (a quote is looked up in the file). When you have judged the work, a check that did not hold is named, so that the lesson gets a sharper one.
-- **feedback**: when you comment on the work, it gets the general ideas behind earlier feedback, each with a question to ask of the whole work, before it fixes anything.
-- **remember**: it saves your verdict, a fact, a lesson or an idea, and links them to each other. The agent may word the record, but what you said goes with it in your exact words, whatever the kind.
-- **Results count**: with each verdict the agent must say which of the lessons it was shown helped, misled, fitted but were not followed, or did not fit. The next agent sees the results beside the lesson, for every model alike, whoever wrote it. They don't move a lesson up or down; one that helped can also be found through that verdict, one that misled can't. Your verdict outranks the agent's word: a lesson the work went wrong on did not help, and if it was shown but not followed, the next agent is told.
-- **A map** of everything it knows, in your browser.
-- **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
+Agents forget what you told them last week, and a note they can read is easily ignored. So amoire does more than store notes:
 
-Works the same with any agent app that can start a local MCP server (stdio) and call its tools. It needs no shell, no skills or hooks of the app, and no particular model.
+- Before a job, the agent gets the few lessons that fit, with what happened when they were learned.
+- Before a step that would be costly to redo, it sees how your verdicts on similar choices ended, and has to tell you what is different this time.
+- Before it shows you work, it has to name the place in the work where each lesson was followed.
+- After your verdict, it has to say which lessons helped, which misled and which it ignored. The next agent sees that beside the lesson.
+
+You need no account and no API key. amoire sends nothing anywhere, but what an agent looks up goes to the model your app uses.
+
+It works with any agent app that can start a local MCP server (stdio) and call its tools, whatever the model. The agent has to call those tools by itself: no app can be made to.
 
 ## Install
-Needs Python 3.9 or newer.
 
-**One command** (macOS/Linux): installs the package into `~/.amoire-app` and runs a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI on your machine, asks whether to add amoire's MCP server to all of them, whether to make amoire their main memory by adding a Memory section to the apps' global instructions (backed up; OpenCode reads Claude Code's `CLAUDE.md` when it has no `AGENTS.md` of its own, so then the section goes there, for both), whether to turn Claude Code's own auto memory off (uninstall turns it back on automatically from the saved previous value; if you remove amoire by hand, turn it back on in `/memory` or set `autoMemoryEnabled: true`). It imports nothing by itself: if there are earlier sessions, it prints the sentence that starts a migration (below).
+You need Python 3.9 or newer, on macOS or Linux.
+
 ```sh
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)"
 ```
-This form keeps your terminal on stdin so the questions can read your answers (`curl ... | sh` also works when a terminal is available). Run `~/.amoire-app/bin/amoire setup` again at any time (it skips what is already set up) or `amoire setup --home /tmp/test-home` to try it without touching your own configs. Every edited file gets a `.bak-<time>` copy beside it.
 
-**Uninstall** reverts what setup changed, using the record setup keeps in `~/.amoire/setup.json`: removes the `amoire` MCP entry (or restores the entry it replaced), restores Claude Code's `autoMemoryEnabled` to the value it had before setup, removes the Memory sections (restoring instruction files from backup when unchanged; edits you made after setup are kept), then asks whether to delete the migrated facts and lessons (your own verdicts stay), the `~/.amoire-app` install, and your `~/.amoire` memory folder (kept by default).
-```sh
-~/.amoire-app/bin/amoire uninstall
-# or, from the same one-liner:
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)" sh --uninstall
-```
-`--yes` takes the default answers without asking (keeps memory unless `--purge-memory`). `--keep-app` keeps `~/.amoire-app`.
+This installs amoire into `~/.amoire-app` and starts a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI, and asks before each of these:
 
-**Bring over what earlier sessions taught.** Which of it is worth keeping is a judgement, so an agent reads and you choose. Tell your agent:
-```
-Run `~/.amoire-app/bin/amoire migrate` and follow the steps it prints.
-```
-It reads one project at a time: your messages in Claude Code and OpenCode sessions, each with the end of what the agent had said before, and Claude Code's own memory files. Then it shows you a list, with your exact words, why each find is worth keeping, and which sessions gave nothing. You say which numbers to save. The command checks what an agent could get wrong: a quote must stand in your message, every session must be accounted for, and a find close to a saved record must say what it does to it. The sessions are only read, never changed.
-- The model of the app you use sees the text of those sessions, also of the ones from other apps. Obvious passwords and keys are left out, but not every kind is recognised.
-- A model may refuse some material, such as security work. Nothing is saved then; another model may do it.
-- Claude Code deletes old sessions after a while, so do it soon. GitHub Copilot CLI's sessions can't be read yet.
+1. Add amoire's MCP server to the apps it found.
+2. Add a Memory section to their global instructions, which makes amoire their main memory. OpenCode reads Claude Code's `CLAUDE.md` when it has no `AGENTS.md` of its own; then one section serves both.
+3. Turn off Claude Code's own auto memory.
 
-**Fill in what older records lack.** A verdict must now say what failed or worked and which piece of work it was about; older ones may not. Tell your agent:
-```
-Run `~/.amoire-app/bin/amoire repair` and follow the steps it prints.
-```
-It finds the empty fields of one project, proposes what to put in, and you say which numbers to save. It fills only what is empty: your words, the outcomes, the scores and the descriptions can't be changed by it. What nothing in a record supports stays empty, with the reason, and is not asked about again. Whether a proposed text is true is for you to judge; the command can't tell.
+Every file it edits gets a `.bak-<time>` copy beside it. Open a new session in your app afterwards.
 
-**As a package**, in a folder of its own:
+To run the wizard again, use `~/.amoire-app/bin/amoire setup`; it skips what is already done. Add `--home /tmp/test-home` to try it without touching your own configs.
+
+### Without the wizard
+
 ```sh
 python3 -m venv ~/.amoire-app
 ~/.amoire-app/bin/pip install amoire
 ```
-The memory is then in `~/.amoire`, not in `data/`, and an upgrade leaves it alone. Below, write `/full/path/to/.amoire-app/bin/amoire server` instead of `python3 .../server.py` (in a JSON file, `amoire` is the command and `server` its first argument), `amoire map` instead of `python3 app.py`, and `amoire` instead of `python3 memory.py`.
 
-So the dashboard is `~/.amoire-app/bin/amoire map`, and an upgrade `~/.amoire-app/bin/pip install --upgrade amoire`; restart the map and open new sessions after it.
+Then add a local (stdio) MCP server to your app, with the command `/full/path/to/.amoire-app/bin/amoire` and the argument `server`.
 
-**From the source:**
+Claude Code, for all projects:
+
 ```sh
-cd amoire
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+claude mcp add amoire -s user -- ~/.amoire-app/bin/amoire server
 ```
 
-**Claude Code**, for all projects:
-```sh
-claude mcp add amoire -s user -- python3 "$PWD/server.py"
-```
+OpenCode, in `~/.config/opencode/opencode.json`:
 
-**OpenCode**, in `~/.config/opencode/opencode.json`:
 ```json
 "mcp": {
   "servers": {
     "amoire": {
       "type": "local",
-      "command": ["python3", "/full/path/to/amoire/server.py"]
+      "command": ["/full/path/to/.amoire-app/bin/amoire", "server"]
     }
   }
 }
 ```
-Add `"--hide-said"` to the command if the replies should leave out your literal words, for example because the model there is another company's.
 
-**GitHub Copilot**, in `~/.copilot/mcp-config.json`:
+GitHub Copilot, in `~/.copilot/mcp-config.json`:
+
 ```json
 {
   "mcpServers": {
     "amoire": {
       "type": "stdio",
-      "command": "python3",
-      "args": ["/full/path/to/amoire/server.py"],
+      "command": "/full/path/to/.amoire-app/bin/amoire",
+      "args": ["server"],
       "tools": ["*"]
     }
   }
 }
 ```
 
-**Any other app**: add a local (stdio) MCP server with the command `python3 /full/path/to/amoire/server.py`. The app's own name is noted on each record; `--client NAME` overrules it. Three things to check:
+For any other app, check three things:
+
 - The app must start the server in the project's folder. Ask the agent to call `recall`: the first line should name your project. If it says `Project: none`, set the server's working folder (often `cwd`).
-- Some apps may not pass on the instructions amoire sends. Then add to the file your agent reads, such as `AGENTS.md`: "Call amoire's `recall` before starting a task, `feedback` when I comment on the work, and `remember` when I judge it."
+- Some apps may not pass on the instructions amoire sends. Then add this to the file your agent reads, such as `AGENTS.md`: "Call amoire's `recall` before starting a task, `feedback` when I comment on the work, and `remember` when I judge it."
 - An app that runs in the cloud can't reach a memory on your computer.
 
-Open a new session afterwards. Moving the folder means changing these paths.
+The server takes two options. `--hide-said` leaves your literal words out of the replies, for example because the model there is another company's. `--client NAME` changes the app name that is noted on each record.
+
+### From the source
+
+```sh
+git clone https://github.com/hadongz/amoire
+cd amoire
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+claude mcp add amoire -s user -- "$PWD/.venv/bin/python" "$PWD/server.py"
+```
+
+The memory is then in `data/` inside that folder, not in `~/.amoire`. If you move the folder, change the path in your app too.
+
+### Upgrade and uninstall
+
+```sh
+~/.amoire-app/bin/pip install --upgrade amoire
+~/.amoire-app/bin/amoire uninstall
+```
+
+An upgrade leaves your memory alone. Restart the dashboard and open new sessions after it.
+
+Uninstall puts back what setup changed, from the record setup keeps in `~/.amoire/setup.json`. That includes the auto memory setting of Claude Code. Edits you made to the instruction files after setup are kept. Then it asks whether to delete three more things: the facts and lessons you brought over from earlier sessions (your verdicts stay), the app, and the memory folder `~/.amoire`, which it keeps unless you say otherwise.
+
+`--yes` takes the default answers, which delete the first two and keep the memory. `--keep-app` keeps the app, and `--purge-memory` deletes all your memories. If you remove amoire by hand instead, turn Claude Code's auto memory back on in `/memory`.
 
 ## Use
-Just work. The agent is told to call `recall` before a job you will judge, `guess` before it shows you the work, `feedback` before it fixes what you commented on, and `remember` when you judge it. You can also say "remember that ..." or "what do you know about ...".
 
-| | |
+Just work. The agent is told when to call the four tools:
+
+| Tool | When | What happens |
+|---|---|---|
+| `recall` | before a job you will judge | it gets the lessons, past verdicts and facts that fit, and a few steps to think through. Asked about a costly step, it gets up to three of your verdicts on similar choices, those that went wrong first |
+| `guess` | before it shows you the work | it does the check of each lesson and names the place that shows it. The name is left from when it also predicted your complaints |
+| `feedback` | when you comment, before it fixes anything | it gets the general ideas behind your earlier feedback, each with a question to ask of the whole work |
+| `remember` | when you judge the work | it saves your verdict, a fact, a lesson or an idea. The agent may word the record, but your exact words are kept with it |
+
+You can also say "remember that ..." or "what do you know about ...".
+
+A project is recognised by the name of its git repository, so two repositories with the same name share a memory.
+
+### The dashboard
+
+`~/.amoire-app/bin/amoire map` opens it at http://127.0.0.1:4747. It shows a 3D map of everything amoire knows, the latest memories, how the lessons did, and what agents chose before a costly step. Leave it open: a new memory appears within seconds, with a ring until you click it.
+
+On the map every project is a cluster. Lessons are blue circles, verdicts orange squares, facts green triangles, and a red cross is work that went wrong. General lessons, which hold in every project, are joined to the ring in the middle. Drag to turn the map and scroll to zoom. Click a memory to see what it is linked to, and press Esc to go back.
+
+### The command line
+
+| Command | What it does |
 |---|---|
-| `python3 app.py` | the dashboard with the map, at http://127.0.0.1:4747. Leave it open: a new memory appears within seconds, with a ring until you click it. Above it the numbers, beside it the latest memories, the lessons by their results, and the choices: how many sessions asked before a costly step, what they were about to do, which past cases they saw, and what they did in the end |
-| `python3 memory.py list` | your memories with day and time, newest first; `--oldest` turns it around, `--all` takes every project. In the dashboard: **Table**, then click a column |
-| `python3 memory.py --help` | everything else: search, general ideas, rules, tidying up |
-| `python3 memory.py ask "MATCH (l:Lesson)-[:PROVEN_BY]->(v:Verdict) RETURN l.title, count(v) AS n ORDER BY n DESC"` | your own question to the graph, in Cypher, read only |
+| `amoire list` | your memories, newest first. `--oldest` turns it around, `--all` takes every project |
+| `amoire feedback "your words"` | the general ideas behind your feedback, and the closest past cases |
+| `amoire stats` | scores and faults per piece of work, and which lessons were shown but not followed |
+| `amoire sleep` | a report of look-alikes, cases that taught nothing yet, and memories that led to bad results. It changes nothing |
+| `amoire ask "MATCH (l:Lesson) RETURN l.title"` | your own question to the graph, in Cypher, read only |
+| `amoire --help` | everything else: search, general ideas, rules, tidying up |
 
-A project is recognised by the name of its git repository. Two repositories with the same name share a memory.
+`amoire` is `~/.amoire-app/bin/amoire`. From the source, use `.venv/bin/python memory.py` instead, and `app.py` for the dashboard.
 
-Each memory keeps the time it was saved. Ones from before that was added have only their day.
+## Bring over earlier sessions
 
-## Reasoning
-amoire has no model of its own: the agent does the thinking, amoire gives it the structure and keeps the results. All of it works through the four tools. The steps that come with `recall` and `feedback` are in `skills/`: general ones, the same for everyone, never written from your memory. Change them there if you like.
+Which part of an old session is worth keeping is a judgement, so an agent reads and you choose. Tell your agent:
 
-The same from the command line, and what only you decide:
+```
+Run `~/.amoire-app/bin/amoire migrate` and follow the steps it prints.
+```
 
-| | |
-|---|---|
-| `memory.py feedback "your words"` | from your feedback to the general ideas behind it, each with its question, and the closest past cases |
-| `memory.py stats` | per piece of work the scores and faults; which lessons were shown, not followed, and right; whether the places named before showing held |
-| `repair.py` | the empty fields of older records, for an agent to propose and you to choose |
-| `memory.py sleep` | what tidying at a save does not cover: a report of look-alikes, cases that taught no general idea yet, and memories that led to bad results. It changes nothing |
+It reads one project at a time: your messages in Claude Code and OpenCode, each with the end of what the agent had said before, and Claude Code's memory files. Then it shows you a numbered list with your exact words and why each find is worth keeping, and you say which numbers to save. The command checks that each quote really stands in your message and that no session was skipped. The sessions are never changed.
 
-An idea needs two cases, or your own word. A rule must say what would prove it wrong, and only you approve or reject it.
+- The model of your app sees the text of those sessions, also of the ones from other apps. Obvious passwords and keys are left out, but not every kind is recognised.
+- A model may refuse some material, such as security work. Nothing is saved then; another model may do it.
+- Claude Code deletes old sessions after a while, so do it soon.
+- GitHub Copilot CLI's sessions can't be read yet.
+
+Records from older versions may lack fields that are required now. `amoire repair` works the same way: the agent proposes, you choose. It fills only what is empty, and can't change your words, the scores or the outcomes. The command can't tell whether a proposed text is true, so read before you say yes.
 
 ## How it works
-- The memory is a graph in [Relate](https://pypi.org/project/relate-db/), in `data/graph`. No server: each save or lookup opens it for a moment. Many can read at once, writers wait for each other.
-- `recall` finds what happened before with full-text search, then follows the links to the lessons it taught, because a lesson rarely uses the words of the job. "Learned from" names only the events a lesson rests on, not those where an agent said that it helped. The two best past events come in full, up to ten more as titles: the agent knows its job better than a search can, so it is asked to choose, and how many it opens is counted with the next verdict (`memory.py stats`). A record that was corrected comes with the correction after it, or with its title if that is long. A past event that shares only words found all over the project is left out.
-- You gave no score? The agent reads your reply and saves its own reading, marked as such, never as your number.
-- How strong a moment was = how good or bad it was × how unexpected. A strong one that taught nothing yet makes amoire ask the agent for the lesson behind it. How a lesson did so far is shown with it, for the agent to weigh.
-- It tidies itself when something new is saved. If older records are close to the new one, by their rarer words or because both rest on the same record, the agent must first say whether each is replaced (no longer shown), corrected (still shown, with a pointer to what is right now) or still true. A verdict is never held up: your words are saved first, then the agent is asked about the facts they may have ended. Nothing is deleted, nothing fades just because it is old, and your own words give way only to something you said.
-- How you tend to react to work is kept for all projects, once two verdicts show it or you said it. The agent gets it with `feedback`, when it reads your reply.
-- Projects stay apart, except for lessons and ideas marked general. Whoever saves one must decide: say it without the project's words, with *when* it applies, or give the reason it stays. Other projects see only that general text, at most 2 per `recall`, and only when at least two words of the job match, up to four for a long one; words like "my" and "from" don't count. A verdict anywhere can mark them as helped or misled. On the map, dashed lines join them to one mark, "General lessons": available everywhere, not used everywhere.
-- A fact or lesson may rest on a verdict from another project, written `project:id`. The map draws that link; `recall` in the other project does not follow it.
-- Reading a lesson is not following it: papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, one yes/no question about the finished work, and `guess` is refused until the agent says for each lesson where the work shows it, why it was not applied, or why it does not fit. That a quote is really in the file proves the place exists, not that the lesson was followed well. An older lesson gets its check with `memory.py question ID "...?"`.
-- A save counts only after it is read back the same. Your verdicts can't be altered or removed by a save.
-- After each save a plain copy is written to `data/projects`, and one a day is kept in `data/backup`. If a program is stopped in the middle of a save, the graph may not open; the next program that needs it repairs that, and nothing that was reported as saved is lost. If it ever breaks for good: `python3 memory.py rebuild`.
-- **`data/` is your memory.** Git ignores it. Back up the whole folder yourself (if you have a `settings.json`, the copies can't be read right without it), and don't share it.
 
-## Settings, all optional
-`data/settings.json`, by project name:
+amoire has no model of its own. The agent does the thinking; amoire gives it the steps and keeps the results. The steps are in `skills/`, the same for everyone, and you can change them.
+
+**Finding.** `recall` searches your past verdicts, then follows their links to the lessons they taught, because a lesson rarely uses the words of the job. The two best past events come in full and up to ten more as titles, for the agent to open. Once a session it also gets the project's other lessons, up to 30.
+
+**Following.** Reading a lesson is not following it; papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, a yes/no question about the finished work. `guess` is refused until the agent says for each lesson where the work shows it, or why it was not applied. A quote is looked up in the file. That proves the place exists, not that the lesson was followed well.
+
+**Judging.** Your verdict outranks the agent's word: a lesson the work went wrong on did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down.
+
+**Tidying.** When a new record is close to an older one, the agent has to say whether the older one is replaced, corrected or still true. A replaced record is no longer shown, but nothing is deleted and nothing fades because it is old. Your own words give way only to something you said. An idea needs two cases or your word, and only you approve or reject a rule.
+
+**Between projects.** Projects stay apart, except for lessons and ideas marked as general, which are written without the project's words. Another project sees at most two of those per `recall`, and only when they fit the job. How you tend to react to work is kept for all projects.
+
+**Storage.** The memory is a graph in [Relate](https://pypi.org/project/relate-db/), a database that needs no server. Many programs can read at once; writers wait for each other. A save counts only after it is read back the same. After each save amoire also writes a plain copy to `projects`, and keeps one a day in `backup`. If the graph ever breaks for good, `amoire rebuild` makes it again from the copies.
+
+**The folder `~/.amoire` (or `data/`) is your memory.** Back it up yourself, and don't share it. If you have a `settings.json`, include it: the copies can't be read right without it.
+
+## Settings
+
+All optional, in `settings.json` in the memory folder, by project name:
+
 ```json
 {
   "my-project": {
@@ -153,23 +189,29 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
   }
 }
 ```
-`copy`: one more copy after every save, so that project's git backs it up. `areas`: the only areas allowed. `part`: what a piece of work is called there; it also becomes an option of the command (`--page`).
 
-## Tests
-`.venv/bin/python -m unittest tests.test_server`
+- `copy`: one more copy after every save, so that the project's git backs it up.
+- `areas`: the only areas allowed.
+- `part`: what a piece of work is called there. It also becomes an option of the command (`--page`).
 
-They use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for the command, the server and the map: another memory, apart from yours.
+## Development
 
-**Did a change make it better?** `.venv/bin/python tests/bench.py` asks the code as it is now and the last commit the same questions, on a frozen copy of your memory, and says what got better and worse; `bench.py all` does it for every version in git, `bench.py OLD NEW` for any two. The first run freezes the questions in `data/bench`; `--freeze NAME` makes a new set when your memory has grown. About 40 seconds for a version it has not asked yet, no model, nothing leaves your computer. It measures whether the right record is shown, what is shown for nothing, whether a save names the record it makes outdated, and how long the replies are. What comes only as a title is counted apart, and what an agent then opens is not in the length. It can't tell whether the agent then does better work.
+```sh
+.venv/bin/python -m unittest tests.test_server
+```
 
-**Does the memory make the work better?** `tests/trial.py` does past jobs again, with and without amoire, from the commit they started at and with only what the memory knew then. You judge the results without knowing which is which. `trial.py jobs` lists what could be done again. Each job costs two runs of your agent, so it starts nothing by itself; `--pilot` first does only the side without amoire, to see whether there is anything to prevent. With 20 jobs a fall from 50 to 20% of repeated complaints would show in 90 of 100 tries, one to 35% only in 30 (simulated).
+The tests use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for the command, the server and the dashboard.
 
-**Does an agent act on the lessons it is shown?** `tests/follow.py` gives a real agent the same invented jobs with two versions of amoire, and a program checks the finished file against each lesson. `follow.py pilot` first does 8 other jobs with the last commit: if hardly any lesson is broken there, a better version can't show it. `follow.py run` then does the comparison, two agent runs a job on your account, and says how small a difference it could have shown. Its lessons are ones a program can count, so it says nothing about taste or about your real work.
+Three tools answer different questions about a change:
 
-Two smaller checks read your own memory and change nothing: `tests/recall_check.py PROJECT` (does recall bring the right lesson, on the memory as it is now?) and `tests/skills_check.py` (are the texts in `skills/` still general?).
+- `tests/bench.py`: does `recall` find the right record, and how long are the replies? It compares the code as it is now with the last commit, on a frozen copy of your memory. It calls no model and takes about 40 seconds for a version it has not seen. It can't tell whether an agent then does better work.
+- `tests/trial.py`: does the memory make the work better? An agent does past jobs again, with and without amoire, and you judge the results without knowing which is which. Each job costs two agent runs. With 20 jobs, a fall from 50 to 20% of repeated complaints would show in 90 of 100 tries, one to 35% in only 30 (simulated).
+- `tests/follow.py`: does an agent act on the lessons it is shown? An agent does invented jobs with two versions of amoire, and a program checks each lesson. `follow.py house` compares amoire with a plain notes file. It also costs agent runs, and says nothing about taste or about your real work.
 
-## The dashboard
-Its source is in `ui/` (Svelte), `web/index.html` is built from it and committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.
+The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`.
+
+The dashboard's source is in `ui/` (Svelte). The built page, `web/index.html`, is committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.
 
 ## Licence
+
 [MIT](https://opensource.org/license/mit)

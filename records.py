@@ -1,169 +1,374 @@
 """The rules about records: what is valid, what lookups may show, what may change. Works on plain lists; no disk, no printing."""
-import collections, datetime, re, sys
+
+from __future__ import annotations
+
+import collections
+import datetime
+import re
+import sys
+from collections.abc import Iterator
+from typing import Any
 
 import settings
 
+# One line of a project's memory, as JSON holds it. Which fields it has depends on its kind; problems() is the full
+# list.
+Record = dict[str, Any]
+Rule = tuple[Any, str]  # whether it holds (by truth), and what is wrong if it doesn't
 
-def reach(r, name, recs, general=None, when=None, only_here=None):
+
+def linked(r: Record, rel: str) -> list[str]:
+    """The ids this record points to with this kind of link."""
+    return [to for kind, to in r.get("links", []) if kind == rel]
+
+
+def reach(
+    r: Record,
+    name: str,
+    recs: list[Record],
+    general: str | None = None,
+    when: str | None = None,
+    only_here: str | None = None,
+) -> None:
     """Write down whether a lesson holds elsewhere. Raises when that was not thought through."""
-    general, when, only_here = (str(x or "").strip() or None for x in (general, when, only_here))
-    if bool(general) == bool(only_here) or bool(general) != bool(when): raise ValueError("not saved: " + settings.REACH.format("general", "when", "only_here"))
-    own = {name, *(x["part"] for x in recs if x.get("part") and len(x["part"]) > 3)}
-    named = [w for w in sorted(own) if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", f"{general} {when}", re.I)] if general else []
-    if named or general and re.search(r"\b[eifrl]\d{3}\b", f"{general} {when}"): raise ValueError(f"not saved: general still speaks of this project ({', '.join(named) or 'a record id'}). Say it so that a stranger to it understands, or give only_here")
-    for k in ("general", "when", "only_here"): r.pop(k, None)
-    r.update({k: v for k, v in (("general", general), ("when", when), ("only_here", only_here)) if v})
+    general, when, only_here = (str(text or "").strip() or None for text in (general, when, only_here))
+    if bool(general) == bool(only_here) or bool(general) != bool(when):
+        raise ValueError("not saved: " + settings.REACH.format("general", "when", "only_here"))
+    if general:
+        text = f"{general} {when}"
+        own = {name, *(x["part"] for x in recs if x.get("part") and len(x["part"]) > 3)}
+        named = [word for word in sorted(own) if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.I)]
+        if named or re.search(r"\b[eifrl]\d{3}\b", text):
+            raise ValueError(
+                f"not saved: general still speaks of this project ({', '.join(named) or 'a record id'}). "
+                "Say it so that a stranger to it understands, or give only_here"
+            )
+    for field, value in (("general", general), ("when", when), ("only_here", only_here)):
+        r.pop(field, None)
+        if value:
+            r[field] = value
 
 
-def when(r):
-    """Day and local time. Only the day for a record from before times were kept (2026-12-24), or one saved later than the day it is about."""
-    t = datetime.datetime.fromisoformat(r["at"]).astimezone() if r.get("at") else None
-    return f"{t:%Y-%m-%d %H:%M}" if t and t.date().isoformat() == r["date"] else r["date"]
+def when(r: Record) -> str:
+    """Day and local time. Only the day for a record from before times were kept (2026-12-24), or one saved later
+    than the day it is about.
+    """
+    saved = datetime.datetime.fromisoformat(r["at"]).astimezone() if r.get("at") else None
+    return f"{saved:%Y-%m-%d %H:%M}" if saved and saved.date().isoformat() == r["date"] else r["date"]
 
 
-def newest(recs):
+def newest(recs: list[Record]) -> list[Record]:
     """Last first. Equal times, or none: the one saved later first."""
-    return [r for _, r in sorted(enumerate(recs), key=lambda x: (x[1]["date"], x[1].get("at", ""), x[0]), reverse=True)]
+    order = sorted(enumerate(recs), key=lambda x: (x[1]["date"], x[1].get("at", ""), x[0]), reverse=True)
+    return [r for _, r in order]
 
 
-def shown(recs):
+def shown(recs: list[Record]) -> list[Record]:
     """What lookups may show. A sealed guess is never shown, nor a retired, rejected or replaced record."""
-    recs = live(recs); gone = {to for r in recs for rel, to in r.get("links", []) if rel == "replaces"}
-    return [r for r in recs if r.get("type") != "prediction" and r.get("status") != "rejected" and r["id"] not in gone]
+    recs = live(recs)
+    replaced = {to for r in recs for to in linked(r, "replaces")}
+    return [
+        r for r in recs if r.get("type") != "prediction" and r.get("status") != "rejected" and r["id"] not in replaced
+    ]
 
 
-def rewritten(old, recs):
+def rewritten(old: list[Record], recs: list[Record]) -> list[str]:
+    """The verdicts and guesses that a change would alter: what the user said stays as it was."""
     now = {r["id"]: r for r in recs}
-    return [f"{r['id']}: a {r['type']} may not be altered or removed" for r in old if r.get("type") in ("verdict", "prediction")
-            and any(now.get(r["id"], {}).get(f) != r.get(f) for f in ("said", "outcome", "what", "score", "guess"))]
+    kept = ("said", "outcome", "what", "score", "guess")
+    return [
+        f"{r['id']}: a {r['type']} may not be altered or removed"
+        for r in old
+        if r.get("type") in ("verdict", "prediction")
+        and any(now.get(r["id"], {}).get(field) != r.get(field) for field in kept)
+    ]
 
 
-def problems(recs, name=None):
-    ids = [r.get("id") for r in recs]; have = set(ids); awake = {x.get("id"): x for x in live(recs)}; bad = [f"{i}: id used twice" for i, n in collections.Counter(ids).items() if n > 1]
+# ---- what makes a record valid ----
+
+
+def problems(recs: list[Record], name: str | None = None) -> list[str]:
+    ids: list[Any] = [r.get("id") for r in recs]  # not yet known to be valid
+    have = set(ids)
+    awake: dict[Any, Record] = {r.get("id"): r for r in live(recs)}
+    bad = [f"{i}: id used twice" for i, count in collections.Counter(ids).items() if count > 1]
     for r in recs:
-        i, k = r.get("id"), r.get("kind")
-        def need(ok, msg):
-            if not ok: bad.append(f"{i}: {msg}")
-        need(k in settings.KINDS, f"kind must be one of {list(settings.KINDS)}")
-        for f in ("tag", "what", "date"): need(r.get(f), f"no {f}")
-        need(len(r.get("tag", "").split()) <= 8, "tag over 8 words")
-        need(r.get("for") and (name not in settings.AREAS or set(r["for"]) <= set(settings.AREAS[name])), f"the area ('for') must be from {settings.AREAS.get(name)}")
-        need(r.get("source") in settings.SOURCES, f"source must be one of {settings.SOURCES}")
-        if k == "event":
-            need(r.get("type") in settings.TYPES + ["prediction"], f"type must be one of {settings.TYPES}")
-            if r.get("type") == "prediction":
-                g = r.get("guess") or {}; cs = g.get("complaints"); num = lambda x, lo, hi: type(x) in (int, float) and lo <= x <= hi
-                need(r.get("status") in ("sealed", "revealed") and r.get("part"), "a prediction needs a part and is sealed or revealed")
-                need(isinstance(cs, list) and len(cs) <= 3 and all(isinstance(c, dict) and ("idea" not in c or str(c["idea"]).startswith("i") and c["idea"] in have) and c.get("what") and num(c.get("sure"), 1, 100) for c in cs),
-                     "0 to 3 complaints, each with what and sure (1 to 100), and an idea only by its ID")
-                ls = g.get("lessons") or []; need(isinstance(ls, list) and all(isinstance(x, dict) and x.get("id") and x.get("now") in settings.PROOF and x.get("where") for x in ls), "each lesson in a guess needs id, now and where")
-            if r.get("type") == "verdict": need(r.get("said") and r.get("outcome") in settings.OUTCOMES, f"a verdict needs the user's words and an outcome {settings.OUTCOMES}")
-            if r.get("type") == "fault": need(any(l[0] == "proven_by" for l in r.get("links", [])), "a fault needs a proven_by link")
-        if k == "idea":
-            need(r.get("ask"), "an idea needs a question to ask of the whole work")
-            need(r.get("retired") or r.get("source") == "user" or len(cases(r, awake)) >= 2, "an idea needs two cases, or the user said it: one incident is not general")
-        for f in ("score", "felt"): need(r.get(f) is None or type(r[f]) in (int, float) and 0 <= r[f] <= 10, f"{f} must be from 0 to 10")
-        need(r.get("part") is None or isinstance(r["part"], str), "part must be text")
-        need(r.get("case") in (None, "right", "wrong"), "case must be right or wrong")
-        for x in r.get("corrects", []): need(x in have and x != i, f"corrects nothing: {x}")
-        need(r.get("chose") is None or r.get("type") == "verdict" and isinstance(r["chose"], str), "chose is text, and belongs to a verdict")
-        need(r.get("felt") is None or r.get("score") is None and r.get("felt_why"), "felt is our reading of a reply without a score, and needs felt_why: the words it rests on")
-        need(not r.get("general") or r.get("when") and not r.get("only_here"), "general needs when, and excludes only_here")
-        need(r.get("check") is None or k == "lesson" and isinstance(r["check"], str) and "?" in r["check"], "check is a yes/no question, and belongs to a lesson")
-        if k == "trait": need(r.get("said") or len(set(r.get("seen", []))) >= 2, "a trait needs two verdicts it was seen in, or the user said it: one reaction is not a habit")
-        if k == "rule": need(r.get("test") and r.get("status") in settings.STATUS, f"a rule needs a test and a status {settings.STATUS}")
-        for rel, to in r.get("links", []):
-            if rel in ("helps", "against"): need(k == "idea" and to.startswith("i"), f"'{rel}' joins two ideas")
-            need(rel in settings.RELS, f"unknown link '{rel}'")
-            if rel in ("misled_by", "helped_by"): need(k == "event" and to.split(":")[-1][0] in "ifrl", f"'{rel}' goes from an event to the idea, lesson, fact or rule that was followed")
-            far = settings.FAR.fullmatch(to) and (rel in ("helped_by", "misled_by") or rel in settings.EVIDENCE and k in ("fact", "lesson") and to.split(":")[1][0] == "e")
-            need(to in have or re.fullmatch(r"check:[a-z-]+", to) or far, f"link to nothing: {to}")
+        bad += [f"{r.get('id')}: {wrong}" for holds, wrong in rules(r, name, have, awake) if not holds]
     return bad
 
 
-def cases(r, by):
+def rules(r: Record, name: str | None, have: set[str], awake: dict[str, Record]) -> Iterator[Rule]:
+    """Every rule for this record. have: all ids; awake: the records that are not retired, by id."""
+    kind = r.get("kind")
+    yield kind in settings.KINDS, f"kind must be one of {list(settings.KINDS)}"
+    for field in ("tag", "what", "date"):
+        yield r.get(field), f"no {field}"
+    yield len(r.get("tag", "").split()) <= 8, "tag over 8 words"
+    areas = settings.AREAS.get(name or "")
+    yield r.get("for") and (areas is None or set(r["for"]) <= set(areas)), f"the area ('for') must be from {areas}"
+    yield r.get("source") in settings.SOURCES, f"source must be one of {settings.SOURCES}"
+    if kind == "event":
+        yield from event_rules(r, have)
+    if kind == "idea":
+        yield r.get("ask"), "an idea needs a question to ask of the whole work"
+        yield (
+            r.get("retired") or r.get("source") == "user" or len(cases(r, awake)) >= 2,
+            "an idea needs two cases, or the user said it: one incident is not general",
+        )
+    yield from field_rules(r, have)
+    if kind == "trait":
+        yield (
+            r.get("said") or len(set(r.get("seen", []))) >= 2,
+            "a trait needs two verdicts it was seen in, or the user said it: one reaction is not a habit",
+        )
+    if kind == "rule":
+        yield (
+            r.get("test") and r.get("status") in settings.STATUS,
+            f"a rule needs a test and a status {settings.STATUS}",
+        )
+    yield from link_rules(r, have)
+
+
+def event_rules(r: Record, have: set[str]) -> Iterator[Rule]:
+    yield r.get("type") in [*settings.TYPES, "prediction"], f"type must be one of {settings.TYPES}"
+    if r.get("type") == "prediction":
+        guess = r.get("guess") or {}
+        yield (
+            r.get("status") in ("sealed", "revealed") and r.get("part"),
+            "a prediction needs a part and is sealed or revealed",
+        )
+        complaints = guess.get("complaints")
+        yield (
+            isinstance(complaints, list) and len(complaints) <= 3 and all(is_complaint(c, have) for c in complaints),
+            "0 to 3 complaints, each with what and sure (1 to 100), and an idea only by its ID",
+        )
+        lessons = guess.get("lessons") or []
+        yield (
+            isinstance(lessons, list) and all(is_lesson_check(x) for x in lessons),
+            "each lesson in a guess needs id, now and where",
+        )
+    if r.get("type") == "verdict":
+        yield (
+            r.get("said") and r.get("outcome") in settings.OUTCOMES,
+            f"a verdict needs the user's words and an outcome {settings.OUTCOMES}",
+        )
+    if r.get("type") == "fault":
+        yield linked(r, "proven_by"), "a fault needs a proven_by link"
+
+
+def is_number(value: Any, low: float, high: float) -> bool:
+    return type(value) in (int, float) and low <= value <= high  # type(): True is an int too
+
+
+def is_complaint(x: object, have: set[str]) -> bool:
+    """A guess of what the user would criticise. Older records have them; they were dropped on 2026-12-25."""
+    if not isinstance(x, dict) or not x.get("what") or not is_number(x.get("sure"), 1, 100):
+        return False
+    return "idea" not in x or str(x["idea"]).startswith("i") and x["idea"] in have
+
+
+def is_lesson_check(x: object) -> bool:
+    return isinstance(x, dict) and bool(x.get("id") and x.get("now") in settings.PROOF and x.get("where"))
+
+
+def field_rules(r: Record, have: set[str]) -> Iterator[Rule]:
+    """What holds for a field whatever the kind of record, and which kind it belongs to."""
+    for field in ("score", "felt"):
+        yield r.get(field) is None or is_number(r[field], 0, 10), f"{field} must be from 0 to 10"
+    yield r.get("part") is None or isinstance(r["part"], str), "part must be text"
+    yield r.get("case") in (None, "right", "wrong"), "case must be right or wrong"
+    for i in r.get("corrects", []):
+        yield i in have and i != r.get("id"), f"corrects nothing: {i}"
+    yield (
+        r.get("chose") is None or r.get("type") == "verdict" and isinstance(r["chose"], str),
+        "chose is text, and belongs to a verdict",
+    )
+    yield (
+        r.get("felt") is None or r.get("score") is None and r.get("felt_why"),
+        "felt is our reading of a reply without a score, and needs felt_why: the words it rests on",
+    )
+    yield (
+        not r.get("general") or r.get("when") and not r.get("only_here"),
+        "general needs when, and excludes only_here",
+    )
+    yield (
+        r.get("check") is None or r.get("kind") == "lesson" and isinstance(r["check"], str) and "?" in r["check"],
+        "check is a yes/no question, and belongs to a lesson",
+    )
+
+
+def link_rules(r: Record, have: set[str]) -> Iterator[Rule]:
+    kind = r.get("kind")
+    for rel, to in r.get("links", []):
+        if rel in ("helps", "against"):
+            yield kind == "idea" and to.startswith("i"), f"'{rel}' joins two ideas"
+        yield rel in settings.RELS, f"unknown link '{rel}'"
+        letter = to.split(":")[-1][:1]  # empty for a link without a target
+        followed = rel in ("helped_by", "misled_by")
+        if followed:
+            yield (
+                kind == "event" and letter in ("i", "f", "r", "l"),
+                f"'{rel}' goes from an event to the idea, lesson, fact or rule that was followed",
+            )
+        rests = rel in settings.EVIDENCE and kind in ("fact", "lesson") and letter == "e"
+        elsewhere = settings.FAR.fullmatch(to) and (followed or rests)
+        yield to in have or re.fullmatch(r"check:[a-z-]+", to) or elsewhere, f"link to nothing: {to}"
+
+
+def cases(r: Record, by: dict[str, Record]) -> list[str]:
     """What taught this idea. A fault and the verdict that revealed it are one incident, so the fault is left out."""
-    got = [to for rel, to in r.get("links", []) if rel == "proven_by" and to in by]
-    return [c for c in got if not (by[c].get("type") == "fault" and any(rel == "proven_by" and to in got for rel, to in by[c].get("links", [])))]
+    taught = [to for to in linked(r, "proven_by") if to in by]
+    return [
+        i for i in taught if by[i].get("type") != "fault" or not any(to in taught for to in linked(by[i], "proven_by"))
+    ]
 
 
-def next_id(recs, kind):
+def next_id(recs: list[Record], kind: str) -> str:
     """The next free id of this kind. Ids are never used twice: retired records keep theirs."""
-    letter = settings.KINDS[kind]; return f"{letter}{max([int(r['id'][1:]) for r in recs if r['id'][0] == letter], default=0) + 1:03d}"
+    letter = settings.KINDS[kind]
+    last = max((int(r["id"][1:]) for r in recs if r["id"][0] == letter), default=0)
+    return f"{letter}{last + 1:03d}"
 
 
-def seal(rs, part, of, areas, lessons):
-    """Keep where the work shows each lesson, until the verdict comes: only then can it be told whether the check held. complaints: guesses of what the user would criticise, dropped on 2026-12-25; older records have them, and older code asks for the field."""
-    n = next_id(rs, "event")
-    rs.append({"id": n, "kind": "event", "type": "prediction", "date": datetime.date.today().isoformat(), "part": part, "for": areas, "cues": ["prediction"],
-               "tag": "lessons checked before the verdict", "what": of, "guess": {"complaints": [], "lessons": lessons}, "status": "sealed", "source": "guess"}); return n
+# ---- a guess: what the agent checked before the user judged ----
 
 
-def unseal(rs, i, verdicts):
+def seal(recs: list[Record], part: str | None, of: str | None, areas: list[str], lessons: list[dict[str, str]]) -> str:
+    """Keep where the work shows each lesson, until the verdict comes: only then can it be told whether the check held.
+
+    complaints stays empty, but in the record: sessions with older code ask for the field.
+    """
+    i = next_id(recs, "event")
+    recs.append(
+        {
+            "id": i,
+            "kind": "event",
+            "type": "prediction",
+            "date": datetime.date.today().isoformat(),
+            "part": part,
+            "for": areas,
+            "cues": ["prediction"],
+            "tag": "lessons checked before the verdict",
+            "what": of,
+            "guess": {"complaints": [], "lessons": lessons},
+            "status": "sealed",
+            "source": "guess",
+        }
+    )
+    return i
+
+
+def unseal(recs: list[Record], i: str, verdicts: list[str]) -> None:
     """Open a guess with the verdicts that answer it."""
-    by = {r["id"]: r for r in rs}; x = by.get(i)
-    if not x: raise ValueError(f"no record {i}")
-    if x.get("status") != "sealed": raise ValueError(f"{i} is not a sealed prediction")
+    by = {r["id"]: r for r in recs}
+    guess = by.get(i)
+    if not guess:
+        raise ValueError(f"no record {i}")
+    if guess.get("status") != "sealed":
+        raise ValueError(f"{i} is not a sealed prediction")
     for v in verdicts:
-        w = by.get(v)
-        if not w: raise ValueError(f"no record {v}")
-        if w.get("type") != "verdict" or w.get("part") != x["part"]: raise ValueError(f"{v} is not a verdict on {x['part']}")
-        if int(v[1:]) < int(i[1:]): raise ValueError(f"{v} was saved before the guess: that is no prediction")
-        x.setdefault("links", []).append(["about", v])
-    x["status"] = "revealed"
+        verdict = by.get(v)
+        if not verdict:
+            raise ValueError(f"no record {v}")
+        if verdict.get("type") != "verdict" or verdict.get("part") != guess["part"]:
+            raise ValueError(f"{v} is not a verdict on {guess['part']}")
+        if int(v[1:]) < int(i[1:]):
+            raise ValueError(f"{v} was saved before the guess: that is no prediction")
+        guess.setdefault("links", []).append(["about", v])
+    guess["status"] = "revealed"
 
 
-def corrections(recs):
-    """{old id: [the records that correct it]}. A correction that was itself replaced hands over to the newer record."""
-    after = {to: r for r in recs if not r.get("retired") for rel, to in r.get("links", []) if rel == "replaces"}; out = {}
-    for r in recs:
-        for i in [] if r.get("retired") else r.get("corrects", []):
-            x, been = r, set()
-            while x["id"] in after and x["id"] not in been: been.add(x["id"]); x = after[x["id"]]
-            if x["id"] != i and x not in out.setdefault(i, []): out[i].append(x)
-    return {i: xs for i, xs in out.items() if xs}
-
-
-def corrected(recs):
-    """The same in words: {old id: "id title; id title"}."""
-    return {i: "; ".join(f"{x['id']} {x['tag']}" for x in xs) for i, xs in corrections(recs).items()}
-
-
-def live(recs):
-    """What lookups see: retired records are hidden, with the links to them. They stay in the file, and `get` still opens them."""
-    off = {r["id"] for r in recs if r.get("retired")}
-    off |= {to for r in recs if r["id"] not in off for rel, to in r.get("links", []) if rel == "replaces" and to[0] in "flti"}  # an outdated fact, lesson, trait or idea. Not a rule: stats counts the rejected ones
-    late = corrected(recs)
-    if not off and not late: return recs
-    return [{**r, **({"links": [l for l in r["links"] if l[1] not in off]} if r.get("links") else {}), **({"later": late[r["id"]]} if r.get("id") in late else {})} for r in recs if r.get("id") not in off]
-
-
-def retire(rs, x, into, said):
-    if x.get("retired"): sys.exit(f"{x['id']} is already retired")
-    if x.get("type") == "prediction": sys.exit("a check made before a verdict stays: hiding the wrong ones would flatter us")
-    if x.get("type") == "verdict" and not into: sys.exit("the user's words are only retired as a true duplicate: --into the one that stays")
-    if into:
-        if into is x or into.get("retired") or (into["kind"], into.get("type"), into.get("part")) != (x["kind"], x.get("type"), x.get("part")): sys.exit("--into needs a live record of the same kind, type and part")
-        if x.get("score") is not None and into.get("score") is None: sys.exit(f"{x['id']} holds the score: keep that one")
-        moved = [[r["id"], rel, into["id"]] for r in rs for rel, to in r.get("links", []) if to == x["id"] and r is not into] + [[into["id"], rel, to] for rel, to in x.get("links", []) if to != into["id"]]
-        by = {r["id"]: r for r in rs}; x["moved"] = [m for m in moved if m[1:] not in by[m[0]].get("links", [])]; x["into"] = into["id"]
-        for a, rel, to in x["moved"]: by[a].setdefault("links", []).append([rel, to])
-    x["retired"] = f"{datetime.date.today()}: {said}"
-
-
-def restore(rs, x, said):
-    if not x.pop("retired", None): sys.exit(f"{x['id']} is not retired")
-    by = {r["id"]: r for r in rs}
-    for a, rel, to in x.pop("moved", []):
-        if [rel, to] in by[a].get("links", []): by[a]["links"].remove([rel, to])
-    x.pop("into", None); x.setdefault("decided", []).append(f"{datetime.date.today()} restored: {said}")
-
-
-def veil(recs):
+def veil(recs: list[Record]) -> list[Record]:
     """A sealed guess shows that it exists, not what it says: read early, it would sway the user or the work."""
     return [{k: v for k, v in r.items() if k != "guess"} if r.get("status") == "sealed" else r for r in recs]
 
 
-def line(r):
+# ---- outdated, corrected and retired records ----
+
+
+def corrections(recs: list[Record]) -> dict[str, list[Record]]:
+    """{old id: [the records that correct it]}. A correction that was itself replaced hands over to the newer record."""
+    awake = [r for r in recs if not r.get("retired")]
+    successor = {to: r for r in awake for to in linked(r, "replaces")}
+    out: dict[str, list[Record]] = {}
+    for r in awake:
+        for i in r.get("corrects", []):
+            latest, been = r, set()
+            while latest["id"] in successor and latest["id"] not in been:
+                been.add(latest["id"])
+                latest = successor[latest["id"]]
+            if latest["id"] != i and latest not in out.setdefault(i, []):
+                out[i].append(latest)
+    return {i: later for i, later in out.items() if later}
+
+
+def live(recs: list[Record]) -> list[Record]:
+    """What lookups see: retired records are hidden, with the links to them. They stay in the file, and `get` still
+    opens them.
+
+    A corrected record names under later what corrects it.
+    """
+    off = {r["id"] for r in recs if r.get("retired")}
+    # an outdated fact, lesson, trait or idea. Not a rule: stats counts the rejected ones
+    off |= {to for r in recs if r["id"] not in off for to in linked(r, "replaces") if to[0] in "flti"}
+    later = {i: "; ".join(f"{x['id']} {x['tag']}" for x in newer) for i, newer in corrections(recs).items()}
+    if not off and not later:
+        return recs
+    out = []
+    for r in recs:
+        if r.get("id") in off:
+            continue
+        r = dict(r)
+        if r.get("links"):
+            r["links"] = [link for link in r["links"] if link[1] not in off]
+        if r.get("id") in later:
+            r["later"] = later[r["id"]]
+        out.append(r)
+    return out
+
+
+def retire(recs: list[Record], r: Record, into: Record | None, said: str) -> None:
+    """Hide a record. into: a true duplicate that stays and takes over its links."""
+    if r.get("retired"):
+        sys.exit(f"{r['id']} is already retired")
+    if r.get("type") == "prediction":
+        sys.exit("a check made before a verdict stays: hiding the wrong ones would flatter us")
+    if r.get("type") == "verdict" and not into:
+        sys.exit("the user's words are only retired as a true duplicate: --into the one that stays")
+    if into:
+        same = all(into.get(field) == r.get(field) for field in ("kind", "type", "part"))
+        if into is r or into.get("retired") or not same:
+            sys.exit("--into needs a live record of the same kind, type and part")
+        if r.get("score") is not None and into.get("score") is None:
+            sys.exit(f"{r['id']} holds the score: keep that one")
+        move_links(recs, r, into)
+    r["retired"] = f"{datetime.date.today()}: {said}"
+
+
+def move_links(recs: list[Record], r: Record, into: Record) -> None:
+    """Every link from or to r now also holds for into. r notes them under moved, for restore."""
+    to_r = [
+        [x["id"], rel, into["id"]] for x in recs for rel, to in x.get("links", []) if to == r["id"] and x is not into
+    ]
+    from_r = [[into["id"], rel, to] for rel, to in r.get("links", []) if to != into["id"]]
+    by = {x["id"]: x for x in recs}
+    r["moved"] = [[i, rel, to] for i, rel, to in to_r + from_r if [rel, to] not in by[i].get("links", [])]
+    r["into"] = into["id"]
+    for i, rel, to in r["moved"]:
+        by[i].setdefault("links", []).append([rel, to])
+
+
+def restore(recs: list[Record], r: Record, said: str) -> None:
+    if not r.pop("retired", None):
+        sys.exit(f"{r['id']} is not retired")
+    by = {x["id"]: x for x in recs}
+    for i, rel, to in r.pop("moved", []):
+        if [rel, to] in by[i].get("links", []):
+            by[i]["links"].remove([rel, to])
+    r.pop("into", None)
+    r.setdefault("decided", []).append(f"{datetime.date.today()} restored: {said}")
+
+
+def line(r: Record) -> str:
     head = r.get("outcome") or r.get("status") or r.get("type") or r["source"]
-    return f"{r['id']}  [{head}] {r['tag']}  ({', '.join([r['part']] if r.get('part') else []) or 'general'}; {', '.join(r.get('cues', []))})"
+    return f"{r['id']}  [{head}] {r['tag']}  ({r.get('part') or 'general'}; {', '.join(r.get('cues', []))})"

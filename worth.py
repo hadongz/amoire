@@ -1,79 +1,124 @@
 """What a verdict felt like, and what a lesson was worth. Strength decides what gets attention. Results are shown with a lesson and counted, but they don't move it."""
+
+from __future__ import annotations
+
 import collections
 
 import settings
+from records import Record, linked
 
 
-def mark(r):
-    """The user's own score, else our reading of their reply (felt). Kept apart in the record, so a reading never passes as their number."""
+def mark(r: Record) -> float | None:
+    """The user's own score, else our reading of their reply (felt). Kept apart in the record, so a reading never
+    passes as their number.
+    """
     return r["score"] if r.get("score") is not None else r.get("felt")
 
 
-def strengths(recs):
-    """{verdict id: 0 to 1}: how good or bad it was, times how unexpected. Expected is the average of the last marks, once there are 3."""
-    past, out = [], {}
+def ended(r: Record) -> str | None:
+    """How a verdict came out: by its case, else by the user's answer or mark. None: in between."""
+    if r.get("case"):
+        return r["case"]
+    value, outcome = mark(r), r.get("outcome")
+    if outcome == "rejected" or value is not None and value <= 5:
+        return "wrong"
+    if outcome in ("approved", "liked") or value is not None and value >= 7:
+        return "right"
+    return None
+
+
+def strengths(recs: list[Record]) -> dict[str, float]:
+    """{verdict id: 0 to 1}: how good or bad it was, times how unexpected. Expected is the average of the last
+    marks, once there are 3.
+    """
+    past: list[float] = []
+    out = {}
     for r in recs:
-        if r.get("type") != "verdict" or mark(r) is None: continue
-        want = sum(past[-settings.EXPECT:]) / len(past[-settings.EXPECT:]) if len(past) >= 3 else None
-        if want is not None: out[r["id"]] = abs(mark(r) - 5) / 5 * abs(mark(r) - want) / 10
-        past.append(mark(r))
+        now = mark(r)
+        if r.get("type") != "verdict" or now is None:
+            continue
+        if len(past) >= 3:
+            last = past[-settings.EXPECT :]
+            out[r["id"]] = abs(now - 5) / 5 * abs(now - sum(last) / len(last)) / 10
+        past.append(now)
     return out
 
 
-def wrong(recs):
-    """{(verdict id, lesson id)} where the work went wrong on that very lesson. It follows from the verdict (its case, and the lesson that rests on it), not from what an agent says it followed."""
+def wrong(recs: list[Record]) -> set[tuple[str, str]]:
+    """{(verdict id, lesson id)} where the work went wrong on that very lesson. It follows from the verdict (its
+    case, and the lesson that rests on it), not from what an agent says it followed.
+    """
     bad = {r["id"] for r in recs if r.get("case") == "wrong"}
-    return {(to, r["id"]) for r in recs for rel, to in r.get("links", []) if rel == "proven_by" and to in bad}
+    return {(to, r["id"]) for r in recs for to in linked(r, "proven_by") if to in bad}
 
 
-def marks(recs):
-    """[(verdict, lesson id, link)]: the helped and misled that count, one verdict once for a lesson. Named as a help while the work went wrong on it, a lesson gets nothing:
-    the marks are the agent's own report, the verdict is the outcome, and evidence should come from the outcome (IBM, arXiv 2611.26361)."""
+def marks(recs: list[Record]) -> list[tuple[Record, str, str]]:
+    """[(verdict, lesson id, link)]: the helped and misled that count, one verdict once for a lesson. Named as a
+    help while the work went wrong on it, a lesson gets nothing: the marks are the agent's own report, the
+    verdict is the outcome, and evidence should come from the outcome (IBM, arXiv 2611.26361).
+    """
     bad = wrong(recs)
-    return [(r, to, rel) for r in recs for rel, to in {tuple(l): 0 for l in r.get("links", [])} if rel == "misled_by" or rel == "helped_by" and (r["id"], to) not in bad]
+    return [
+        (r, to, rel)
+        for r in recs
+        for rel, to in dict.fromkeys(map(tuple, r.get("links", [])))
+        if rel == "misled_by" or rel == "helped_by" and (r["id"], to) not in bad
+    ]
 
 
-def results(recs):
-    """{lesson id: (times it helped, times it misled)}. Every verdict counts, also several on one piece of work; cases() counts those once."""
-    out = collections.defaultdict(lambda: [0, 0])
-    for _, to, rel in marks(recs): out[to][rel == "misled_by"] += 1
-    return {i: tuple(n) for i, n in out.items()}
+def results(recs: list[Record]) -> dict[str, tuple[int, int]]:
+    """{lesson id: (times it helped, times it misled)}. Every verdict counts, also several on one piece of work;
+    cases() counts those once.
+    """
+    out: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])
+    for _, to, rel in marks(recs):
+        out[to][rel == "misled_by"] += 1
+    return {i: (helped, misled) for i, (helped, misled) in out.items()}
 
 
-def cases(recs):
-    """How many cases the helps are as proof: five verdicts on one film are one, not five (pseudoreplication: Hurlbert 1984, doi 10.2307/1942661)."""
+def cases(recs: list[Record]) -> int:
+    """How many cases the helps are as proof: five verdicts on one film are one, not five (pseudoreplication:
+    Hurlbert 1984, doi 10.2307/1942661).
+    """
     return len({(to, r.get("part") or r["id"]) for r, to, rel in marks(recs) if rel == "helped_by"})
 
 
-def ignored(recs):
-    """{lesson id: the verdicts that say it was not followed although the work went wrong on it}: it was shown, it was right, and nobody followed it.
-    'Did not fit' counts too: the verdict shows that it did. unused: records from before the two were told apart."""
-    bad, out = wrong(recs), {}
+def ignored(recs: list[Record]) -> dict[str, list[str]]:
+    """{lesson id: the verdicts that say it was not followed although the work went wrong on it}: it was shown, it
+    was right, and nobody followed it. 'Did not fit' counts too: the verdict shows that it did. unused: records
+    from before the two were told apart.
+    """
+    bad = wrong(recs)
+    out: dict[str, list[str]] = {}
     for r in recs:
-        for i in [i for k in ("unused", "not_followed", "did_not_fit") for i in r.get(k, [])]:
-            if (r["id"], i) in bad: out.setdefault(i, []).append(r["id"])
+        for field in ("unused", "not_followed", "did_not_fit"):
+            for i in r.get(field, []):
+                if (r["id"], i) in bad:
+                    out.setdefault(i, []).append(r["id"])
     return out
 
 
-def won(every):
+def won(every: dict[str, list[Record]]) -> dict[str, tuple[int, int]]:
     """results() over all projects ({name: records}), by project:id: a lesson can prove itself anywhere."""
-    out = collections.defaultdict(lambda: [0, 0])
+    out: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])
     for name, recs in every.items():
-        for i, n in results(recs).items():
-            for k in (0, 1): out[i if ":" in i else f"{name}:{i}"][k] += n[k]
-    return {i: tuple(n) for i, n in out.items()}
+        for i, (helped, misled) in results(recs).items():
+            total = out[i if ":" in i else f"{name}:{i}"]
+            total[0] += helped
+            total[1] += misled
+    return {i: (helped, misled) for i, (helped, misled) in out.items()}
 
 
-def taught(recs):
-    """{verdict id: the ideas, lessons and rules that rest on it}."""
-    out = collections.defaultdict(list)
-    for r in recs:
-        for rel, to in r.get("links", []):
-            if rel == "proven_by" and r["kind"] in settings.LESSONS and r["id"] not in out[to]: out[to].append(r["id"])
-    return out
-
-
-def untaught(was, now):
-    """Asks for the lesson behind a verdict that was strong and unexpected and has taught nothing yet. was, now: the live records before and after a save."""
-    s, old, t = strengths(now), strengths(was), taught(now)
-    return "\n".join(f"{r['id']} was strong and unexpected ({s[r['id']]:.2f}) but has taught nothing yet. Save the lesson behind it, linked to {r['id']}" for r in now if s.get(r["id"], 0) >= settings.STRONG > old.get(r["id"], 0) and not r.get("lesson") and not t[r["id"]])
+def untaught(was: list[Record], now: list[Record]) -> str:
+    """Asks for the lesson behind a verdict that was strong and unexpected and has taught nothing yet. was, now: the
+    live records before and after a save.
+    """
+    before, after = strengths(was), strengths(now)
+    taught = {to for r in now if r["kind"] in settings.LESSONS for to in linked(r, "proven_by")}
+    return "\n".join(
+        f"{r['id']} was strong and unexpected ({after[r['id']]:.2f}) but has taught nothing yet. Save the lesson behind it, linked to {r['id']}"
+        for r in now
+        if after.get(r["id"], 0) >= settings.STRONG > before.get(r["id"], 0)
+        and not r.get("lesson")
+        and r["id"] not in taught
+    )
