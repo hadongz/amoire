@@ -124,7 +124,7 @@ A project is recognised by the name of its git repository, so two repositories w
 
 ### The dashboard
 
-`~/.amoire-app/bin/amoire map` opens it at http://127.0.0.1:4747. It shows a 3D map of everything amoire knows, the latest memories, how the lessons did, and what agents chose before a costly step. Leave it open: a new memory appears within seconds, with a ring until you click it.
+`~/.amoire-app/bin/amoire map` opens it at http://127.0.0.1:4747. Add `--detach` to keep it running in the background after the terminal returns (it prints the pid; stop it with `kill PID`), and `--no-open` to skip opening the browser. It shows a 3D map of everything amoire knows, the latest memories, how the lessons did, and what agents chose before a costly step. Leave it open: a new memory appears within seconds, with a ring until you click it.
 
 On the map every project is a cluster. Lessons are blue circles, verdicts orange squares, facts green triangles, and a red cross is work that went wrong. General lessons, which hold in every project, are joined to the ring in the middle. Drag to turn the map and scroll to zoom. Click a memory to see what it is linked to, and press Esc to go back.
 

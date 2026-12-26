@@ -5,11 +5,14 @@ import io
 import json
 import os
 import re
+import signal
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1113,6 +1116,43 @@ class Memory(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertNotEqual(tag, a)
         self.assertIn("web:f001", body.decode())
+
+    def test_the_map_can_detach_from_the_terminal(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        code = f"import sys;sys.path.insert(0,{str(SRC)!r});import app;app.PORT={port};app.main()"
+        r = subprocess.run(
+            [sys.executable, "-c", code, "--detach", "--no-open"], capture_output=True, text=True, timeout=10
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        found = re.search(r"detached, pid (\d+)", r.stdout)
+        self.assertTrue(found, r.stdout)
+        pid = int(found.group(1))
+
+        def stop():
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+        self.addCleanup(stop)
+        deadline = time.time() + 5
+        while True:
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+                resp = c.getresponse()
+                body = resp.read()
+                c.close()
+                if resp.status == 200:
+                    break
+            except OSError:
+                pass
+            if time.time() > deadline:
+                self.fail("detached map did not answer")
+            time.sleep(0.05)
+        self.assertIn(b"<title>amoire</title>", body)
 
     def test_refused(self):
         for o, a in (

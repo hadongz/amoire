@@ -3,6 +3,7 @@
 
   python3 app.py            opens http://127.0.0.1:4747; Ctrl-C stops it
   python3 app.py --no-open  the same without opening the browser
+  python3 app.py --detach   keeps running in the background after the terminal returns
 
 It reads the graph in data/graph, the memory itself, and never writes. The page listens on this Mac only.
 Your own questions in Cypher: python3 memory.py ask "MATCH ..."
@@ -10,9 +11,11 @@ Your own questions in Cypher: python3 memory.py ask "MATCH ..."
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import http.server
 import json
+import os
 import re
 import signal
 import sys
@@ -32,7 +35,7 @@ HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self'; frame-ancestors 'none'",
 }
 Node = dict[str, Any]
 Link = tuple[str, str, str]  # from, kind, to
@@ -221,7 +224,39 @@ class Page(http.server.BaseHTTPRequestHandler):
         self.send_data(200, {"nodes": nodes, "links": links, "choices": asked, "sessions": sessions}, ETag=tag)
 
 
+def silence() -> None:
+    """Detach stdin, stdout and stderr from the terminal."""
+    devnull = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(devnull, fd)
+    if devnull > 2:
+        os.close(devnull)
+
+
+def detach() -> int | None:
+    """Fork a child in its own session. Returns the child's PID in the parent and None in the child."""
+    ready_read, ready_write = os.pipe()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    pid = os.fork()
+    if pid:
+        os.close(ready_write)
+        os.read(ready_read, 1)  # wait until the child has left the terminal's session
+        os.close(ready_read)
+        return pid
+    os.close(ready_read)
+    os.setsid()
+    silence()
+    os.write(ready_write, b"1")
+    os.close(ready_write)
+    return None
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--no-open", action="store_true", help="do not open the browser")
+    parser.add_argument("--detach", action="store_true", help="keep running in the background after the terminal returns")
+    options = parser.parse_args()
     settings.own_python()
     address = f"http://127.0.0.1:{PORT}"
     try:
@@ -229,9 +264,17 @@ def main() -> None:
     except OSError:
         sys.exit(f"Port {PORT} is taken. The map may already be open: {address}")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    print(f"Memory map: {address}   (Ctrl-C stops it)", flush=True)
-    if "--no-open" not in sys.argv:
-        webbrowser.open(address)
+    if options.detach:
+        child = detach()
+        if child is not None:
+            print(f"Memory map: {address}   (detached, pid {child}; stop with kill {child})", flush=True)
+            if not options.no_open:
+                webbrowser.open(address)
+            return
+    else:
+        print(f"Memory map: {address}   (Ctrl-C stops it)", flush=True)
+        if not options.no_open:
+            webbrowser.open(address)
     try:
         web.serve_forever()
     except KeyboardInterrupt:
