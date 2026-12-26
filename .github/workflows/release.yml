@@ -6,7 +6,7 @@ name: Release
 #
 # Every push to master runs the tests, then publishes to PyPI and creates a
 # GitHub release (tag vX.Y.Z). The version is PyPI's newest with the patch number
-# one higher. VERSION in server.py is a placeholder that only the build changes:
+# one higher. VERSION in src/amoire/server.py is a placeholder that only the build changes:
 # master takes changes by PR only, so the workflow never pushes to it, and the
 # tagged source keeps the placeholder too. For a bigger step, such as 0.1.0, set
 # VERSION to it in a PR: a number newer than PyPI's is published as it is.
@@ -59,7 +59,7 @@ jobs:
           import json, os, re, urllib.error, urllib.request
           from pathlib import Path
 
-          path = Path("server.py")
+          path = Path("src/amoire/server.py")
           text = path.read_text()
           local_text = re.search(r'^VERSION = "([^"]+)"', text, re.M).group(1)
           local = tuple(int(x) for x in local_text.split("."))

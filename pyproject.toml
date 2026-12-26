@@ -17,29 +17,38 @@ classifiers = ["Operating System :: MacOS", "Operating System :: POSIX :: Linux"
 amoire = "amoire.cli:main"
 
 [tool.hatch.version]
-path = "server.py"
+path = "src/amoire/server.py"
 
 # Only the files named here are packed, so data/ can't slip in.
 [tool.hatch.build.targets.wheel]
 bypass-selection = true
 
 [tool.hatch.build.targets.wheel.force-include]
-"cli.py" = "amoire/cli.py"
-"settings.py" = "amoire/settings.py"
-"records.py" = "amoire/records.py"
-"worth.py" = "amoire/worth.py"
-"store.py" = "amoire/store.py"
-"lookup.py" = "amoire/lookup.py"
-"report.py" = "amoire/report.py"
-"memory.py" = "amoire/memory.py"
-"tools.py" = "amoire/tools.py"
-"server.py" = "amoire/server.py"
-"skills/job.md" = "amoire/skills/job.md"
-"skills/feedback.md" = "amoire/skills/feedback.md"
-"skills/migrate.md" = "amoire/skills/migrate.md"
-"skills/repair.md" = "amoire/skills/repair.md"
-"app.py" = "amoire/app.py"
-"installer.py" = "amoire/installer.py"
-"migrate.py" = "amoire/migrate.py"
-"repair.py" = "amoire/repair.py"
-"web/index.html" = "amoire/web/index.html"
+"src/amoire/cli.py" = "amoire/cli.py"
+"src/amoire/settings.py" = "amoire/settings.py"
+"src/amoire/records.py" = "amoire/records.py"
+"src/amoire/worth.py" = "amoire/worth.py"
+"src/amoire/store.py" = "amoire/store.py"
+"src/amoire/lookup.py" = "amoire/lookup.py"
+"src/amoire/report.py" = "amoire/report.py"
+"src/amoire/memory.py" = "amoire/memory.py"
+"src/amoire/reply.py" = "amoire/reply.py"
+"src/amoire/tools.py" = "amoire/tools.py"
+"src/amoire/tools_read.py" = "amoire/tools_read.py"
+"src/amoire/tools_save.py" = "amoire/tools_save.py"
+"src/amoire/server.py" = "amoire/server.py"
+"src/amoire/skills/job.md" = "amoire/skills/job.md"
+"src/amoire/skills/feedback.md" = "amoire/skills/feedback.md"
+"src/amoire/skills/migrate.md" = "amoire/skills/migrate.md"
+"src/amoire/skills/repair.md" = "amoire/skills/repair.md"
+"src/amoire/app.py" = "amoire/app.py"
+"src/amoire/appconfig.py" = "amoire/appconfig.py"
+"src/amoire/installer.py" = "amoire/installer.py"
+"src/amoire/proposals.py" = "amoire/proposals.py"
+"src/amoire/sessions.py" = "amoire/sessions.py"
+"src/amoire/migrate.py" = "amoire/migrate.py"
+"src/amoire/repair.py" = "amoire/repair.py"
+"src/amoire/web/index.html" = "amoire/web/index.html"
+
+[tool.ruff]
+line-length = 120

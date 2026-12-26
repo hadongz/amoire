@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""amoire's memory as an MCP server on stdin/stdout, for every project and every app that can call MCP tools.
+
+  server.py                 started by any agent app in the project's folder. The app says its own name when it connects; --client NAME overrules it
+  server.py --hide-said     leaves out the user's literal words, for an app whose model is another company's
+
+The project is found by its name, see settings.project. What the apps are told: tools.py. The general steps sent along: skills/. The rules are in records.py, the graph in store.py.
+What only the user decides (rules, tidying up) is in the command: memory.py --help
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from typing import Any
+
+import settings
+import tools
+from reply import Session
+from tools_read import feedback, recall
+from tools_save import guess, remember
+
+VERSION = "0.0.0"  # a placeholder, no need to bump it: the release workflow puts the real number in the build, and pyproject.toml reads it from here
+PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+TOOLS = {"recall": recall, "feedback": feedback, "guess": guess, "remember": remember}
+NOT_JSON, NOT_A_REQUEST, NO_METHOD, NO_TOOL = -32700, -32600, -32601, -32602  # JSON-RPC 2.0
+
+
+def new_session(client: str | None, hide: bool) -> Session:
+    """What one connection knows: the app, its project, and (in shown) the lessons recall gave it that no verdict
+    has accounted for yet.
+    """
+    # another app may inherit that variable from a Claude session
+    folder = (os.environ.get("CLAUDE_PROJECT_DIR") if client == "claude-code" else None) or os.getcwd()
+    return {
+        "client": client or "unknown",
+        "named": bool(client),
+        "hide": hide,
+        "project": settings.project(folder),
+        "folder": folder,
+    }
+
+
+def failure(i: object, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": message}}
+
+
+def answer(session: Session, message: dict[str, Any]) -> dict[str, Any] | None:
+    """The reply to one message, or None for a notification."""
+    if "id" not in message:
+        return None
+    method, params = message.get("method"), message.get("params") or {}
+    if method == "initialize":
+        result = initialize(session, params)
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": tools.TOOLS}
+    elif method == "tools/call":
+        if params.get("name") not in TOOLS:
+            return failure(message["id"], NO_TOOL, f"no tool {params.get('name')}")
+        result = call(session, params)
+    else:
+        return failure(message["id"], NO_METHOD, f"unknown method {method}")
+    return {"jsonrpc": "2.0", "id": message["id"], "result": result}
+
+
+def initialize(session: Session, params: dict[str, Any]) -> dict[str, Any]:
+    app = settings.clean(str((params.get("clientInfo") or {}).get("name") or ""))
+    if app and not session.get("named", True):
+        session.update(new_session(app, session["hide"]))
+    asked = params.get("protocolVersion")
+    return {
+        "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
+        "capabilities": {"tools": {}},
+        "serverInfo": {"name": "amoire", "version": VERSION},
+        "instructions": tools.INSTRUCTIONS,
+    }
+
+
+def call(session: Session, params: dict[str, Any]) -> dict[str, Any]:
+    try:
+        text = TOOLS[params["name"]](session, params.get("arguments") or {})
+    except (Exception, SystemExit) as error:  # the agent reads what went wrong and can try again; the server goes on
+        return {"content": [{"type": "text", "text": str(error) or repr(error)}], "isError": True}
+    return {"content": [{"type": "text", "text": text}]}
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    client = args[args.index("--client") + 1] if "--client" in args else None
+    session = new_session(client, "--hide-said" in args)
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        reply: dict[str, Any] | None
+        try:
+            message = json.loads(line)
+        except ValueError:
+            reply = failure(None, NOT_JSON, "not JSON")
+        else:
+            is_request = isinstance(message, dict)
+            reply = answer(session, message) if is_request else failure(None, NOT_A_REQUEST, "not a request")
+        if reply:
+            print(json.dumps(reply, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    settings.own_python()
+    try:
+        main()
+    except (BrokenPipeError, KeyboardInterrupt):
+        os._exit(0)  # the app has closed
