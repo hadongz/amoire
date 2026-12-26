@@ -33,7 +33,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src" / "amoire"
+sys.path.insert(0, str(SRC))
 import records
 import settings
 
@@ -168,12 +169,15 @@ class Version:
         self.name = "now" if not what else Path(what).name
         self.day = ""
         self.links = set()  # links: kinds of link it doesn't know
-        if not what or (folder / "server.py").exists():
+        code = folder / "src/amoire" if (folder / "src/amoire/server.py").exists() else folder
+        if not what or (code / "server.py").exists():
             self.files = {
-                str(f.relative_to(folder)): f.read_bytes()
-                for g in ("*.py", "skills/*.md", "requirements.txt")
-                for f in sorted(folder.glob(g))
+                str(f.relative_to(code)): f.read_bytes()
+                for g in ("*.py", "skills/*.md")
+                for f in sorted(code.glob(g))
             }
+            req = folder / "requirements.txt"
+            self.files["requirements.txt"] = req.read_bytes() if req.exists() else (ROOT / "requirements.txt").read_bytes()
         else:
 
             def git(*a):
@@ -183,11 +187,11 @@ class Version:
             if tar.returncode:
                 sys.exit(f"{what} is neither a commit nor a folder with server.py")
             with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
-                self.files = {
-                    m.name: t.extractfile(m).read()
-                    for m in t
-                    if m.isfile() and re.fullmatch(r"[^/]+\.py|skills/[^/]+\.md|requirements\.txt", m.name)
-                }
+                self.files = {}
+                for m in t:
+                    name = m.name[len("src/amoire/") :] if m.name.startswith("src/amoire/") else m.name
+                    if m.isfile() and re.fullmatch(r"[^/]+\.py|skills/[^/]+\.md|requirements\.txt", name):
+                        self.files[name] = t.extractfile(m).read()
             self.name, self.day = git("log", "-1", "--format=%h %cI", what).stdout.decode().split()
         self.code = hashlib.sha256(
             b"".join(k.encode() + b"\0" + v + b"\0" for k, v in sorted(self.files.items()) if k != "app.py")

@@ -27,7 +27,8 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src" / "amoire"
+sys.path.insert(0, str(SRC))
 import records
 import settings
 import store
@@ -161,12 +162,12 @@ def start(job, side, folder):
                     "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rs), encoding="utf-8"
                 )
         r = subprocess.run(
-            [sys.executable, str(ROOT / "memory.py"), "rebuild"], env=env, capture_output=True, text=True
+            [sys.executable, str(SRC / "memory.py"), "rebuild"], env=env, capture_output=True, text=True
         )
         if r.returncode:
             sys.exit(f"{job['name']}: the memory of that time can't be built: {r.stderr[:400]}")
         servers = {
-            "amoire": {"command": sys.executable, "args": [str(ROOT / "server.py")], "env": {"AMOIRE_DATA": str(data)}}
+            "amoire": {"command": sys.executable, "args": [str(SRC / "server.py")], "env": {"AMOIRE_DATA": str(data)}}
         }
     config.write_text(json.dumps({"mcpServers": servers}))
     return work, config

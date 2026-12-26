@@ -89,7 +89,7 @@ git clone https://github.com/hadongz/amoire
 cd amoire
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-claude mcp add amoire -s user -- "$PWD/.venv/bin/python" "$PWD/server.py"
+claude mcp add amoire -s user -- "$PWD/.venv/bin/python" "$PWD/src/amoire/server.py"
 ```
 
 The memory is then in `data/` inside that folder, not in `~/.amoire`. If you move the folder, change the path in your app too.
@@ -139,7 +139,7 @@ On the map every project is a cluster. Lessons are blue circles, verdicts orange
 | `amoire ask "MATCH (l:Lesson) RETURN l.title"` | your own question to the graph, in Cypher, read only |
 | `amoire --help` | everything else: search, general ideas, rules, tidying up |
 
-`amoire` is `~/.amoire-app/bin/amoire`. From the source, use `.venv/bin/python memory.py` instead, and `app.py` for the dashboard.
+`amoire` is `~/.amoire-app/bin/amoire`. From the source, use `.venv/bin/python src/amoire/memory.py` instead, and `src/amoire/app.py` for the dashboard.
 
 ## Bring over earlier sessions
 

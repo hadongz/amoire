@@ -15,7 +15,13 @@ from typing import Any
 
 HOME = Path.home()
 HERE = Path(__file__).resolve().parent
-CHECKOUT = (HERE / "requirements.txt").exists()  # not in the installed package, whose folder an upgrade wipes
+# requirements.txt sits at the repo root, two folders up from a checkout's src/amoire; it is not in the installed package
+CHECKOUT_ROOT = next(
+    (p for p in ([HERE] + ([HERE.parents[1]] if len(HERE.parents) > 1 else [])) if (p / "requirements.txt").exists()),
+    None,
+)
+CHECKOUT = CHECKOUT_ROOT is not None
+ROOT = CHECKOUT_ROOT or HERE
 COMMAND = f"{'python3' if CHECKOUT else sys.executable} {HERE / 'memory.py'}"  # what we tell agents to type
 
 
@@ -48,7 +54,7 @@ def use_memory(folder: Path) -> None:
 
 
 # AMOIRE_DATA: another data folder, such as a temporary one for the tests
-use_memory(Path(os.environ.get("AMOIRE_DATA") or (HERE / "data" if CHECKOUT else HOME / ".amoire")).expanduser())
+use_memory(Path(os.environ.get("AMOIRE_DATA") or (ROOT / "data" if CHECKOUT else HOME / ".amoire")).expanduser())
 
 SHARED = "shared"
 # a trait: how the user tends to react to work
@@ -207,11 +213,11 @@ def own_python() -> None:
     try:
         import relate  # noqa: F401 - only asks whether it is there
     except ImportError:
-        venv = HERE / ".venv"
+        venv = ROOT / ".venv"
         python = venv / "bin/python"
         if python.exists() and Path(sys.prefix) != venv:
             os.execv(python, [str(python), *sys.argv])
         sys.exit(
-            f"The graph database is not installed. In {HERE} run:\n"
+            f"The graph database is not installed. In {ROOT} run:\n"
             "  uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt"
         )

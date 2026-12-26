@@ -63,7 +63,7 @@
   const message = $derived.by(() => {
     if (!isLoaded && status === "off") {
       const isGone = trouble.includes("etch") // "Failed to fetch" in Chrome, "NetworkError when attempting to fetch" in Firefox
-      return `The memory could not load. ${isGone ? "Start it with: amoire map (from the source: python3 app.py)" : trouble}`
+      return `The memory could not load. ${isGone ? "Start it with: amoire map (from the source: python3 src/amoire/app.py)" : trouble}`
     }
     if (!isLoaded) return "Reading the memory"
     if (!all.length) return "Nothing is saved yet. Memories appear here once a session saves one."
