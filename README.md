@@ -4,9 +4,9 @@ A stand-alone memory and reasoning app for AI agents, for any kind of project. W
 
 - **recall**: before a job, the agent gets the few lessons that fit, with what happened when they were learned, once a session the other lessons of the project (up to 30, then what is new), and a few general steps to think through before it acts.
 - **recall, at a choice**: before a step that is costly to redo, the agent says what it is about to do and what else it could do. It gets up to three of your earlier verdicts on similar choices, first those that went wrong, and must tell you what is different this time before it goes on. Your verdict then keeps what was chosen in the end, for the next choice like it. The agent has to ask by itself: no app can be made to.
-- **guess**: before it shows you work, it must do the check of each lesson it was shown and name the place in the work that shows it was followed (a quote is looked up in the file). When you have judged the work, a check that did not hold is named, so that the lesson gets a sharper one.
+- **guess**: a check, not a guess; the name is left from when it also predicted your complaints. Before the agent shows you work, it must do the check of each lesson it was shown and name the place in the work that shows it was followed (a quote is looked up in the file). When you have judged the work, a check that did not hold is named, so that the lesson gets a sharper one.
 - **feedback**: when you comment on the work, it gets the general ideas behind earlier feedback, each with a question to ask of the whole work, before it fixes anything.
-- **remember**: it saves your verdict in your exact words, a fact, a lesson or an idea, and links them to each other.
+- **remember**: it saves your verdict, a fact, a lesson or an idea, and links them to each other. The agent may word the record, but what you said goes with it in your exact words, whatever the kind.
 - **Results count**: with each verdict the agent must say which of the lessons it was shown helped, misled, fitted but were not followed, or did not fit. The next agent sees the results beside the lesson, for every model alike, whoever wrote it. They don't move a lesson up or down; one that helped can also be found through that verdict, one that misled can't. Your verdict outranks the agent's word: a lesson the work went wrong on did not help, and if it was shown but not followed, the next agent is told.
 - **A map** of everything it knows, in your browser.
 - **Local:** no account, no API key. amoire sends nothing anywhere; what `recall` returns goes to the model of the app you use.
@@ -101,7 +101,7 @@ Add `"--hide-said"` to the command if the replies should leave out your literal 
 Open a new session afterwards. Moving the folder means changing these paths.
 
 ## Use
-Just work. The agent is told to call `recall` before a job you will judge, `feedback` before it fixes what you commented on, and `remember` when you judge it. You can also say "remember that ..." or "what do you know about ...".
+Just work. The agent is told to call `recall` before a job you will judge, `guess` before it shows you the work, `feedback` before it fixes what you commented on, and `remember` when you judge it. You can also say "remember that ..." or "what do you know about ...".
 
 | | |
 |---|---|
@@ -130,7 +130,7 @@ An idea needs two cases, or your own word. A rule must say what would prove it w
 
 ## How it works
 - The memory is a graph in [Relate](https://pypi.org/project/relate-db/), in `data/graph`. No server: each save or lookup opens it for a moment. Many can read at once, writers wait for each other.
-- `recall` finds what happened before with full-text search, then follows the links to the lessons it taught, because a lesson rarely uses the words of the job. The two best past events come in full, up to ten more as titles: the agent knows its job better than a search can, so it is asked to choose, and how many it opens is counted with the next verdict (`memory.py stats`). A record that was corrected comes with the correction after it, or with its title if that is long. A past event that shares only words found all over the project is left out.
+- `recall` finds what happened before with full-text search, then follows the links to the lessons it taught, because a lesson rarely uses the words of the job. "Learned from" names only the events a lesson rests on, not those where an agent said that it helped. The two best past events come in full, up to ten more as titles: the agent knows its job better than a search can, so it is asked to choose, and how many it opens is counted with the next verdict (`memory.py stats`). A record that was corrected comes with the correction after it, or with its title if that is long. A past event that shares only words found all over the project is left out.
 - You gave no score? The agent reads your reply and saves its own reading, marked as such, never as your number.
 - How strong a moment was = how good or bad it was × how unexpected. A strong one that taught nothing yet makes amoire ask the agent for the lesson behind it. How a lesson did so far is shown with it, for the agent to weigh.
 - It tidies itself when something new is saved. If older records are close to the new one, by their rarer words or because both rest on the same record, the agent must first say whether each is replaced (no longer shown), corrected (still shown, with a pointer to what is right now) or still true. A verdict is never held up: your words are saved first, then the agent is asked about the facts they may have ended. Nothing is deleted, nothing fades just because it is old, and your own words give way only to something you said.
