@@ -46,7 +46,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["kind", "what"], "properties": {
          "kind": {"type": "string", "enum": list(KINDS), "description": "verdict: the user judged something. fact: stays true. lesson: what to do differently, and why. idea: the general truth behind at least two verdicts (links), or one the user said, with a question (ask). trait: how the user tends to react to work; kept for all projects. Only about giving feedback and deciding, never private matters such as health."},
          "what": text("One or two sentences that make sense without this conversation."),
-         "said": text("The user's exact words. Required for a verdict; never reworded."),
+         "said": text("The user's exact words, never reworded. Required for a verdict, and for any other kind if they said it; not quoted in what."),
          "title": text("At most 8 words."),
          "outcome": {"type": "string", "enum": settings.OUTCOMES, "description": "For a verdict."},
          "score": number("For a verdict: the number from 0 to 10 the user gave. Never your own."),
@@ -72,5 +72,5 @@ TOOLS = [
          "replaces": ids("Ids of older records this one makes outdated. They are no longer shown, so carry over what still holds."),
          "corrects": ids("Ids of older records that are wrong only on this point. They stay, shown with this one."),
          "still_true": ids("Ids of older records the reply asked about that hold beside this one."),
-         "links": ids("Ids of records this one rests on, such as the verdicts a lesson comes from, or the ideas a verdict shows. For a fact or lesson also a verdict of another project, as project:id.")}}},
+         "links": ids("Ids of records this one rests on, such as the verdicts a lesson or fact comes from, or the ideas a verdict shows. For a fact or lesson also a verdict of another project, as project:id.")}}},
 ]

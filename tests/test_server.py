@@ -257,6 +257,11 @@ class Memory(unittest.TestCase):
         server.remember(self.cc("one-app"), {"kind": "lesson", "check": "Seen?", "what": "w", "general": "Look at the first draft", "when": "showing a sketch early"}); long = " ".join(f"w{i}" for i in range(16)); found = lambda q: [r["id"] for _, r in lookup.elsewhere("b", q, store.load_all())]
         self.assertEqual((found("first look"), found(f"first look {long}"), found(f"first look draft {long}")), (["l001"], [], ["l001"])); self.assertEqual(found(f"first look draft sketch {long} {long.replace('w', 'v')} {long.replace('w', 'u')}"), ["l001"])
 
+    def test_a_verdict_a_lesson_helped_did_not_teach_it(self):
+        c = self.cc("a"); V = {"kind": "verdict", "gist": "g", "part": "v", "said": "s", "score": 8}; server.remember(c, {**V, "what": "Gravel path too narrow"})
+        server.remember(c, {"kind": "lesson", "check": "Seen?", "what": "Measure first", "only_here": "w", "links": ["e001"]}); server.remember(c, {**V, "what": "Gravel terrace fine", "helped": ["l001"]})
+        t = server.recall(self.cc("a"), {"about": "gravel"}); self.assertIn("learned from: e001\n", t); self.assertIn("e002 verdict", t)
+
     def test_what_every_session_loads_does_not_grow_unnoticed(self):
         """It tripled in two days, a sentence at a time. Raise the number only with a measured reason (tests/bench.py), or shorten something."""
         o = {"client": "x", "hide": False, "project": "a"}; ask = lambda m: server.answer(o, {"id": 1, "method": m})["result"]

@@ -58,9 +58,11 @@ def pick(name, rs, about, raw=None):
     if not re.search(r"\w", about):
         new = rs[::-1]; return [r for r in new if r["kind"] in settings.LESSONS][:MAX_LESSONS], [r for r in new if r["kind"] not in settings.LESSONS][:MAX_EVENTS], {}
     hits = lookup.search(name, about, ids); events, direct = [h for h in hits if h["group"] != "lesson"], [h for h in hits if h["group"] == "lesson"]
-    votes, why = {}, {}
+    votes, why = {}, {}; rests = lambda a, b: any(to == b and rel not in ("helped_by", "misled_by") for rel, to in ids[a].get("links") or [])
     for place, e in enumerate(events[:LOOK]):
-        for i in sorted(e["near"]): votes[i] = votes.get(i, 0) + 1 / (place + 2); why.setdefault(i, []).append(e["id"])
+        for i in sorted(e["near"]):
+            votes[i] = votes.get(i, 0) + 1 / (place + 2)
+            if rests(i, e["id"]) or rests(e["id"], i): why.setdefault(i, []).append(e["id"])  # a verdict that only names it as a help did not teach it: that made 44 of 204 sources false (measured, 32 real searches)
     for place, h in enumerate(direct[:MAX_LESSONS]): votes[h["id"]] = votes.get(h["id"], 0) + .15 / (place + 1)
     strong = worth.strengths(raw or rs); rank = lambda i: (votes[i], max((strong.get(to, 0) for _, to in ids[i].get("links") or []), default=0))
     return [ids[i] for i in sorted(votes, key=rank, reverse=True)[:MAX_LESSONS]], [ids[e["id"]] for e in events[:MAX_FULL + MAX_TITLES] if not e["weak"]], why
