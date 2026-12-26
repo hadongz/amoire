@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import datetime
-import json
-import os
 import re
 import time
 from argparse import Namespace
 from typing import Any
 
+import choicelog
 import lookup
 import records
 import report
@@ -55,7 +53,9 @@ CHOICE = """Before you go on, write to the user in two or three lines, so that t
 1. Which case is most like this choice? If none is, say why.
 2. What is different this time? Name something they can check. A rule may bend for a reason, not for hope.
 3. So what do you choose? If a case like it went wrong and nothing is different, take the other way, or show them the smallest version they can judge before you do the rest."""
-CHOSE = " When they have judged the work, give remember what you chose in the end, under chose."
+ABOUT_LEFT = "\n\nabout was not looked up beside the choice: this session has the lessons already. For more, call recall with about alone."
+CHOSE = " When they have judged the work, give remember what you chose in the end, under chose{0}."
+WAITING = "\nChoices the user has not judged yet. If they judge that work, give remember its id under choice, and under chose what was done in the end:\n"
 
 
 def visible(name: str) -> list[Record]:
@@ -65,30 +65,6 @@ def visible(name: str) -> list[Record]:
 def is_due(session: Session, what: str) -> bool:
     """Whether this was not sent yet in this session, or too long ago."""
     return time.monotonic() - session.get(what, -STEPS_AGAIN) >= STEPS_AGAIN
-
-
-def noted(session: Session, what: str, **more: Any) -> None:
-    """One line in the log of choices, so that the user can see whether agents ask at all. It must never stand in
-    the way of a reply.
-    """
-    if not session["project"]:
-        return
-    session.setdefault("log", os.urandom(6).hex())
-    entry = {
-        "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-        "session": session["log"],
-        "project": session["project"],
-        "client": session["client"],
-        "what": what,
-        **more,
-    }
-    path = settings.choices()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as log:
-            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except OSError:
-        pass  # the reply matters more than the log
 
 
 # ---- finding what fits a job ----
@@ -161,14 +137,43 @@ def recall(session: Session, args: dict[str, Any]) -> str:
     raw = every.get(name or "", []) if name != SHARED else []
     quotes = quoted(session, every)
     if "log" not in session:
-        noted(session, "session")
+        choicelog.noted(session, "session")
     if args.get("choosing") or args.get("instead"):
-        return choice(session, args, name, records.shown(raw), quotes)
+        if here and is_due(session, "taught"):
+            return lessons_and_choice(session, args, name, every, raw, quotes)
+        out = choice(session, args, name, records.shown(raw), quotes)
+        return out + (ABOUT_LEFT if words else "")
     if args.get("full"):
-        return full(name, args, quotes, every) + ("\n\n" + SKILLS["job"] if here else "")
+        out = full(name, args, quotes, every)
+        if not here:
+            return out
+        session["taught"] = time.monotonic()
+        return "\n\n".join([out, *first_waiting(session, quotes), SKILLS["job"]])
     if words and all(ID.fullmatch(word) for word in words):
         return opened(name, words, every, quotes, session if here else {})
-    return for_job(session, name, about, bool(words), every, raw, quotes, asks_for=args.get("project"))
+    out = for_job(session, name, about, bool(words), every, raw, quotes, asks_for=args.get("project"))
+    return "\n".join([out, *(first_waiting(session, quotes) if here else [])])
+
+
+def lessons_and_choice(
+    session: Session,
+    args: dict[str, Any],
+    name: str | None,
+    every: dict[str, list[Record]],
+    raw: list[Record],
+    quotes: Quotes,
+) -> str:
+    """A session that starts with a choice gets the lessons too. In 15 of 80 invented jobs it got the choice alone, and
+    broke 84 to 88% of the lessons that fitted, the others 10 to 11% (measured, tests/follow.py house).
+    """
+    about = str(args.get("about") or args.get("choosing") or args.get("instead"))
+    out = for_job(session, name, about, bool(re.search(r"\w", about)), every, raw, quotes, asks_for=None)
+    left = first_waiting(session, quotes)  # before this choice is among them
+    try:
+        asked = choice(session, args, name, records.shown(raw), quotes)
+    except ValueError as incomplete:  # the lessons are of use all the same
+        asked = f"The choice was not looked up: {incomplete}"
+    return "\n\n".join([out, *left, asked])
 
 
 def for_job(
@@ -183,6 +188,8 @@ def for_job(
 ) -> str:
     """What fits the job best, then the other lessons, what all projects share and what others learned."""
     here = name == session["project"]
+    if here:
+        session["taught"] = time.monotonic()
     mine, shared = records.shown(raw), records.shown(every.get(SHARED, []))
     won = worth.won(every)
     lessons, events, taught_by = pick(name, mine, about, raw)
@@ -285,7 +292,7 @@ def other_lessons(session: Session, mine: list[Record], lessons: list[Record], q
 
 
 def next_steps(session: Session, given: list[str], titles: list[Record]) -> list[str]:
-    """What to do with the reply. Notes in the session which lessons and titles it gave, for guess and remember to
+    """What to do with the reply. Notes in the session which lessons and titles it gave, for remember to
     ask about.
     """
     session.setdefault("shown", {}).update(dict.fromkeys(given))
@@ -302,7 +309,7 @@ def next_steps(session: Session, given: list[str], titles: list[Record]) -> list
     else:
         out.append("\n" + STEPS)
     if given:
-        out.append(f"guess and, once the user has judged, remember ask what became of each lesson: {', '.join(given)}")
+        out.append(f"once the user has judged, remember asks what became of each lesson: {', '.join(given)}")
     return out
 
 
@@ -377,15 +384,19 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
     warnings = wrong[:MAX_WARNINGS]
     best = (warnings + right[: MAX_CHOICE - len(warnings)] + wrong[MAX_WARNINGS:])[:MAX_CHOICE]
     if name == session["project"]:
-        session["choices"] = session.get("choices", 0) + 1
-        noted(session, "choice", choosing=choosing, instead=instead, shown=[r["id"] for r in best])
+        choicelog.noted(session, "choice", choosing=choosing, instead=instead, shown=[r["id"] for r in best])
+        i = next((x["id"] for x in choicelog.read()[0][::-1] if x["session"] == session["log"]), "")
+        session.setdefault("choices", []).append(i)
+        chose = CHOSE.format(f", and choice: {i}" if i else "")
+    else:
+        chose = CHOSE.format("")
     if not best:
         return (
             "No verdict here on a similar choice. That means nothing is known, not that it is safe: if it is costly to redo, let the "
-            "user judge the smallest version of it first." + CHOSE
+            "user judge the smallest version of it first." + chose
         )
     head = "How the closest earlier choices of this project ended. Words found them, so compare the kind of choice, not the object:"
-    return "\n".join([head, *(past_choice(r, quotes) for r in best)]) + "\n\n" + CHOICE + CHOSE
+    return "\n".join([head, *(past_choice(r, quotes) for r in best)]) + "\n\n" + CHOICE + chose
 
 
 def past_choice(r: Record, quotes: Quotes) -> str:
@@ -444,4 +455,18 @@ def feedback(session: Session, args: dict[str, Any]) -> str:
     if traits:
         out.append("\nHow this user tends to react. Use it to read what they said; their words now come first:")
         out += [show(r, quotes) for r in traits]
-    return "\n".join([*out, "", SKILLS["feedback"]])
+    return "\n".join([*out, *waiting(session, quotes), "", SKILLS["feedback"]])
+
+
+def first_waiting(session: Session, quotes: Quotes) -> list[str]:
+    """The same with the first reply of a session only, for not every verdict comes through feedback."""
+    if "waited" in session:
+        return []
+    session["waited"] = True
+    return waiting(session, quotes)
+
+
+def waiting(session: Session, quotes: Quotes) -> list[str]:
+    """The choices a verdict may be about, also those of earlier sessions: the one who asked is often gone by then."""
+    left = choicelog.still_open(session["project"])
+    return [WAITING + "\n".join(choicelog.line(x, quotes) for x in left)] if left else []

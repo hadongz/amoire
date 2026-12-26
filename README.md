@@ -109,12 +109,11 @@ Uninstall puts back what setup changed, from the record setup keeps in `~/.amoir
 
 ## Use
 
-Just work. The agent is told when to call the four tools:
+Just work. The agent is told when to call the three tools:
 
 | Tool | When | What happens |
 |---|---|---|
 | `recall` | before a job you will judge | it gets the lessons, past verdicts and facts that fit, and a few steps to think through. Asked about a costly step, it gets up to three of your verdicts on similar choices, those that went wrong first |
-| `guess` | before it shows you the work | it does the check of each lesson and names the place that shows it. The name is left from when it also predicted your complaints |
 | `feedback` | when you comment, before it fixes anything | it gets the general ideas behind your earlier feedback, each with a question to ask of the whole work |
 | `remember` | when you judge the work | it saves your verdict, a fact, a lesson or an idea. The agent may word the record, but your exact words are kept with it |
 
@@ -164,11 +163,11 @@ amoire has no model of its own. The agent does the thinking; amoire gives it the
 
 **Finding.** `recall` searches your past verdicts, then follows their links to the lessons they taught, because a lesson rarely uses the words of the job. The two best past events come in full and up to ten more as titles, for the agent to open. Once a session it also gets the project's other lessons, up to 30.
 
-**Following.** Reading a lesson is not following it; papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, a yes/no question about the finished work. `guess` is refused until the agent says for each lesson where the work shows it, or why it was not applied. A quote is looked up in the file. That proves the place exists, not that the lesson was followed well.
+**Following.** Reading a lesson is not following it; papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, a yes/no question about the finished work. The agent is told to answer it before it shows you the work, and after your verdict it has to say what became of each lesson: it helped, misled, was not followed or did not fit. amoire can't tell whether a check was really done. A tool that had agents report their checks first was removed: they nearly always reported success, and invented jobs went as well without it.
 
 **Judging.** Your verdict outranks the agent's word: a lesson the work went wrong on did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down.
 
-**Tidying.** When a new record is close to an older one, the agent has to say whether the older one is replaced, corrected or still true. A replaced record is no longer shown, but nothing is deleted and nothing fades because it is old. Your own words give way only to something you said. An idea needs two cases or your word, and only you approve or reject a rule.
+**Tidying.** When a new record is close to an older one, the agent has to say whether the older one is replaced, corrected or still true. Until then the new record waits as a draft in that session, and the reply says it is not saved yet. A replaced record is no longer shown, but nothing is deleted and nothing fades because it is old. Your own words give way only to something you said. An idea needs two cases or your word, and only you approve or reject a rule.
 
 **Between projects.** Projects stay apart, except for lessons and ideas marked as general, which are written without the project's words. Another project sees at most two of those per `recall`, and only when they fit the job. How you tend to react to work is kept for all projects.
 

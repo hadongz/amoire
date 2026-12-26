@@ -59,7 +59,7 @@ use_memory(Path(os.environ.get("AMOIRE_DATA") or (ROOT / "data" if CHECKOUT else
 SHARED = "shared"
 # a trait: how the user tends to react to work
 KINDS = {"idea": "i", "event": "e", "fact": "f", "rule": "r", "lesson": "l", "trait": "t"}
-TYPES = ["verdict", "fault", "review", "test", "score"]  # and "prediction", written only by guess
+TYPES = ["verdict", "fault", "review", "test", "score"]  # and "prediction", which only older records have
 LESSONS = {"idea", "lesson", "rule"}  # what to do differently; every other kind is something that happened or is true
 SOURCES = ["user", "limit", "paper", "measured", "ours", "guess"]
 OUTCOMES = ["approved", "liked", "rejected", "open", "edited"]
@@ -78,7 +78,11 @@ RELS = {
 }
 EVIDENCE = {"proven_by", "about"}  # what a fact or lesson rests on; it may be a verdict of another project
 FAR = re.compile(r"[\w.-]+:[eifrl]\d+")  # a record of another project, as project:id
-PROOF = ("applied", "not applied", "does not fit")  # what became of a lesson recall showed, before the work is shown
+PROOF = (
+    "applied",
+    "not applied",
+    "does not fit",
+)  # in older records: what an agent said of each lesson before it showed the work
 
 # What a refused save answers. The fields are named by the caller: the tools and the command call them differently.
 NO_MARK = (
@@ -90,12 +94,6 @@ NAMED = (
     "a verdict needs {0}: what failed or worked, without naming the part or the object, so that the case is recognised "
     "in other work (if they gave no reason, say that); and {1}: the piece of work it is about"
 )
-PROVE = (
-    "not saved: {0}. Reading a lesson is not following it. Give under lessons, for each one recall showed: now, one of "
-    + ", ".join(PROOF)
-    + ", and where: for applied the place in the work that shows it, found by looking there now (with file and quote if "
-    "the work is in files); for the others why"
-)
 CHECK = (
     "not saved: a lesson needs {0}, one yes/no question about the finished work that shows whether it was followed, "
     'such as "Does every chart name its source?"'
@@ -104,6 +102,14 @@ SETTLE = (
     "not saved: these older records are close to this one. Put each under {0} (outdated; carry over what still holds, "
     "for it is no longer shown), {1} (wrong only on this point; it stays, with a note) or {2} (both hold):"
 )
+# what remember answers instead of an error: of 154 saves 45 were refused, 34 of them only for this question, and each
+# took the whole record again (measured on the logs of 2026-12-24 to 26)
+KEPT = (
+    "NOT SAVED YET, one question first. The record is kept as draft {0}, in this session only. Answer with remember: "
+    "kind, draft: {0} and the ids asked for; send another field again only if it must change.\n"
+)
+UNSAVED = "Still NOT SAVED: draft {0} ({1}). Answer with remember: kind, draft: {0} and the ids asked for."
+WHICH = "Which of these choices did the user judge here? Give their ids under choice, or choice: none if it was none of them:"
 ENDED = (
     "Does this verdict end what these older facts say? If so, save how it is now, with {0} or {1}. "
     "If they still hold, leave them:"
@@ -116,8 +122,6 @@ REACH = (
 
 # ---- limits, each with where it comes from ----
 
-# guess: letters a quote from the work needs at least, or it would be found in any file
-QUOTE = 8
 # guess: a lesson from another project shows only when at least this many words of the job match it, not counting FILLER
 MIN_WORDS = 2
 # and this share of the job's words: the more words a job has, the more easily two of them match by accident.

@@ -1,30 +1,29 @@
-"""The tools that save something: guess and remember. A refusal is a ValueError whose text tells the agent what to send instead."""
+"""The tool that saves something: remember. A refusal is a ValueError whose text tells the agent what to send instead."""
 
 from __future__ import annotations
 
 import copy
 import datetime
-import os
+import re
 from collections.abc import Callable, Iterable
-from pathlib import Path
 from typing import Any
 
+import choicelog
 import lookup
 import records
-import report
 import settings
 import store
 import tools
 import worth
 from records import Record
-from reply import OUTSIDE, Session, muted, printed, quoted, show
+from reply import OUTSIDE, Session, printed, quoted, show
 from settings import SHARED
-from tools_read import ID, noted
+from tools_read import ID
 
 MARKS = ("helped", "misled", "not_followed", "did_not_fit")  # where a verdict puts the lessons recall showed
 OLDER = ("replaces", "corrects", "still_true")  # what a new record does to older ones
 REACH = ("general", "when", "only_here")
-ONLY_VERDICT = ("score", "felt", *MARKS, "case", "gist", "guess")
+ONLY_VERDICT = ("score", "felt", *MARKS, "case", "gist")
 
 
 def text(args: dict[str, Any], field: str) -> str:
@@ -57,81 +56,78 @@ def check_ids(name: str, ids: list[str]) -> None:
             raise ValueError(f"no record {i}")
 
 
-# ---- guess ----
-
-
-def guess(session: Session, args: dict[str, Any]) -> str:
-    name = session["project"]
-    if not name:
-        raise ValueError(OUTSIDE)
-    lessons = lesson_checks(session, name, args.get("lessons"))
-    if not lessons:
-        return "Nothing to save: recall showed no lesson in this session. If you haven't asked it about this job, do that first."
-    areas = split(args.get("area"))
-    i = saved(name, lambda recs: records.seal(recs, args.get("part"), args.get("of"), areas, lessons))
-    out = f"{i} is saved."
-    left = "; ".join(f"{lesson['id']}: {lesson['where']}" for lesson in lessons if lesson["now"] == "not applied")
-    if left:
-        out += f" With the work, tell the user which lessons fit but were not applied, and why: {left}."
-    return out + f" When they have judged this part, give remember guess: {i}"
-
-
-def lesson_checks(session: Session, name: str, lessons: object) -> list[dict[str, str]]:
-    """What became of each lesson recall showed, before the user sees the work. Agents repeat a rule and then break
-    it (arXiv 2606.13174), so this wants the place that shows it.
-    """
-    out = []
-    for lesson in lessons if isinstance(lessons, list) else []:
-        lesson = lesson if isinstance(lesson, dict) else {}
-        check = {field: text(lesson, field) for field in ("id", "now", "where", "file", "quote")}
-        i = check["id"] = check["id"].removeprefix(f"{name}:")
-        if check["now"] not in settings.PROOF or not check["where"]:
-            raise ValueError(settings.PROVE.format(f"{i or 'a lesson'} has no now or no where"))
-        if check["quote"] and not check["file"]:
-            raise ValueError(f"not saved: {i} has a quote but no file to find it in")
-        if check["file"]:
-            check_quote(Path(session.get("folder") or os.getcwd()), i, check["file"], check["quote"])
-        out.append({field: value for field, value in check.items() if value})
-    ids = [check["id"] for check in out]
-    check_ids(name, ids)
-    left = [i for i in session.get("shown", {}) if i not in ids]
-    if left:
-        raise ValueError(settings.PROVE.format(f"recall showed lessons this leaves out: {', '.join(left)}"))
-    return out
-
-
-def check_quote(folder: Path, i: str, file: str, quote: str) -> None:
-    """Raises unless the file is in the work's folder and holds the quote. That is no proof that the lesson was
-    followed well, only that the place was not made up.
-    """
-    base = folder.expanduser().resolve()
-    path = (base / Path(file).expanduser()).resolve()
-    if base not in path.parents:
-        raise ValueError(f"not saved: {i} names {file}, which is outside the work's folder. The file must be in {base}")
-    if not path.is_file():
-        raise ValueError(f"not saved: {i} names {file}, and there is no such file. Look at the work again")
-    if not quote:
-        return
-    quote = " ".join(quote.split())
-    work = " ".join(path.read_text(encoding="utf-8", errors="ignore").split())
-    if len(quote) < settings.QUOTE or quote not in work:
-        raise ValueError(
-            f"not saved: the quote for {i} is not in {file}, or shorter than {settings.QUOTE} letters. "
-            "Copy it from the work as it is now"
-        )
-
-
 # ---- remember ----
 
 
 def remember(session: Session, args: dict[str, Any]) -> str:
+    """Saves the record, or keeps it as a draft while a question about older records is open."""
+    drafts = session.setdefault("drafts", {})
+    i = text(args, "draft")
+    if i:
+        args = completed(drafts, i, args)
+    try:
+        out = save_record(session, args)
+    except lookup.Unsettled as question:
+        if not i:
+            session["kept"] = session.get("kept", 0) + 1
+            i = f"d{session['kept']}"
+        drafts[i] = args
+        return settings.KEPT.format(i) + str(question).removeprefix("not saved: ")
+    for old in [old for old, draft in drafts.items() if old == i or is_same(draft, args)]:
+        del drafts[old]
+    return out
+
+
+def completed(drafts: dict[str, dict[str, Any]], i: str, args: dict[str, Any]) -> dict[str, Any]:
+    """The draft with the answer in it. A field sent again takes the place of the one kept, and an older record goes
+    where the last answer puts it.
+    """
+    if i not in drafts:
+        raise ValueError(f"not saved: no draft {i} in this session. Send the whole record, without draft")
+    sent = {
+        field: value for field, value in args.items() if field not in ("draft", "kind") and value not in (None, [], "")
+    }
+    named = {older for field in OLDER for older in older_ids(sent, field)}
+    older = {
+        field: [x for x in older_ids(drafts[i], field) if x not in named] + older_ids(sent, field) for field in OLDER
+    }
+    return {**drafts[i], **sent, **older}
+
+
+def older_ids(args: dict[str, Any], field: str) -> list[str]:
+    value = args.get(field) or []
+    return [value] if isinstance(value, str) else list(value)
+
+
+def is_same(draft: dict[str, Any], args: dict[str, Any]) -> bool:
+    """Whether an agent sent a draft again whole, instead of answering about it."""
+    return draft.get("kind") == args.get("kind") and any(
+        text(draft, field) and text(draft, field) == text(args, field) for field in ("title", "what")
+    )
+
+
+def unsaved(session: Session, before: set[str]) -> str:
+    """A line about the drafts an agent went past, once for each: a record it believes saved would be lost. before:
+    the drafts there were before this call.
+    """
+    told = session.setdefault("told", set())
+    left = [(i, draft) for i, draft in session.get("drafts", {}).items() if i in before and i not in told]
+    told.update(i for i, _ in left)
+    return "".join(
+        "\n\n" + settings.UNSAVED.format(i, " ".join(str(draft.get("title") or draft.get("what")).split()[:8]))
+        for i, draft in left
+    )
+
+
+def save_record(session: Session, args: dict[str, Any]) -> str:
     kind = str(args.get("kind"))
     name = SHARED if args.get("shared") is True or kind == "trait" else session["project"]
     here = name == session["project"]
     is_verdict = kind == "verdict"
     check_fields(args, kind)
     asked = is_verdict and here and session.get("choices")
-    other_work = text(args, "chose").lower().strip(".") == "none"  # a verdict on something else than the choice
+    # a verdict on something else than the choice; agents add why: "none, this only checked the notes"
+    other_work = bool(re.match(r"none\s*($|[^\w\s])", text(args, "chose"), re.IGNORECASE))
     if asked and not text(args, "chose"):
         raise ValueError(
             "not saved: you asked recall about a choice in this session. Give chose: what you did in the end, instead of what, and why, "
@@ -167,6 +163,7 @@ def remember(session: Session, args: dict[str, Any]) -> str:
         check_accounted(session if here else {}, name, marks)
         if here and session.get("titles"):
             r |= {"titles": len(session["titles"]), "opened": len(session.get("opened", ()))}
+    chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here else []
     if not is_verdict or any(older.values()):
         every = store.load_all()
         quotes = quoted(session, every)
@@ -174,47 +171,61 @@ def remember(session: Session, args: dict[str, Any]) -> str:
 
     was: list[Record] = []
     taught: list[str] = []
-    sealed = args.get("guess") or None
 
     def save(recs: list[Record]) -> None:
         was.extend(copy.deepcopy(records.live(recs)))
         taught.extend(add(recs, name, r, links, marks, older["replaces"]))
-        if sealed:
-            records.unseal(recs, sealed, [r["id"]])
 
     saved(name, save)
     if here:
-        close_session(session, r, choice_judged=bool(asked) and not other_work, keep_choices=other_work)
+        close_session(session, r, chosen)
     now = records.live(store.load(name))
     out = saved_line(r, name, older, taught, now)
     if is_verdict:
-        out += judged(session, r, sealed, marks, taught, now)
+        out += judged(session, r, marks, taught, now)
     untaught = worth.untaught(was, now)
     return out + ("\n" + untaught if untaught else "")
 
 
-def close_session(session: Session, r: Record, choice_judged: bool, keep_choices: bool) -> None:
+def judged_choices(session: Session, args: dict[str, Any], named: list[str], r: Record) -> list[str]:
+    """The ids of the choices this verdict judges. Only the agent can tell: a verdict saved right after the next choice was
+    asked about went to both, and one saved after a restart to none.
+    """
+    if named == ["none"] or not r["chose"]:
+        if named and named != ["none"]:
+            raise ValueError("not saved: choice needs chose: what was done in the end, instead of what, and why")
+        return []
+    known = [choice["id"] for choice in choicelog.read()[0] if choice["project"] == session["project"]]
+    unknown = [i for i in named if i not in known]
+    if unknown:
+        raise ValueError(f"not saved: no choice {', '.join(unknown)} in this project")
+    own = session.get("choices") or []
+    if named or len(own) == 1:
+        return named or [i for i in own if i]
+    left = choicelog.still_open(session["project"])
+    if not left:
+        return []
+    quotes = quoted(session, store.load_all())
+    raise lookup.Unsettled("\n".join([settings.WHICH, *(choicelog.line(x, quotes) for x in left)]))
+
+
+def close_session(session: Session, r: Record, chosen: list[str]) -> None:
     """What this session knows changes with a save in its own project."""
-    if choice_judged:
-        noted(session, "judged", verdict=r["id"])
+    if chosen:
+        choicelog.noted(session, "judged", verdict=r["id"], choices=chosen)
+    if r["chose"]:
+        session["choices"] = [i for i in session.get("choices") or [] if i and i not in chosen]
     if r["type"] == "verdict":  # accounted for: the next verdict starts anew
-        for key in ("shown", "titles", "opened", *(() if keep_choices else ("choices",))):
+        for key in ("shown", "titles", "opened"):
             session.pop(key, None)
     if "sent" in session:
         session["sent"][r["id"]] = r["what"]  # this session knows it already
 
 
-def judged(
-    session: Session, r: Record, sealed: str | None, marks: dict[str, list[str]], taught: list[str], now: list[Record]
-) -> str:
-    """What a verdict brings up: where the check before showing did not hold, what went wrong, and records it may
-    end.
-    """
+def judged(session: Session, r: Record, marks: dict[str, list[str]], taught: list[str], now: list[Record]) -> str:
+    """What a verdict brings up: what went wrong, and records it may end."""
     quotes = quoted(session, store.load_all())
     out = ""
-    if sealed:
-        opened = next(x for x in now if x["id"] == sealed)
-        out += ("\n" + printed(quotes, report.reveal, opened, muted(now, quotes))).rstrip()
     if r["case"] == "wrong":
         out += went_wrong(marks, taught)
     outdated = lookup.ended(r, records.shown(now))
@@ -232,7 +243,7 @@ def check_fields(args: dict[str, Any], kind: str) -> None:
         raise ValueError("what is empty")
     if kind != "verdict":
         if given(args, *ONLY_VERDICT):
-            raise ValueError(f"score, felt, {', '.join(MARKS)}, case, gist and guess belong to a verdict")
+            raise ValueError(f"score, felt, {', '.join(MARKS)}, case and gist belong to a verdict")
         if given(args, "chose"):
             raise ValueError("chose belongs to a verdict")
         return
