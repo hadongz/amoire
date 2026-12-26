@@ -24,7 +24,7 @@ const oneFile = () => ({
 export default defineConfig({
   plugins: [svelte(), oneFile()],
   build: {
-    outDir: "../web",
+    outDir: "../src/amoire/web",
     emptyOutDir: false,
     modulePreload: false,
     assetsInlineLimit: 1e6,

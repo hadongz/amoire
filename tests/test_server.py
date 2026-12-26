@@ -5,17 +5,21 @@ import io
 import json
 import os
 import re
+import signal
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src" / "amoire"
+sys.path.insert(0, str(SRC))
 SAFE = tempfile.TemporaryDirectory()
 os.environ["AMOIRE_DATA"] = SAFE.name
 [
@@ -106,7 +110,7 @@ class Memory(unittest.TestCase):
 
     def test_nothing_here_reaches_the_real_memory(self):
         real = [ROOT / "data", Path.home() / ".amoire"]
-        code = f"import sys;sys.path.insert(0,{str(ROOT)!r});import settings;print(settings.STORE, settings.DATA, settings.BACKUP, sep='\\n')"
+        code = f"import sys;sys.path.insert(0,{str(SRC)!r});import settings;print(settings.STORE, settings.DATA, settings.BACKUP, sep='\\n')"
         here = [settings.STORE, settings.DATA, settings.BACKUP, *settings.MIRROR.values()]
         there = [
             Path(p) for p in subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.split()
@@ -120,7 +124,7 @@ class Memory(unittest.TestCase):
 
         def run(*a):
             return subprocess.run(
-                ["/usr/bin/python3", str(ROOT / "memory.py"), "--project", "a", *a], capture_output=True, text=True
+                ["/usr/bin/python3", str(SRC / "memory.py"), "--project", "a", *a], capture_output=True, text=True
             )
 
         r = run("add", "fact", "--tag", "t", "--what", "x", "--source", "ours")
@@ -132,9 +136,9 @@ class Memory(unittest.TestCase):
     def test_every_file_is_packed(self):
         """The pip package holds only the files named in pyproject.toml. A forgotten one breaks nothing here, only there."""
         packed = (ROOT / "pyproject.toml").read_text()
-        for f in [*ROOT.glob("*.py"), *ROOT.glob("skills/*"), *ROOT.glob("web/*")]:
-            n = f.relative_to(ROOT)
-            self.assertIn(f'"{n}" = "amoire/{n}"', packed)
+        for f in [*SRC.glob("*.py"), *SRC.glob("skills/*"), *SRC.glob("web/*")]:
+            n = f.relative_to(SRC)
+            self.assertIn(f'"src/amoire/{n}" = "amoire/{n}"', packed)
 
     def test_both_apps_share_and_projects_do_not(self):
         server.remember(
@@ -1113,6 +1117,43 @@ class Memory(unittest.TestCase):
         self.assertNotEqual(tag, a)
         self.assertIn("web:f001", body.decode())
 
+    def test_the_map_can_detach_from_the_terminal(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        code = f"import sys;sys.path.insert(0,{str(SRC)!r});import app;app.PORT={port};app.main()"
+        r = subprocess.run(
+            [sys.executable, "-c", code, "--detach", "--no-open"], capture_output=True, text=True, timeout=10
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        found = re.search(r"detached, pid (\d+)", r.stdout)
+        self.assertTrue(found, r.stdout)
+        pid = int(found.group(1))
+
+        def stop():
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+        self.addCleanup(stop)
+        deadline = time.time() + 5
+        while True:
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+                resp = c.getresponse()
+                body = resp.read()
+                c.close()
+                if resp.status == 200:
+                    break
+            except OSError:
+                pass
+            if time.time() > deadline:
+                self.fail("detached map did not answer")
+            time.sleep(0.05)
+        self.assertIn(b"<title>amoire</title>", body)
+
     def test_refused(self):
         for o, a in (
             (self.cc("a"), {"kind": "verdict", "gist": "g", "part": "v", "felt": 5, "felt_why": "w", "what": "x"}),
@@ -1378,7 +1419,7 @@ class Memory(unittest.TestCase):
         d = Path(self.d.name) / "garden"
         d.mkdir()
         p = subprocess.Popen(
-            ["/usr/bin/python3", str(ROOT / "server.py")],
+            ["/usr/bin/python3", str(SRC / "server.py")],
             cwd=d,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -1593,7 +1634,7 @@ class Memory(unittest.TestCase):
         self.assertEqual(store.load("a"), kept)
 
     def test_skills_are_general(self):
-        for f in ROOT.glob("skills/*.md"):
+        for f in SRC.glob("skills/*.md"):
             t = f.read_text()
             self.assertNotRegex(t, r"\b[eifrlt]\d{3}\b")
             self.assertLess(len(t.split()), {"migrate": 600, "repair": 420}.get(f.stem, 200))
@@ -1656,7 +1697,7 @@ class Memory(unittest.TestCase):
             {"id": 4, "method": "tools/call", "params": {"name": "remember", "arguments": {"kind": "no", "what": "x"}}},
         ]
         p = subprocess.run(
-            ["/usr/bin/python3", str(ROOT / "server.py"), "--client", "opencode"],
+            ["/usr/bin/python3", str(SRC / "server.py"), "--client", "opencode"],
             input="\n".join(json.dumps({"jsonrpc": "2.0", **m}) for m in msgs) + "\nnot json\n",
             capture_output=True,
             text=True,
@@ -2195,7 +2236,7 @@ class Memory(unittest.TestCase):
 
     def test_two_apps_save_at_once(self):
         code = "import sys;sys.path.insert(0,sys.argv[1]);import server as s\nfor i in range(25): s.remember({'client':'x','hide':False,'project':'a'},{'kind':'fact','what':str(i)})"
-        ps = [subprocess.Popen([sys.executable, "-c", code, str(ROOT)], stdout=subprocess.DEVNULL) for _ in range(4)]
+        ps = [subprocess.Popen([sys.executable, "-c", code, str(SRC)], stdout=subprocess.DEVNULL) for _ in range(4)]
         [p.wait() for p in ps]
         ids = [r["id"] for r in store.load("a")]
         self.assertEqual((len(ids), len(set(ids))), (100, 100))
@@ -2383,8 +2424,9 @@ class Memory(unittest.TestCase):
         self.assertEqual(sum(bench.scores(now, S)["hidden, by title"]), 8)
         worse = Path(self.d.name) / "worse"
         (worse / "skills").mkdir(parents=True)
-        for f in [*ROOT.glob("*.py"), *ROOT.glob("skills/*.md"), ROOT / "requirements.txt"]:
-            (worse / f.relative_to(ROOT)).write_bytes(f.read_bytes())
+        for f in [*SRC.glob("*.py"), *SRC.glob("skills/*.md")]:
+            (worse / f.relative_to(SRC)).write_bytes(f.read_bytes())
+        (worse / "requirements.txt").write_bytes((ROOT / "requirements.txt").read_bytes())
         (worse / "tools_read.py").write_text(
             re.sub(r"^LOOK = \d+", "LOOK = 0", (worse / "tools_read.py").read_text(), flags=re.M)
         )
@@ -2768,7 +2810,7 @@ class Setup(unittest.TestCase):
         (h / ".claude").mkdir(parents=True)
         env = {**os.environ, "AMOIRE_DATA": str(Path(self.d.name) / "data2")}
         r = subprocess.run(
-            [sys.executable, str(ROOT / "installer.py"), "setup", "--home", str(h)],
+            [sys.executable, str(SRC / "installer.py"), "setup", "--home", str(h)],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -2970,7 +3012,7 @@ class Migration(unittest.TestCase):
     def go(self, *a, stdin="", ok=True):
         """The command as a program with its own process, as an agent types it. HOME is the test's."""
         r = subprocess.run(
-            [sys.executable, str(ROOT / "migrate.py"), *a],
+            [sys.executable, str(SRC / "migrate.py"), *a],
             input=stdin,
             capture_output=True,
             text=True,
@@ -3405,7 +3447,7 @@ class Migration(unittest.TestCase):
         self.assertIn("shared: 1 sessions", out)
         self.assertIn("themselves a migration", out)
         self.assertNotIn("{command}", out)
-        self.assertIn(f"{ROOT / 'migrate.py'} read PROJECT", out)
+        self.assertIn(f"{SRC / 'migrate.py'} read PROJECT", out)
         self.assertIn("#1 we ship on Fridays only", self.go("read", "film"))
         self.assertIn("no sessions of nope", self.go("read", "nope", ok=False))
         self.assertIn("propose first", self.go("save", "film", "--only", "all", "--said", "x", ok=False))
@@ -3648,7 +3690,7 @@ class Repair(unittest.TestCase):
 
         def go(*a, stdin="", ok=True):
             r = subprocess.run(
-                [sys.executable, str(ROOT / "repair.py"), *a],
+                [sys.executable, str(SRC / "repair.py"), *a],
                 input=stdin,
                 capture_output=True,
                 text=True,
@@ -3660,7 +3702,7 @@ class Repair(unittest.TestCase):
         t = go()
         self.assertIn("a: 3 records", t)
         self.assertNotIn("{command}", t)
-        self.assertIn(f"{ROOT / 'repair.py'} read PROJECT", t)
+        self.assertIn(f"{SRC / 'repair.py'} read PROJECT", t)
         self.assertIn("e001 lacks", go("read", "a"))
         self.assertIn("propose first", go("save", "a", "--only", "all", "--said", "x", ok=False))
         self.assertIn("not valid JSON", go("propose", "a", stdin="{", ok=False))

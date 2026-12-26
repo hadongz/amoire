@@ -21,7 +21,8 @@ from typing import Literal, NotRequired, TypedDict
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+SRC = ROOT / "src" / "amoire"
+sys.path[:0] = [str(SRC), str(ROOT / "tests")]
 import bench
 import follow
 import trial
