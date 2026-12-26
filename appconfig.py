@@ -1,0 +1,447 @@
+"""The config and instruction files of the agent apps: add amoire to them, and take it out again.
+
+Every file it edits is backed up beside itself with a `.bak-<time>` suffix first. What was there before is noted in
+setup.json, so that uninstall restores exactly that.
+"""
+
+from __future__ import annotations
+
+import copy
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+from collections.abc import Callable, Mapping
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import settings
+
+Json = dict[str, Any]
+Log = Callable[[str], object]
+Env = Mapping[str, str]
+
+LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "copilot": "GitHub Copilot CLI"}
+SERVERS = {"claude": ("mcpServers",), "opencode": ("mcp", "servers"), "copilot": ("mcpServers",)}  # where in its config
+MEMORY_MARK = "amoire is the only memory"
+MEMORY_CHOICE = "- Before you act on a job, ask `recall` with choosing and instead about the step that would be most costly to redo, such as building the whole once a part was liked. Then tell me what is different this time, before you go on.\n"
+MEMORY_TEXT = f"""# Memory
+- amoire is the only memory. Call its `recall` before starting a task, and again after a compaction.
+{MEMORY_CHOICE}- Save my verdicts, lasting preferences and proven lessons with its `remember`.
+- If amoire isn't available, say so at once. Don't save memories anywhere else.
+"""
+MEMORY_BEFORE = [  # what earlier versions wrote, word for word: setup brings it up to date, uninstall still removes it
+    MEMORY_TEXT.replace(MEMORY_CHOICE, ""),  # before the choice line existed
+    MEMORY_TEXT.replace(
+        MEMORY_CHOICE,
+        "- Before a step that is costly to redo, such as building the whole once a part was liked, call `recall` with choosing and instead. Then tell me what is different this time, before you go on.\n",
+    ),
+]
+
+
+# ---- where the apps keep their files ----
+
+
+def copilot_dir(home: Path, env: Env | None = None) -> Path:
+    override = (os.environ if env is None else env).get("COPILOT_HOME")
+    return Path(override).expanduser() if override else home / ".copilot"
+
+
+def config_path(app: str, home: Path, env: Env | None = None) -> Path:
+    if app == "claude":
+        return home / ".claude.json"
+    if app == "opencode":
+        return home / ".config/opencode/opencode.json"
+    return copilot_dir(home, env) / "mcp-config.json"
+
+
+def instructions_path(app: str, home: Path, env: Env | None = None) -> Path:
+    if app == "claude":
+        return home / ".claude/CLAUDE.md"
+    if app == "opencode":
+        return home / ".config/opencode/AGENTS.md"
+    return copilot_dir(home, env) / "copilot-instructions.md"
+
+
+def claude_settings(home: Path) -> Path:
+    return home / ".claude/settings.json"
+
+
+def detect(home: Path, which: Callable[[str], str | None] = shutil.which, env: Env | None = None) -> list[str]:
+    """Which supported agent apps are on this machine: their config folder or their command exists."""
+    traces = {
+        "claude": [home / ".claude", home / ".claude.json"],
+        "opencode": [home / ".config/opencode"],
+        "copilot": [copilot_dir(home, env)],
+    }
+    return [app for app, paths in traces.items() if any(path.exists() for path in paths) or which(app)]
+
+
+# ---- files ----
+
+
+def as_json(data: Json) -> str:
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def back_up(path: Path) -> None:
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    copy_path = path.with_name(f"{path.name}.bak-{stamp}")
+    n = 1
+    while copy_path.exists():
+        n += 1
+        copy_path = path.with_name(f"{path.name}.bak-{stamp}-{n}")
+    shutil.copy2(path, copy_path)
+
+
+def newest_backup(path: Path) -> str | None:
+    paths = list(path.parent.glob(path.name + ".bak-*"))
+    return str(max(paths, key=lambda p: (p.stat().st_mtime, p.name))) if paths else None
+
+
+def write_text(path: Path, text: str, backup: bool = True) -> bool:
+    """Write atomically; return False when nothing changed. The old file is backed up beside itself."""
+    if path.exists():
+        if path.read_text(encoding="utf-8") == text:
+            return False
+        if backup:
+            back_up(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(path.name + ".tmp-amoire")
+    new.write_text(text, encoding="utf-8")
+    if path.exists():
+        os.chmod(new, stat.S_IMODE(path.stat().st_mode))
+    new.replace(path)
+    return True
+
+
+def load_json(path: Path) -> Json:
+    """{} for a file that is missing or empty."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        raise ValueError(f"{path} is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object")
+    return data
+
+
+def edit_json(path: Path, change: Callable[[Json], object]) -> bool:
+    """Apply change(data) and write only if the data differs from what is already on disk."""
+    data = load_json(path)
+    before = copy.deepcopy(data)
+    change(data)
+    if data == before and path.exists():
+        return False
+    return write_text(path, as_json(data))
+
+
+# ---- what setup changed ----
+
+
+def state_path() -> Path:
+    return settings.DATA.parent / "setup.json"
+
+
+def load_state() -> Json:
+    try:
+        return load_json(state_path())
+    except ValueError:
+        return {}  # uninstall then takes out what it recognises, but can't put earlier values back
+
+
+def save_state(state: Json) -> None:
+    write_text(state_path(), as_json(state), backup=False)
+
+
+# ---- the MCP server ----
+
+
+def servers(config: Json, app: str) -> Json | None:
+    """The dict that holds the named MCP servers inside an app's JSON config."""
+    found: object = config
+    for key in SERVERS[app]:
+        found = found.get(key) if isinstance(found, dict) else None
+    return found if isinstance(found, dict) else None
+
+
+def add_server(config: Json, app: str, command: list[str]) -> None:
+    if app == "opencode":
+        entry: Json = {"type": "local", "command": list(command)}
+    else:
+        entry = {"type": "stdio", "command": command[0], "args": list(command[1:])}
+        if app == "claude":
+            entry["env"] = {}
+        else:
+            entry["tools"] = ["*"]
+    for key in SERVERS[app]:
+        config = config.setdefault(key, {})
+    config["amoire"] = entry
+
+
+def prune(config: Json, keys: tuple[str, ...]) -> None:
+    """Takes out the dicts along these keys that are empty, from the inside out."""
+    inner = config.get(keys[0])
+    if not isinstance(inner, dict):
+        return
+    if keys[1:]:
+        prune(inner, keys[1:])
+    if not inner:
+        del config[keys[0]]
+
+
+def install_mcp(
+    home: Path, command: list[str], targets: list[str], env: Env | None = None, log: Log = print
+) -> dict[str, tuple[str, bool]]:
+    """Add (or update) the `amoire` MCP server in each target app. Returns {app: (path, changed)}."""
+    out = {}
+    state = load_state()
+    for app in targets:
+        path = config_path(app, home, env)
+        existed = path.exists()
+        before = servers(load_json(path), app) or {}
+        changed = edit_json(path, partial(add_server, app=app, command=command))
+        if changed:
+            state.setdefault("mcp", {}).setdefault(
+                app,
+                {
+                    "path": str(path),
+                    "had": "amoire" in before,
+                    "previous": before.get("amoire"),
+                    "created_file": not existed,
+                },
+            )
+        out[app] = (str(path), changed)
+        log(f"  {'updated' if changed else 'already set'}: {path}")
+    if any(changed for _, changed in out.values()):
+        save_state(state)
+    return out
+
+
+def revert_mcp(home: Path, env: Env | None = None, state: Json | None = None, log: Log = print) -> list[str]:
+    """Remove amoire's MCP server (or restore the entry setup replaced) in every app. Returns changed paths."""
+    state = load_state() if state is None else state
+    changed = []
+    for app in LABELS:
+        path = config_path(app, home, env)
+        try:
+            config = load_json(path)
+        except ValueError as error:
+            log(f"  skipped {path}: {error}")
+            continue
+        named = servers(config, app)
+        if not named or "amoire" not in named:
+            continue
+        entry = state.get("mcp", {}).get(app, {})
+        if entry.get("had"):
+            named["amoire"] = entry.get("previous")
+        else:
+            del named["amoire"]
+            prune(config, SERVERS[app])
+        if not config and entry.get("created_file", True):
+            path.unlink()
+        else:
+            write_text(path, as_json(config))
+        changed.append(str(path))
+        log(f"  reverted: {path}")
+    return changed
+
+
+# ---- the Memory section in the instruction files ----
+
+
+def fingerprint(path: Path) -> str:
+    return hashlib.sha256(path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+
+
+def has_memory_section(path: Path) -> bool:
+    if not path.exists():
+        return False
+    text = path.read_text(encoding="utf-8").lower()
+    return MEMORY_MARK in text or ("amoire" in text and "recall" in text)
+
+
+def add_memory_section(path: Path) -> bool:
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    for section in MEMORY_BEFORE:
+        old = section.rstrip("\n")
+        if old in text:
+            return write_text(path, text.replace(old, MEMORY_TEXT.rstrip("\n"), 1))
+    if has_memory_section(path):
+        return False  # the user's own wording stays
+    return write_text(path, text.rstrip() + ("\n\n" if text.strip() else "") + MEMORY_TEXT)
+
+
+def strip_memory_section(text: str) -> str:
+    sections = "|".join(re.escape(section.rstrip("\n")) for section in (MEMORY_TEXT, *MEMORY_BEFORE))
+    rest = re.sub(rf"(?:\n\n)?(?:{sections})\n?", "", text)
+    if rest != text and text.endswith("\n") and rest and not rest.endswith("\n"):
+        rest += "\n"
+    return rest
+
+
+def shares_claude(home: Path, env: Env | None = None) -> bool:
+    """OpenCode reads its own global AGENTS.md or, only if there is none, Claude Code's CLAUDE.md (seen in 2.6.7).
+    So a file made for it would hide the user's other rules.
+    """
+    env = os.environ if env is None else env
+    switches = ("OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT")
+    off = any(str(env.get(switch, "")).strip().lower() in ("1", "true") for switch in switches)
+    return not off and instructions_path("claude", home).exists()
+
+
+def add_instructions(app: str, path: Path, noted: Json, log: Log) -> bool:
+    """Adds the Memory section, or brings it up to date. noted: the part of setup.json for uninstall."""
+    existed, had = path.exists(), has_memory_section(path)
+    written = add_memory_section(path)
+    if had:
+        if written:
+            # not noted in setup.json: the backup made now holds the older section, so uninstall must cut it out
+            # instead of restoring that
+            log(f"  updated Memory section: {path}")
+        return written
+    log(f"  added Memory section: {path}")
+    noted.setdefault(
+        f"{app}.instructions",
+        {
+            "path": str(path),
+            "created": not existed,
+            "written_sha": fingerprint(path),
+            "backup": newest_backup(path) if existed else None,
+        },
+    )
+    return True
+
+
+def setup_main_memory(home: Path, targets: list[str], env: Env | None = None, log: Log = print) -> list[str]:
+    """Turn amoire into the main memory of each target app, with backups. Returns changed paths."""
+    changed = []
+    state = load_state()
+    noted = state.setdefault("main_memory", {})
+    before = copy.deepcopy(noted)
+    for app in targets:
+        path = instructions_path(app, home, env)
+        if app == "opencode" and shares_claude(home, env):
+            theirs = instructions_path("claude", home)
+            made = noted.get("opencode.instructions") or {}
+            # made by setup up to 0.0.7, and nothing written in it since
+            if path.exists() and made.get("created") and fingerprint(path) == made.get("written_sha"):
+                path.unlink()
+                del noted["opencode.instructions"]
+                changed.append(str(path))
+                log(f"  removed: {path}. An earlier setup made it, and it kept OpenCode from reading {theirs}")
+            if not path.exists():
+                log(
+                    f"  OpenCode has no instructions file of its own, so it reads Claude Code's: {theirs}. The Memory section goes there, for both"
+                )
+                app, path = "claude", theirs
+        if add_instructions(app, path, noted, log):
+            changed.append(str(path))
+    if noted != before:
+        save_state(state)
+    return changed
+
+
+def revert_instructions(path: Path, entry: Json, log: Log) -> bool:
+    """Puts one instruction file back as it was. Returns whether it was changed."""
+    backup = Path(entry["backup"]) if entry.get("backup") and Path(entry["backup"]).exists() else None
+    untouched = fingerprint(path) == entry.get("written_sha")
+    text = path.read_text(encoding="utf-8")
+    rest = strip_memory_section(text)
+    if not untouched and rest == text:
+        return False
+    if entry.get("created") and (untouched or not rest):
+        path.unlink()
+        log(f"  removed: {path}")
+    elif backup and (untouched or not rest):
+        shutil.copy2(backup, path)
+        log(f"  restored: {path}")
+    elif rest == text:
+        return False
+    elif rest:
+        write_text(path, rest)
+        log(f"  removed Memory section: {path}")
+    else:
+        path.unlink()
+        log(f"  removed: {path}")
+    return True
+
+
+# ---- Claude Code's own memory ----
+
+
+def set_auto_memory(home: Path, off: bool = True, log: Log = print) -> bool:
+    """Turn Claude Code's own auto memory off or on, recording its previous value so uninstall restores it."""
+    path = claude_settings(home)
+    existed, before = path.exists(), load_json(path)
+    if not edit_json(path, lambda config: config.update(autoMemoryEnabled=not off)):
+        log(f"  Claude Code's auto memory was already {'off' if off else 'on'}: {path}")
+        return False
+    state = load_state()
+    state.setdefault("main_memory", {}).setdefault(
+        "claude.settings",
+        {
+            "path": str(path),
+            "had": "autoMemoryEnabled" in before,
+            "previous": before.get("autoMemoryEnabled"),
+            "created_file": not existed,
+        },
+    )
+    save_state(state)
+    if off:
+        log(
+            "  turned Claude Code's own auto memory off: uninstall turns it back on automatically; "
+            'if you remove amoire by hand, turn it back on with /memory or "autoMemoryEnabled": true'
+        )
+    else:
+        log(f"  turned Claude Code's own auto memory on: {path}")
+    return True
+
+
+def revert_auto_memory(home: Path, entry: Json | None, log: Log) -> bool:
+    """entry: what setup noted about it, None if nothing."""
+    path = claude_settings(home)
+    try:
+        config = load_json(path)
+    except ValueError as error:
+        if entry:
+            log(f"  skipped {path}: {error}")
+        return False
+    if config.get("autoMemoryEnabled") is not False:
+        return False
+    if not entry:
+        log(
+            f"  note: {path} has autoMemoryEnabled false, and setup has no record of its previous value; turn it back on with /memory or set it to true if you want it on"
+        )
+        return False
+    if entry.get("had"):
+        config["autoMemoryEnabled"] = entry.get("previous")
+    else:
+        del config["autoMemoryEnabled"]
+    if not config and entry.get("created_file"):
+        path.unlink()
+        log(f"  removed: {path}")
+    else:
+        write_text(path, as_json(config))
+        log(f"  restored Claude Code's own auto memory: {path}")
+    return True
+
+
+def revert_main_memory(home: Path, env: Env | None = None, state: Json | None = None, log: Log = print) -> list[str]:
+    """Restore Claude's auto-memory setting and remove the Memory section from the instruction files."""
+    noted = (load_state() if state is None else state).get("main_memory", {})
+    changed = []
+    if revert_auto_memory(home, noted.get("claude.settings"), log):
+        changed.append(str(claude_settings(home)))
+    for app in LABELS:
+        path = instructions_path(app, home, env)
+        if path.exists() and revert_instructions(path, noted.get(f"{app}.instructions") or {}, log):
+            changed.append(str(path))
+    return changed

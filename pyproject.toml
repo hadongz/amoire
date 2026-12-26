@@ -32,14 +32,23 @@ bypass-selection = true
 "lookup.py" = "amoire/lookup.py"
 "report.py" = "amoire/report.py"
 "memory.py" = "amoire/memory.py"
+"reply.py" = "amoire/reply.py"
 "tools.py" = "amoire/tools.py"
+"tools_read.py" = "amoire/tools_read.py"
+"tools_save.py" = "amoire/tools_save.py"
 "server.py" = "amoire/server.py"
 "skills/job.md" = "amoire/skills/job.md"
 "skills/feedback.md" = "amoire/skills/feedback.md"
 "skills/migrate.md" = "amoire/skills/migrate.md"
 "skills/repair.md" = "amoire/skills/repair.md"
 "app.py" = "amoire/app.py"
+"appconfig.py" = "amoire/appconfig.py"
 "installer.py" = "amoire/installer.py"
+"proposals.py" = "amoire/proposals.py"
+"sessions.py" = "amoire/sessions.py"
 "migrate.py" = "amoire/migrate.py"
 "repair.py" = "amoire/repair.py"
 "web/index.html" = "amoire/web/index.html"
+
+[tool.ruff]
+line-length = 120

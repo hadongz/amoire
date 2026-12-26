@@ -61,198 +61,475 @@ Truth: the graph in data/graph (~/.amoire/graph if installed with pip; the same 
 Settings, if you want them: data/settings.json, see README.md.
 Design: cues, tags and content, looked up in steps: "Memory is Reconstructed, Not Retrieved", ICLR 2026, openreview YPoHy6lgKP.
 """
-import argparse, datetime, json, os, sys
 
-import lookup, records, report, settings, store, worth
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import json
+import os
+import sys
+from argparse import Namespace
+from collections.abc import Iterable, Iterator
+
+import lookup
+import records
+import report
+import settings
+import store
+import worth
+from records import Record
+
+LIST_LIMIT = 20
+ALL_CASES = 99  # feedback here shows every case of an idea
+MAX_ALIKE = 6
+FEEDBACK_QUESTIONS = """# Three questions, strict to loose. The same few words prove nothing: compare what failed, not the part or the object.
+1. Is it the SAME fault as a case below? Then it came back: find out why it got through.
+2. Is it the same KIND of fault? Then the fix that worked there may work here.
+3. Which IDEA is it closest to, compared with the others?
+"""
+FEEDBACK_STEPS = """
+Now: 1. save it (add event --type verdict --said ... --gist "what failed, no part or object named" --case wrong|right --idea ID, every idea it shows). 2. Ask its question, and those of the chain it prints, of the WHOLE work; list every place that fails.
+3. Fix the named issue and those places in one pass. 4. Tell the user the idea and what else you found. No new rule for one incident."""
 
 
-def day(text): return datetime.date.fromisoformat(text).isoformat()
-def today(): return datetime.date.today().isoformat()
+# ---- the options ----
 
 
-def arguments():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument("--project"); s = p.add_subparsers(dest="cmd", required=True)
-    PART = ["--part", *sorted({f"--{w}" for w in settings.CALLED.values()} - {"--part"})]
-    def filt(q):
-        q.add_argument("--for", dest="area"); q.add_argument(*PART); return q
-    filt(s.add_parser("brief")); filt(s.add_parser("feedback")).add_argument("words")
-    t = filt(s.add_parser("tags")); t.add_argument("--cue", action="append"); t.add_argument("--kind", choices=settings.KINDS); t.add_argument("--type", choices=settings.TYPES)
-    n = filt(s.add_parser("list")); n.add_argument("--kind", choices=settings.KINDS); n.add_argument("--type", choices=settings.TYPES); n.add_argument("--oldest", action="store_true"); n.add_argument("--all", action="store_true"); n.add_argument("--limit", type=int, default=20)
-    filt(s.add_parser("said")); s.add_parser("find").add_argument("q"); s.add_parser("get").add_argument("ids", nargs="+")
-    a = s.add_parser("add"); a.add_argument("kind", choices=settings.KINDS); a.add_argument("--for", dest="area")
-    for f in ("tag", "what"): a.add_argument("--" + f, required=True)
-    a.add_argument("--ask"); a.add_argument("--check"); a.add_argument("--gist"); a.add_argument("--case", choices=["right", "wrong"]); a.add_argument("--idea", action="append", default=[])
-    a.add_argument(*PART)
-    for f in ("said", "lesson", "test", "where", "sample"): a.add_argument("--" + f)
-    a.add_argument("--date", type=day)
-    a.add_argument("--type", choices=settings.TYPES); a.add_argument("--outcome", choices=settings.OUTCOMES); a.add_argument("--source", choices=settings.SOURCES)
-    a.add_argument("--cue", action="append", default=[]); a.add_argument("--link", action="append", default=[]); a.add_argument("--corrects", action="append", default=[]); a.add_argument("--still-true", action="append", default=[])
-    a.add_argument("--score", type=float); a.add_argument("--felt", type=float); a.add_argument("--felt-why"); a.add_argument("--fails", type=int); a.add_argument("--changes", type=int)
-    l = s.add_parser("link"); l.add_argument("id"); l.add_argument("rel", choices=[*settings.RELS, "corrects"]); l.add_argument("to")
-    r = s.add_parser("rule"); r.add_argument("id"); r.add_argument("status", choices=settings.STATUS[1:]); r.add_argument("--said", required=True)
-    for x in (a, s.add_parser("reach")):
-        if x is not a: x.add_argument("id")
-        x.add_argument("--general"); x.add_argument("--when"); x.add_argument("--only-here")
-    x = s.add_parser("question"); x.add_argument("id"); x.add_argument("check")
-    for c in ("check", "stats", "adopt", "mirror"): s.add_parser(c)
-    s.add_parser("sleep"); x = s.add_parser("retire"); x.add_argument("id"); x.add_argument("--said", required=True); x.add_argument("--into")
-    x = s.add_parser("restore"); x.add_argument("id"); x.add_argument("--said", required=True)
-    s.add_parser("rebuild"); s.add_parser("ask").add_argument("question")
-    return p
+def day(text: str) -> str:
+    return datetime.date.fromisoformat(text).isoformat()
+
+
+def add_filters(parser: argparse.ArgumentParser, part: list[str]) -> argparse.ArgumentParser:
+    parser.add_argument("--for", dest="area")
+    parser.add_argument(*part)
+    return parser
+
+
+def add_kinds(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--kind", choices=settings.KINDS)
+    parser.add_argument("--type", choices=settings.TYPES)
+
+
+def add_reach(parser: argparse.ArgumentParser) -> None:
+    for option in ("--general", "--when", "--only-here"):
+        parser.add_argument(option)
+
+
+def add_record_options(parser: argparse.ArgumentParser, part: list[str]) -> None:
+    """Everything a new record can hold."""
+    parser.add_argument("kind", choices=settings.KINDS)
+    parser.add_argument("--for", dest="area")
+    for option in ("--tag", "--what"):
+        parser.add_argument(option, required=True)
+    for option in ("--ask", "--check", "--gist"):
+        parser.add_argument(option)
+    parser.add_argument("--case", choices=["right", "wrong"])
+    parser.add_argument("--idea", action="append", default=[])
+    parser.add_argument(*part)
+    for option in ("--said", "--lesson", "--test", "--where", "--sample"):
+        parser.add_argument(option)
+    parser.add_argument("--date", type=day)
+    parser.add_argument("--type", choices=settings.TYPES)
+    parser.add_argument("--outcome", choices=settings.OUTCOMES)
+    parser.add_argument("--source", choices=settings.SOURCES)
+    for option in ("--cue", "--link", "--corrects", "--still-true"):
+        parser.add_argument(option, action="append", default=[])
+    parser.add_argument("--score", type=float)
+    parser.add_argument("--felt", type=float)
+    parser.add_argument("--felt-why")
+    parser.add_argument("--fails", type=int)
+    parser.add_argument("--changes", type=int)
+    add_reach(parser)
+
+
+def arguments() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--project")
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    part = ["--part", *sorted({f"--{word}" for word in settings.CALLED.values()} - {"--part"})]
+
+    add_filters(commands.add_parser("brief"), part)
+    add_filters(commands.add_parser("feedback"), part).add_argument("words")
+    tags = add_filters(commands.add_parser("tags"), part)
+    tags.add_argument("--cue", action="append")
+    add_kinds(tags)
+    list_parser = add_filters(commands.add_parser("list"), part)
+    add_kinds(list_parser)
+    list_parser.add_argument("--oldest", action="store_true")
+    list_parser.add_argument("--all", action="store_true")
+    list_parser.add_argument("--limit", type=int, default=LIST_LIMIT)
+    add_filters(commands.add_parser("said"), part)
+    commands.add_parser("find").add_argument("q")
+    commands.add_parser("get").add_argument("ids", nargs="+")
+    add_record_options(commands.add_parser("add"), part)
+    link_parser = commands.add_parser("link")
+    link_parser.add_argument("id")
+    link_parser.add_argument("rel", choices=[*settings.RELS, "corrects"])
+    link_parser.add_argument("to")
+    rule_parser = commands.add_parser("rule")
+    rule_parser.add_argument("id")
+    rule_parser.add_argument("status", choices=settings.STATUS[1:])
+    rule_parser.add_argument("--said", required=True)
+    reach_parser = commands.add_parser("reach")
+    reach_parser.add_argument("id")
+    add_reach(reach_parser)
+    question_parser = commands.add_parser("question")
+    question_parser.add_argument("id")
+    question_parser.add_argument("check")
+    for name in ("check", "stats", "adopt", "mirror", "sleep"):
+        commands.add_parser(name)
+    retire = commands.add_parser("retire")
+    retire.add_argument("id")
+    retire.add_argument("--said", required=True)
+    retire.add_argument("--into")
+    restore = commands.add_parser("restore")
+    restore.add_argument("id")
+    restore.add_argument("--said", required=True)
+    commands.add_parser("rebuild")
+    commands.add_parser("ask").add_argument("question")
+    return parser
 
 
 # ---- small helpers of the commands ----
 
-def one(rs, i):
-    hit = [r for r in rs if r["id"] == i]
-    return hit[0] if hit else sys.exit(f"no record {i}")
+
+@contextlib.contextmanager
+def refusals(before: str = "") -> Iterator[None]:
+    """A refusal by the rules ends this command with its message."""
+    try:
+        yield
+    except ValueError as error:
+        sys.exit(f"{before}{error}")
 
 
-def lines(rs, empty="nothing"): [print(records.line(r)) for r in rs] or print(empty)
+def one(recs: list[Record], i: str) -> Record:
+    for r in recs:
+        if r["id"] == i:
+            return r
+    sys.exit(f"no record {i}")
 
 
-def far(rel, to):
+def print_lines(recs: Iterable[Record], empty: str = "nothing") -> None:
+    report.print_or(map(records.line, recs), empty)
+
+
+def check_far(rel: str, to: str) -> None:
     """A record of another project that something rests on must be a verdict there."""
     if rel in settings.EVIDENCE and ":" in to and not to.startswith("check:"):
-        try: lookup.verdict(to)
-        except ValueError as e: sys.exit(f"not saved: {e}")
+        with refusals("not saved: "):
+            lookup.verdict(to)
 
 
-def decide(x, text): x.setdefault("decided", []).append(f"{datetime.date.today()} {text}")
+# ---- commands for all projects ----
 
 
-# ---- commands for all projects: they get the options and the project's name, if there is one ----
+def list_records(options: Namespace, name: str | None) -> None:
+    found = records.newest(
+        [
+            {**r, "from": project}
+            for project, recs in store.load_all().items()
+            if options.all or project == name
+            for r in lookup.pick(records.shown(recs), options)
+        ]
+    )
+    if options.oldest:
+        found.reverse()
+    cut = found[: options.limit or None]
+    report.print_or(
+        (f"{records.when(r):<16}  {r['from'] + ':' if options.all else ''}{records.line(r)}" for r in cut), "nothing"
+    )
+    if len(cut) < len(found):
+        print(f"{len(cut)} of {len(found)}; --limit 0 shows all")
 
-def list_(o, name):
-    got = records.newest([{**r, "from": n} for n, rs in store.load_all().items() if o.all or n == name for r in lookup.pick(records.shown(rs), o)])
-    if o.oldest: got.reverse()
-    cut = got[:o.limit or None]; [print(f"{records.when(r):<16}  {r['from'] + ':' if o.all else ''}{records.line(r)}") for r in cut] or print("nothing")
-    if len(cut) < len(got): print(f"{len(cut)} of {len(got)}; --limit 0 shows all")
 
-
-def ask(o):
-    try: [print(json.dumps(r, ensure_ascii=False, default=str)) for r in store.ask(o.question)]
-    except ValueError as e: sys.exit(str(e))
+def ask(question: str) -> None:
+    with refusals():
+        for row in store.ask(question):
+            print(json.dumps(row, ensure_ascii=False, default=str))
 
 
 # ---- commands that read one project: recs is what lookups may see, raw is everything ----
 
-def brief(o, name, recs, raw):
-    report.brief(recs, o); print("\nOpen what fits: memory.py get ID... More: memory.py tags --cue C, or find \"words\". Three lookups at most.")
+
+def brief(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    report.brief(recs, options)
+    print('\nOpen what fits: memory.py get ID... More: memory.py tags --cue C, or find "words". Three lookups at most.')
 
 
-def feedback(o, name, recs, raw):
-    print("# Three questions, strict to loose. The same few words prove nothing: compare what failed, not the part or the object.\n1. Is it the SAME fault as a case below? Then it came back: find out why it got through."
-          "\n2. Is it the same KIND of fault? Then the fix that worked there may work here.\n3. Which IDEA is it closest to, compared with the others?\n"); report.ideas(recs, o.area, 99)
-    print("\n# Shares words with"); lines([x for x in lookup.find(name, recs, o.words) if x["kind"] == "event"][:6], "none")
-    print("\nNow: 1. save it (add event --type verdict --said ... --gist \"what failed, no part or object named\" --case wrong|right --idea ID, every idea it shows). 2. Ask its question, and those of the chain it prints, of the WHOLE work; list every place that fails."
-          "\n3. Fix the named issue and those places in one pass. 4. Tell the user the idea and what else you found. No new rule for one incident.")
+def feedback(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    print(FEEDBACK_QUESTIONS)
+    report.ideas(recs, options.area, ALL_CASES)
+    print("\n# Shares words with")
+    print_lines([r for r in lookup.find(name, recs, options.words) if r["kind"] == "event"][:MAX_ALIKE], "none")
+    print(FEEDBACK_STEPS)
 
 
-def said(o, name, recs, raw):
-    for r in lookup.pick(recs, o):
-        if r.get("type") == "verdict": print(f"- {r['date']} | {r.get('part') or 'all parts'} | {r['what']} | {r['outcome']}: {r['said']}" + (f" | {r['lesson']}" if r.get("lesson") else ""))
+def said(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    for r in lookup.pick(recs, options):
+        if r.get("type") == "verdict":
+            lesson = f" | {r['lesson']}" if r.get("lesson") else ""
+            print(f"- {r['date']} | {r.get('part') or 'all parts'} | {r['what']} | {r['outcome']}: {r['said']}{lesson}")
 
 
-def get(o, name, recs, raw):
-    recs = records.veil(raw)  # also what is retired
-    for i in o.ids: report.show(one(recs, i), recs)
+def get(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    every = records.veil(raw)  # also what is retired
+    for i in options.ids:
+        report.show(one(every, i), every)
 
 
-def check(o, name, recs, raw):
-    bad = records.problems(raw, name) + store.altered(name, raw) + store.differs(name, raw); print("\n".join(bad) or f"ok: {len(recs)} records"); sys.exit(bool(bad))
+def check(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    bad = records.problems(raw, name) + store.altered(name, raw) + store.differs(name, raw)
+    report.print_or(bad, f"ok: {len(recs)} records")
+    sys.exit(bool(bad))
 
 
-# ---- commands that save ----
-
-def add(o, name, recs, raw):
-    d = {"id": None, "kind": o.kind, "type": o.type, "date": o.date or today(), "part": o.part, "for": o.area.split(","), "cues": o.cue,
-         "tag": o.tag, "what": o.what, "ask": o.ask, "check": o.check, "gist": o.gist, "case": o.case, "said": o.said, "outcome": o.outcome, "lesson": o.lesson, "score": o.score, "felt": o.felt, "felt_why": o.felt_why, "fails": o.fails, "changes": o.changes, "test": o.test, "where": o.where,
-         "sample": o.sample, "corrects": o.corrects, "source": o.source or ("user" if o.type in ("verdict", "score") else "measured" if o.kind == "event" else "ours" if o.kind == "lesson" else None),
-         "status": "waiting" if o.kind == "rule" else None, "links": [x.split("=", 1) if "=" in x else sys.exit("--link REL=TARGET") for x in o.link]}
-    for l in d["links"]: far(*l)
-    if o.kind == "lesson" and "?" not in (o.check or ""): sys.exit(settings.CHECK.format("--check"))
-    if o.kind == "trait": sys.exit("a trait is saved with the remember tool (kind trait), always for all projects")
-    if o.type == "verdict" and o.score is None and o.felt is None and not o.felt_why: sys.exit("not saved: " + settings.NO_MARK.format("--score", "--felt", "--felt-why"))
-    if o.type == "verdict" and not (str(o.gist or "").strip() and str(o.part or "").strip()): sys.exit("not saved: " + settings.NAMED.format("--gist", "--part"))
-    try: o.kind not in settings.LESSONS or name == settings.SHARED or records.reach(d, name, raw, o.general, o.when, o.only_here)
-    except ValueError as e: sys.exit(str(e))
-    old = {"--link replaces=": [to for rel, to in d["links"] if rel == "replaces"], "--corrects": o.corrects, "--still-true": o.still_true}
-    if o.kind != "event" or o.corrects or o.still_true:
-        try: lookup.settled(name, d, [to for rel, to in d["links"] if rel != "replaces"], store.load_all(), old)
-        except ValueError as e: sys.exit(str(e))
-    plain = o.idea == ["none"]
-    if o.type in ("verdict", "fault") and (not o.idea or plain and (o.type == "fault" or o.outcome not in ("approved", "liked"))):
-        sys.exit("not saved: which general idea is this? Run: memory.py feedback \"their words\", then add --idea ID (\"none\" only for plain approval)")
-    if o.type in ("verdict", "fault") and not plain and not (o.gist and o.case): sys.exit("not saved: add --gist, what failed or worked without naming the part or the object, and --case wrong or right (this case, not the whole piece)")
-    def new(rs):
-        d["id"] = records.next_id(rs, o.kind); rs.append({k: v for k, v in d.items() if v not in (None, [])})
-        for i in [] if plain else o.idea:
-            if one(rs, i)["kind"] != "idea": sys.exit(f"{i} is not an idea")
-            one(rs, i).setdefault("links", []).append(["proven_by", d["id"]])
-        return d["id"]
-    print(store.change(name, new))
-    for i in [] if plain else o.idea: print(); report.chain(records.live(store.load(name)), i)
-    old = lookup.ended(d, records.shown(store.load(name))) if o.type == "verdict" else []
-    if old: print("\n" + settings.ENDED.format("--link replaces=ID", "--corrects ID")); lines(old)
+def stats(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    report.stats(recs)
 
 
-# These change one record. Each gets its options, that record and all records, inside the save: sys.exit here means that nothing is saved.
+def sleep(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    report.sleep(recs)
 
-def link(o, x, rs):
-    fix = o.rel == "corrects"; links, new = x.setdefault("corrects" if fix else "links", []), o.to if fix else [o.rel, o.to]
-    if new in links: sys.exit(f"{o.id} already has this link")
-    if fix and x["date"] < one(rs, o.to)["date"]: sys.exit(f"not saved: {o.id} is older than {o.to}, and the newer one corrects the older one")
+
+def tags(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    print_lines(lookup.pick(recs, options))
+
+
+def find(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    print_lines(lookup.find(name, recs, options.q))
+
+
+# ---- add ----
+
+
+def default_source(options: Namespace) -> str | None:
+    if options.type in ("verdict", "score"):
+        return "user"
+    return {"event": "measured", "lesson": "ours"}.get(options.kind)
+
+
+def new_record(options: Namespace) -> Record:
+    """The record as it was given, still without its id. Empty fields are left out when it is saved."""
+    links = [link.split("=", 1) if "=" in link else sys.exit("--link REL=TARGET") for link in options.link]
+    return {
+        "id": None,
+        "kind": options.kind,
+        "type": options.type,
+        "date": options.date or datetime.date.today().isoformat(),
+        "part": options.part,
+        "for": options.area.split(","),
+        "cues": options.cue,
+        "tag": options.tag,
+        "what": options.what,
+        "ask": options.ask,
+        "check": options.check,
+        "gist": options.gist,
+        "case": options.case,
+        "said": options.said,
+        "outcome": options.outcome,
+        "lesson": options.lesson,
+        "score": options.score,
+        "felt": options.felt,
+        "felt_why": options.felt_why,
+        "fails": options.fails,
+        "changes": options.changes,
+        "test": options.test,
+        "where": options.where,
+        "sample": options.sample,
+        "corrects": options.corrects,
+        "source": options.source or default_source(options),
+        "status": "waiting" if options.kind == "rule" else None,
+        "links": links,
+    }
+
+
+def check_kind(options: Namespace) -> None:
+    """Ends the command unless what this kind needs is there."""
+    if options.kind == "lesson" and "?" not in (options.check or ""):
+        sys.exit(settings.CHECK.format("--check"))
+    if options.kind == "trait":
+        sys.exit("a trait is saved with the remember tool (kind trait), always for all projects")
+    if options.type != "verdict":
+        return
+    if options.score is None and options.felt is None and not options.felt_why:
+        sys.exit("not saved: " + settings.NO_MARK.format("--score", "--felt", "--felt-why"))
+    if not (options.gist or "").strip() or not (options.part or "").strip():
+        sys.exit("not saved: " + settings.NAMED.format("--gist", "--part"))
+
+
+def check_idea(options: Namespace) -> list[str]:
+    """The ideas a verdict or fault shows, none for a plain approval. Ends the command if they were left out."""
+    plain = options.idea == ["none"]
+    if options.type in ("verdict", "fault"):
+        approved = options.type == "verdict" and options.outcome in ("approved", "liked")
+        if not options.idea or plain and not approved:
+            sys.exit(
+                'not saved: which general idea is this? Run: memory.py feedback "their words", then add --idea ID ("none" only for plain approval)'
+            )
+        if not plain and not (options.gist and options.case):
+            sys.exit(
+                "not saved: add --gist, what failed or worked without naming the part or the object, and --case wrong or right (this case, not the whole piece)"
+            )
+    return [] if plain else options.idea
+
+
+def add(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    r = new_record(options)
+    for rel, to in r["links"]:
+        check_far(rel, to)
+    check_kind(options)
+    with refusals():
+        if options.kind in settings.LESSONS and name != settings.SHARED:
+            records.reach(r, name, raw, options.general, options.when, options.only_here)
+        if options.kind != "event" or options.corrects or options.still_true:
+            older = {
+                "--link replaces=": [to for rel, to in r["links"] if rel == "replaces"],
+                "--corrects": options.corrects,
+                "--still-true": options.still_true,
+            }
+            rests_on = [to for rel, to in r["links"] if rel != "replaces"]
+            lookup.settled(name, r, rests_on, store.load_all(), older)
+    ideas = check_idea(options)
+
+    def save(recs: list[Record]) -> str:
+        r["id"] = records.next_id(recs, options.kind)
+        recs.append({k: v for k, v in r.items() if v not in (None, [])})
+        for i in ideas:
+            idea = one(recs, i)
+            if idea["kind"] != "idea":
+                sys.exit(f"{i} is not an idea")
+            idea.setdefault("links", []).append(["proven_by", r["id"]])
+        return r["id"]
+
+    print(store.change(name, save))
+    now = store.load(name)
+    for i in ideas:
+        print()
+        report.chain(records.live(now), i)
+    outdated = lookup.ended(r, records.shown(now)) if options.type == "verdict" else []
+    if outdated:
+        print("\n" + settings.ENDED.format("--link replaces=ID", "--corrects ID"))
+        print_lines(outdated)
+
+
+# ---- commands that change one record: r. They run inside the save, so sys.exit here means that nothing is saved ----
+
+
+def link(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    corrects = options.rel == "corrects"
+    links = r.setdefault("corrects" if corrects else "links", [])
+    new = options.to if corrects else [options.rel, options.to]
+    if new in links:
+        sys.exit(f"{options.id} already has this link")
+    if corrects and r["date"] < one(recs, options.to)["date"]:
+        sys.exit(f"not saved: {options.id} is older than {options.to}, and the newer one corrects the older one")
     links.append(new)
 
 
-def reach(o, x, rs, name):
-    if x["kind"] not in settings.LESSONS: sys.exit(f"{o.id} is not an idea, lesson or rule")
-    try: records.reach(x, name, rs, o.general, o.when, o.only_here)
-    except ValueError as e: sys.exit(str(e))
+def reach(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    if r["kind"] not in settings.LESSONS:
+        sys.exit(f"{options.id} is not an idea, lesson or rule")
+    with refusals():
+        records.reach(r, name, recs, options.general, options.when, options.only_here)
 
 
-def question(o, x, rs):
-    if x["kind"] != "lesson" or "?" not in o.check: sys.exit(settings.CHECK.format("a check") if x["kind"] == "lesson" else f"{o.id} is not a lesson; an idea has its own question")
-    x["check"] = o.check
+def question(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    if r["kind"] != "lesson":
+        sys.exit(f"{options.id} is not a lesson; an idea has its own question")
+    if "?" not in options.check:
+        sys.exit(settings.CHECK.format("a check"))
+    r["check"] = options.check
 
 
-def rule(o, x, rs):
-    if x["kind"] != "rule": sys.exit(f"{o.id} is not a rule")
-    if o.status in ("kept", "reverted") and x["status"] not in ("approved", "kept"): sys.exit(f"{o.id} was never approved")
-    x["status"] = o.status; decide(x, f"{o.status}: {o.said}")
+def rule(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    if r["kind"] != "rule":
+        sys.exit(f"{options.id} is not a rule")
+    if options.status in ("kept", "reverted") and r["status"] not in ("approved", "kept"):
+        sys.exit(f"{options.id} was never approved")
+    r["status"] = options.status
+    r.setdefault("decided", []).append(f"{datetime.date.today()} {options.status}: {options.said}")
 
 
-READ = {"brief": brief, "feedback": feedback, "said": said, "get": get, "check": check,
-        "stats": lambda o, name, recs, raw: report.stats(recs), "sleep": lambda o, name, recs, raw: report.sleep(recs),
-        "tags": lambda o, name, recs, raw: lines(lookup.pick(recs, o)), "find": lambda o, name, recs, raw: lines(lookup.find(name, recs, o.q))}
-SAVE = {"add": add}
-ONE = {"link": link, "question": question, "rule": rule, "restore": lambda o, x, rs: records.restore(rs, x, o.said),
-       "retire": lambda o, x, rs: records.retire(rs, x, one(rs, o.into) if o.into else None, o.said)}
+def restore(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    records.restore(recs, r, options.said)
 
 
-def main():
-    p = arguments(); o = p.parse_args()
-    if o.cmd == "rebuild": return store.rebuild()
-    if o.cmd == "ask": return ask(o)
-    name = settings.clean(o.project) if o.project else settings.project(os.getcwd())
-    if o.cmd == "list" and (o.all or name): return p.error("--limit is 0 or more") if o.limit < 0 else list_(o, name)
-    if not name: p.error("which project? Go to its folder, or give --project NAME")
-    if o.cmd == "adopt": return print(f"{store.adopt(name)} records in {name}")
-    if o.cmd == "mirror": store.change(name, lambda rs: None, adopt=True); return print("\n".join(map(str, store.copies(name))))
-    known = settings.AREAS.get(name); several = o.cmd == "add"
-    if known and getattr(o, "area", None) and not set(o.area.split(",") if several else [o.area]) <= set(known): p.error(f"--for must be from {', '.join(known)}")
-    if several and not o.area:
-        if known: p.error("--for is required here")
-        o.area = "all"
-    if o.cmd == "brief" and known and not o.area: p.error("brief needs --for")
-    if o.cmd == "link": far(o.rel, o.to)
+def retire(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    records.retire(recs, r, one(recs, options.into) if options.into else None, options.said)
+
+
+READ = {
+    "brief": brief,
+    "feedback": feedback,
+    "said": said,
+    "get": get,
+    "check": check,
+    "stats": stats,
+    "sleep": sleep,
+    "tags": tags,
+    "find": find,
+}
+CHANGE = {"link": link, "reach": reach, "question": question, "rule": rule, "restore": restore, "retire": retire}
+
+
+def check_area(parser: argparse.ArgumentParser, options: Namespace, name: str) -> None:
+    """Ends the command if the area is missing or not one of this project's. Fills in "all" for a new record."""
+    known, area = settings.AREAS.get(name), getattr(options, "area", None)
+    is_new = options.cmd == "add"
+    if known and area and not set(area.split(",") if is_new else [area]) <= set(known):
+        parser.error(f"--for must be from {', '.join(known)}")
+    if known and not area and is_new:
+        parser.error("--for is required here")
+    if known and not area and options.cmd == "brief":
+        parser.error("brief needs --for")
+    if is_new and not area:
+        options.area = "all"
+
+
+def main() -> None:
+    parser = arguments()
+    options = parser.parse_args()
+    command = options.cmd
+    if command == "rebuild":
+        store.rebuild()
+        return
+    if command == "ask":
+        ask(options.question)
+        return
+    name = settings.clean(options.project) if options.project else settings.project(os.getcwd())
+    if command == "list" and (options.all or name):
+        if options.limit < 0:
+            parser.error("--limit is 0 or more")
+        list_records(options, name)
+        return
+    if not name:
+        parser.error("which project? Go to its folder, or give --project NAME")
+    if command == "adopt":
+        print(f"{store.adopt(name)} records in {name}")
+        return
+    if command == "mirror":
+        store.change(name, lambda recs: None, adopt=True)
+        print("\n".join(map(str, store.copies(name))))
+        return
+    check_area(parser, options, name)
+    if command == "link":
+        check_far(options.rel, options.to)
     raw = store.load(name)
-    if o.cmd == "reach": store.change(name, lambda rs: reach(o, one(rs, o.id), rs, name))
-    elif o.cmd in ONE: store.change(name, lambda rs: ONE[o.cmd](o, one(rs, o.id), rs))
-    else: {**READ, **SAVE}[o.cmd](o, name, records.veil(records.live(raw)), raw)
-    if o.cmd in (*SAVE, *ONE): more = worth.untaught(records.live(raw), records.live(store.load(name))); print(more, end="\n" if more else "")
+    recs = records.live(raw)
+    if command in READ:
+        READ[command](options, name, records.veil(recs), raw)
+        return
+    if command == "add":
+        add(options, name, records.veil(recs), raw)
+    else:
+        store.change(name, lambda recs: CHANGE[command](options, one(recs, options.id), recs, name))
+    untaught = worth.untaught(recs, records.live(store.load(name)))
+    if untaught:
+        print(untaught)
 
 
 if __name__ == "__main__":
-    settings.own_python(); main()
+    settings.own_python()
+    main()

@@ -1,137 +1,326 @@
 """Everything that prints: ideas, the starter set, one record, the tidy-up report, the numbers."""
-import argparse, collections, re, sys
 
-import lookup, records, settings, worth
+from __future__ import annotations
+
+import argparse
+import collections
+import re
+import sys
+from collections.abc import Iterable
+
+import lookup
+import records
+import settings
+import worth
+from records import Record, linked
 
 OLD = {"tag": "(retired or replaced since)"}  # an idea that an old guess still names
+DETAILS = (  # the fields show() prints, in this order
+    "date at what chose gist ask said lesson source test where score felt felt_why seen check not_followed did_not_fit unused titles "
+    "opened corrects core general when only_here fails changes used sample decided guess retired into"
+).split()
 
 
-def ideas(recs, area=None, examples=4, once=False):
+def print_or(lines: Iterable[str], empty: str) -> None:
+    print("\n".join(lines) or empty)
+
+
+def ideas(recs: list[Record], area: str | None = None, examples: int = 4, once: bool = False) -> None:
     """once: a case that shows several ideas is told under the first and only named under the others."""
-    by = {r["id"]: r for r in recs}; told = set()
-    def case(c):
-        if once and c["id"] in told: return c["id"]
-        told.add(c["id"]); return f"{c['id']} {c.get('gist') or c['tag']}"
+    by = {r["id"]: r for r in recs}
+    told = set()
+
+    def tell(cases: list[Record]) -> str:
+        out = []
+        for case in cases[:examples]:
+            known = once and case["id"] in told
+            out.append(case["id"] if known else f"{case['id']} {case.get('gist') or case['tag']}")
+            told.add(case["id"])
+        return "; ".join(out)
+
     for r in recs:
-        if r["kind"] != "idea" or (area and area not in r["for"] and "all" not in r["for"]): continue
-        got = sorted((by[c] for c in records.cases(r, by)), key=lambda c: c["date"], reverse=True)
-        near = [c for c in got if not area or area in c["for"]] or got
-        ok = [c for c in near if c.get("case") == "right"]; no = [c for c in near if c not in ok]
-        word = lambda cs: "; ".join(map(case, cs[:examples]))
-        print(f"- {r['id']} **{r['tag']}** {r['what']}\n  Ask: {r['ask']}\n  Seen {len(got)}x. Went wrong: {word(no) or '-'}" + (f"\n  Went right: {word(ok)}" if ok else ""))
+        if r["kind"] != "idea" or (area and area not in r["for"] and "all" not in r["for"]):
+            continue
+        cases = sorted((by[i] for i in records.cases(r, by)), key=lambda case: case["date"], reverse=True)
+        near = [case for case in cases if not area or area in case["for"]] or cases
+        right = [case for case in near if case.get("case") == "right"]
+        wrong = [case for case in near if case not in right]
+        print(f"- {r['id']} **{r['tag']}** {r['what']}\n  Ask: {r['ask']}")
+        print(f"  Seen {len(cases)}x. Went wrong: {tell(wrong) or '-'}")
+        if right:
+            print(f"  Went right: {tell(right)}")
 
 
-def near(recs, i):
-    """Ideas one step from i: linked by hand, or seen together in one incident (those grow by themselves as feedback is saved)."""
-    by = {r["id"]: r for r in recs}; me = by[i]; mine = set(records.cases(me, by)); out = {}
-    for r in (r for r in recs if r["kind"] == "idea" and r["id"] != i):
-        why = [w for a, b, w in ((me, r, "this helps it"), (r, me, "it helps this")) if ["helps", b["id"]] in a.get("links", [])]
-        if ["against", r["id"]] in me.get("links", []) or ["against", i] in r.get("links", []): why.append("PULLS AGAINST: don't overdo the fix")
-        both = [f"{c} {by[c]['tag']}" for c in records.cases(r, by) if c in mine]
-        if both: why.append(f"seen together {len(both)}x: " + "; ".join(both[:3]))
-        if why: out[r["id"]] = why
+def near(recs: list[Record], i: str) -> dict[str, list[str]]:
+    """{idea one step from i: why}: linked by hand, or seen together in one incident (those grow by themselves as
+    feedback is saved).
+    """
+    by = {r["id"]: r for r in recs}
+    idea = by[i]
+    taught = set(records.cases(idea, by))
+    out = {}
+    for r in recs:
+        if r["kind"] != "idea" or r["id"] == i:
+            continue
+        why = []
+        if r["id"] in linked(idea, "helps"):
+            why.append("this helps it")
+        if i in linked(r, "helps"):
+            why.append("it helps this")
+        if r["id"] in linked(idea, "against") or i in linked(r, "against"):
+            why.append("PULLS AGAINST: don't overdo the fix")
+        both = [f"{case} {by[case]['tag']}" for case in records.cases(r, by) if case in taught]
+        if both:
+            why.append(f"seen together {len(both)}x: " + "; ".join(both[:3]))
+        if why:
+            out[r["id"]] = why
     return out
 
 
-def chain(recs, i):
+def chain(recs: list[Record], i: str) -> None:
+    """An idea, those next to it, and those next to them, each with its question."""
     by = {r["id"]: r for r in recs}
-    if by.get(i, {}).get("kind") != "idea": sys.exit(f"{i} is not an idea")
-    print(f"{i} {by[i]['tag']}\n  Ask: {by[i]['ask']}"); first = near(recs, i); seen = {i, *first}
-    for a, why in sorted(first.items(), key=lambda x: -len(x[1])):
-        print(f"  -> {a} {by[a]['tag']}  ({' | '.join(why)})\n       Ask: {by[a]['ask']}")
-        for b, w in near(recs, a).items():
-            if b not in seen: seen.add(b); print(f"       -> {b} {by[b]['tag']}  ({' | '.join(w)})")
+    if by.get(i, {}).get("kind") != "idea":
+        sys.exit(f"{i} is not an idea")
+    print(f"{i} {by[i]['tag']}\n  Ask: {by[i]['ask']}")
+    first = near(recs, i)
+    seen = {i, *first}
+    for one, why in sorted(first.items(), key=lambda pair: -len(pair[1])):
+        print(f"  -> {one} {by[one]['tag']}  ({' | '.join(why)})\n       Ask: {by[one]['ask']}")
+        for two, reasons in near(recs, one).items():
+            if two not in seen:
+                seen.add(two)
+                print(f"       -> {two} {by[two]['tag']}  ({' | '.join(reasons)})")
 
 
-def sleep(recs):
+# ---- the tidy-up report ----
+
+
+def sleep(recs: list[Record]) -> None:
     """Reports, never changes. Each line is a question for the user or a link to add."""
-    word = lambda r: {w for w in re.findall(r"\w+", " ".join(str(r.get(k, "")) for k in ("tag", "what", "said", "gist")).lower()) if len(w) > 3}
-    pool = [(r, word(r)) for r in recs if r.get("type") not in ("review", "prediction")]; pairs = []
-    for n, (a, x) in enumerate(pool):
-        for b, y in pool[n + 1:]:
-            if (a["kind"], a.get("type"), a.get("part")) == (b["kind"], b.get("type"), b.get("part")) and min(len(x), len(y)) >= 4 \
-                    and ["replaces", b["id"]] not in a.get("links", []) and ["replaces", a["id"]] not in b.get("links", []):
-                same = len(x & y) / min(len(x), len(y))
-                if same >= settings.ALIKE: pairs.append((same, a, b))
-    print("## Look-alikes: read both with get. Merge only if they are the same incident; two cases of one idea stay two")
-    for same, a, b in sorted(pairs, key=lambda x: -x[0]): print(f"- {same:.0%}  {a['id']} {a['tag']}  |  {b['id']} {b['tag']}")
-    if not pairs: print("none")
+    print(
+        "## Look-alikes: read both with get. Merge only if they are the same incident; two cases of one idea stay two"
+    )
+    print_or(
+        (f"- {same:.0%}  {a['id']} {a['tag']}  |  {b['id']} {b['tag']}" for same, a, b in look_alikes(recs)), "none"
+    )
     tied = {to for r in recs for _, to in r.get("links", [])} | {r["id"] for r in recs if r.get("links")}
-    lost = [r for r in recs if r.get("type") in ("verdict", "fault", "test") and r["id"] not in tied and r.get("outcome") not in ("approved", "liked")]
-    print("\n## Lessons under no idea (plain approvals and review counts left out: they need none)"); [print(records.line(r)) for r in lost] or print("none")
-    print("\n## Led us wrong: ask the user whether to retire, reword or keep"); by = {r["id"]: r for r in recs}; n = 0
+    loose = [
+        r
+        for r in recs
+        if r.get("type") in ("verdict", "fault", "test")
+        and r["id"] not in tied
+        and r.get("outcome") not in ("approved", "liked")
+    ]
+    print("\n## Lessons under no idea (plain approvals and review counts left out: they need none)")
+    print_or(map(records.line, loose), "none")
+    print("\n## Led us wrong: ask the user whether to retire, reword or keep")
+    by = {r["id"]: r for r in recs}
     wrong = collections.defaultdict(list)
     for r in recs:
-        for rel, to in r.get("links", []):
-            if rel == "misled_by" and to in by: wrong[to].append(r["id"])
-        if r.get("status") == "reverted": wrong[r["id"]].append("reverted by the user")
-    for i, why in wrong.items(): print(f"- {i} {by[i]['tag']}: {', '.join(why)}")
-    if not wrong: print("none recorded")
+        for to in linked(r, "misled_by"):
+            if to in by:
+                wrong[to].append(r["id"])
+        if r.get("status") == "reverted":
+            wrong[r["id"]].append("reverted by the user")
+    print_or((f"- {i} {by[i]['tag']}: {', '.join(why)}" for i, why in wrong.items()), "none recorded")
 
 
-def reveal(p, recs):
+def look_alikes(recs: list[Record]) -> list[tuple[float, Record, Record]]:
+    """Pairs of the same kind, type and part that share most of their longer words, closest first."""
+
+    def words(r: Record) -> set[str]:
+        text = " ".join(str(r.get(field, "")) for field in ("tag", "what", "said", "gist"))
+        return {word for word in re.findall(r"\w+", text.lower()) if len(word) > 3}
+
+    def group(r: Record) -> tuple[str | None, ...]:
+        return r["kind"], r.get("type"), r.get("part")
+
+    pool = [(r, words(r)) for r in recs if r.get("type") not in ("review", "prediction")]
+    pairs = []
+    for n, (a, mine) in enumerate(pool):
+        for b, theirs in pool[n + 1 :]:
+            shorter = min(len(mine), len(theirs))
+            settled = b["id"] in linked(a, "replaces") or a["id"] in linked(b, "replaces")
+            if group(a) != group(b) or shorter < 4 or settled:
+                continue
+            same = len(mine & theirs) / shorter
+            if same >= settings.ALIKE:
+                pairs.append((same, a, b))
+    return sorted(pairs, key=lambda pair: -pair[0])
+
+
+# ---- one record, and the starter set ----
+
+
+def reveal(guess: Record, recs: list[Record]) -> None:
     """Where the check made before showing the work did not hold."""
     by = {r["id"]: r for r in recs}
-    bad = {i for v, i in worth.wrong(recs) if ["about", v] in p.get("links", [])}
-    for x in p["guess"].get("lessons") or []:
-        if x["id"] in bad: print(f"  The work went wrong on {x['id']} {by.get(x['id'], OLD)['tag']}; you had it as {x['now']}: {x['where']}." + (" So its check, or the place you looked, did not show it: save a lesson with a sharper check" if x["now"] == "applied" else ""))
+    verdicts = linked(guess, "about")
+    bad = {i for verdict, i in worth.wrong(recs) if verdict in verdicts}
+    for lesson in guess["guess"].get("lessons") or []:
+        i, now = lesson["id"], lesson["now"]
+        if i not in bad:
+            continue
+        sharper = (
+            " So its check, or the place you looked, did not show it: save a lesson with a sharper check"
+            if now == "applied"
+            else ""
+        )
+        print(f"  The work went wrong on {i} {by.get(i, OLD)['tag']}; you had it as {now}: {lesson['where']}.{sharper}")
 
 
-def show(r, recs):
+def show(r: Record, recs: list[Record]) -> None:
+    """The whole record, with everything linked to or from it."""
+    i = r["id"]
     print(records.line(r))
-    for f in ("date", "at", "what", "chose", "gist", "ask", "said", "lesson", "source", "test", "where", "score", "felt", "felt_why", "seen", "check", "not_followed", "did_not_fit", "unused", "titles", "opened", "corrects", "core", "general", "when", "only_here", "fails", "changes", "used", "sample", "decided", "guess", "retired", "into"):
-        if r.get(f) not in (None, "", []): print(f"    {f}: {r[f]}")
-    for x in records.corrections(recs).get(r["id"], []): print(f"    corrected since by: {x['id']} {x['tag']}: {x['what']}")
-    n = worth.results(recs).get(r["id"])
-    if n: print(f"    results: helped {n[0]}, misled {n[1]}")
-    if r["id"] in (skipped := worth.ignored(recs)): print(f"    not followed in {', '.join(skipped[r['id']])}, and the work went wrong on exactly this")
+    for field in DETAILS:
+        if r.get(field) not in (None, "", []):
+            print(f"    {field}: {r[field]}")
+    for newer in records.corrections(recs).get(i, []):
+        print(f"    corrected since by: {newer['id']} {newer['tag']}: {newer['what']}")
+    result = worth.results(recs).get(i)
+    if result:
+        print("    results: helped {}, misled {}".format(*result))
+    skipped = worth.ignored(recs).get(i)
+    if skipped:
+        print(f"    not followed in {', '.join(skipped)}, and the work went wrong on exactly this")
     by = {x["id"]: x for x in recs}
-    for rel, to in r.get("links", []): print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
+    for rel, to in r.get("links", []):
+        print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
     for x in recs:
         for rel, to in x.get("links", []):
-            if to == r["id"]: print(f"    {settings.RELS[rel]} <- {x['id']}  {x['tag']}")
+            if to == i:
+                print(f"    {settings.RELS[rel]} <- {x['id']}  {x['tag']}")
 
 
-def brief(recs, a):
-    mine = lookup.pick(recs, argparse.Namespace(area=a.area))
-    live = [r for r in mine if r["kind"] == "rule" and r["status"] in ("approved", "kept")]
-    print(f"# Memory for {a.area or 'every area'}" + (f", {a.part}" if a.part else ""))
-    print("\n## General ideas: ask each question of the whole work, start to end"); ideas(recs, a.area)
-    single = [r for r in mine if r["kind"] == "lesson"]
-    if single: print("\n## Lessons from single cases"); [print(f"- {r['id']} {r['what']}" + (f"\n  check the finished work: {r['check']}" if r.get("check") else "")) for r in single]
-    print("\n## Rules"); [print(f"- {r['id']} {r['what']}") for r in live] or print("- none approved yet")
-    print("\n## Facts"); [print(f"- {r['id']} {r['what']} ({r['source']})" + (f" Corrected since by: {r['later']}" if r.get("later") else "")) for r in mine if r["kind"] == "fact" and not any(rel == "about" and to.startswith("i") for rel, to in r.get("links", []))]
-    ev = [r for r in mine if r["kind"] == "event" and r.get("type") in ("verdict", "fault", "test")]
-    def section(title, rs):
-        if rs: print(f"\n## {title}"); [print(records.line(r)) for r in rs]
-    if a.part: section("Said about this part", [r for r in ev if r.get("part") == a.part and r["type"] != "fault"])
+def brief(recs: list[Record], options: argparse.Namespace) -> None:
+    """The starter set for a job: options gives its area, and the part if there is one."""
+    area, part = options.area, options.part
+    mine = lookup.pick(recs, argparse.Namespace(area=area))
+    print(f"# Memory for {area or 'every area'}" + (f", {part}" if part else ""))
+    print("\n## General ideas: ask each question of the whole work, start to end")
+    ideas(recs, area)
+    lessons = [r for r in mine if r["kind"] == "lesson"]
+    if lessons:
+        print("\n## Lessons from single cases")
+    for r in lessons:
+        print(f"- {r['id']} {r['what']}" + (f"\n  check the finished work: {r['check']}" if r.get("check") else ""))
+    print("\n## Rules")
+    rules = [r for r in mine if r["kind"] == "rule" and r["status"] in ("approved", "kept")]
+    print_or((f"- {r['id']} {r['what']}" for r in rules), "- none approved yet")
+    print("\n## Facts")
+    for r in mine:
+        if r["kind"] == "fact" and not any(to.startswith("i") for to in linked(r, "about")):
+            later = f" Corrected since by: {r['later']}" if r.get("later") else ""
+            print(f"- {r['id']} {r['what']} ({r['source']}){later}")
+    said = [r for r in mine if part and r.get("type") in ("verdict", "test") and r.get("part") == part]
+    if said:
+        print("\n## Said about this part")
+    for r in said:
+        print(records.line(r))
 
 
-def parts(recs):
-    return list(dict.fromkeys(r["part"] for r in sorted(recs, key=lambda r: r["date"]) if r.get("part")))
+# ---- the numbers ----
 
 
-def stats(recs):
-    print(f"{'part':14s} {'score':>12s} {'verdicts':>8s} {'rejected':>8s} {'reviews':>7s} {'found':>8s} {'missed':>9s} {'catch rate':>10s}")
-    for v in parts(recs):
-        m = [r for r in recs if r.get("part") == v]; ver = [r for r in m if r.get("type") == "verdict"]; rev = [r for r in m if r.get("type") == "review"]
-        known = [r["fails"] for r in rev if r.get("fails") is not None]; missed = sum(r.get("type") == "fault" for r in m)
-        rate = f"{sum(known) / (sum(known) + missed):.0%}" if known and sum(known) + missed else "-"
-        sc = [f"{r['score']:g}" for r in m if r.get("score") is not None]
-        print(f"{v:14s} {' > '.join(sc) or '-':>12s} {len(ver):8d} {sum(r['outcome'] == 'rejected' for r in ver):8d} {len(rev) or '-':>7} {sum(known) if known else '-':>8} {missed:9d} {rate:>10s}")
-    print("found = faults our own checks found; missed = faults only the user found; catch rate = found / both. '-' = rounds not logged with counts.")
-    c = collections.Counter(to for r in recs for rel, to in r.get("links", []) if rel == "missed_by")
-    print("\nfaults each check let through: " + (", ".join(f"{k[6:]} {n}" for k, n in c.most_common()) or "none"))
-    rules = [r for r in recs if r["kind"] == "rule"]; s = collections.Counter(r["status"] for r in rules)
-    print("rules: " + (", ".join(f"{k} {n}" for k, n in s.items()) or "none"))
-    done = s["kept"] + s["reverted"] + s["rejected"]
-    print(f"proposals that survived: {s['kept']} of {done} decided on a later part" if done else "proposals that survived: none judged yet")
-    vs = [(r, collections.Counter(rel for rel, _ in {tuple(l) for l in r.get("links", [])}), [len(r.get(x, [])) for x in ("not_followed", "did_not_fit", "unused")]) for r in recs if r.get("type") == "verdict"]; good, bad = (sum(k[x] for _, k, _ in vs) for x in ("helped_by", "misled_by")); left, unfit, old = (sum(u[n] for *_, u in vs) for n in range(3))
-    print(f"\nlessons accounted for: helped {good}, misled {bad}, fitted but not followed {left}, did not fit {unfit}" + (f", unused {old} (from before those two were told apart)" if old else "") + f", in {sum(bool(any(u) or k['helped_by'] or k['misled_by']) for _, k, u in vs)} of {len(vs)} verdicts")
-    got = worth.results(recs).values(); print(f"  as results: helped {sum(a for a, _ in got)}, misled {sum(b for _, b in got)}; a help counts for nothing where the verdict says the work went wrong on it. As proof that lessons work, the helps are {worth.cases(recs)} cases: several verdicts on one piece of work are one")
-    ls = [(x, p) for p in recs if p.get("status") == "revealed" for x in p["guess"].get("lessons") or []]; missed = lambda x, p: any(["about", v] in p.get("links", []) and i == x["id"] for v, i in worth.wrong(recs))
-    if ls: print("  before showing the work: " + "; ".join(f"{k} {sum(x['now'] == k for x, _ in ls)}" + (f" ({sum(bool(x.get('quote')) for x, _ in ls)} with a quote found in the work)" if k == "applied" else "") + f", {sum(x['now'] == k and missed(x, p) for x, p in ls)} of them went wrong all the same" for k in settings.PROOF))
-    seen = [r for r in recs if r.get("titles")]
-    if seen: print(f"  past events shown only as titles: {sum(r['titles'] for r in seen)}, opened {sum(r['opened'] for r in seen)}; none opened before {sum(not r['opened'] for r in seen)} of {len(seen)} verdicts")
-    by = {r["id"]: r for r in recs}; left = worth.ignored(recs)
-    print("  shown, not followed, and the work went wrong on exactly that: " + ("; ".join(f"{i} {by[i]['tag']} ({', '.join(v)})" for i, v in left.items() if i in by) or "none"))
+def stats(recs: list[Record]) -> None:
+    part_stats(recs)
+    rule_stats(recs)
+    lesson_stats(recs)
+
+
+def part_stats(recs: list[Record]) -> None:
+    row = "{:14s} {:>12s} {:>8} {:>8} {:>7} {:>8} {:>9} {:>10s}"
+    print(row.format("part", "score", "verdicts", "rejected", "reviews", "found", "missed", "catch rate"))
+    for part in dict.fromkeys(r["part"] for r in sorted(recs, key=lambda r: r["date"]) if r.get("part")):
+        mine = [r for r in recs if r.get("part") == part]
+        verdicts = [r for r in mine if r.get("type") == "verdict"]
+        reviews = [r for r in mine if r.get("type") == "review"]
+        found = [r["fails"] for r in reviews if r.get("fails") is not None]
+        missed = sum(r.get("type") == "fault" for r in mine)
+        faults = sum(found) + missed
+        print(
+            row.format(
+                part,
+                " > ".join(f"{r['score']:g}" for r in mine if r.get("score") is not None) or "-",
+                len(verdicts),
+                sum(r["outcome"] == "rejected" for r in verdicts),
+                len(reviews) or "-",
+                sum(found) if found else "-",
+                missed,
+                f"{sum(found) / faults:.0%}" if found and faults else "-",
+            )
+        )
+    print(
+        "found = faults our own checks found; missed = faults only the user found; catch rate = found / both. "
+        "'-' = rounds not logged with counts."
+    )
+
+
+def counted(counts: Iterable[tuple[str, int]]) -> str:
+    return ", ".join(f"{name} {n}" for name, n in counts) or "none"
+
+
+def rule_stats(recs: list[Record]) -> None:
+    missed = collections.Counter(to.removeprefix("check:") for r in recs for to in linked(r, "missed_by"))
+    print("\nfaults each check let through: " + counted(missed.most_common()))
+    status = collections.Counter(r["status"] for r in recs if r["kind"] == "rule")
+    print("rules: " + counted(status.items()))
+    judged = status["kept"] + status["reverted"] + status["rejected"]
+    survived = f"{status['kept']} of {judged} decided on a later part" if judged else "none judged yet"
+    print("proposals that survived: " + survived)
+
+
+def lesson_stats(recs: list[Record]) -> None:
+    """Whether lessons are followed, and what following them led to."""
+    verdicts = [r for r in recs if r.get("type") == "verdict"]
+    total: collections.Counter[str] = collections.Counter()
+    accounted = 0
+    for r in verdicts:
+        links = set(map(tuple, r.get("links", [])))
+        own = collections.Counter(rel for rel, _ in links if rel in ("helped_by", "misled_by"))
+        own.update({field: len(r.get(field, [])) for field in ("not_followed", "did_not_fit", "unused")})
+        accounted += any(own.values())
+        total += own
+    unused = f", unused {total['unused']} (from before those two were told apart)" if total["unused"] else ""
+    print(
+        f"\nlessons accounted for: helped {total['helped_by']}, misled {total['misled_by']}, fitted but not followed "
+        f"{total['not_followed']}, did not fit {total['did_not_fit']}{unused}, in {accounted} of {len(verdicts)} verdicts"
+    )
+    results = worth.results(recs).values()
+    print(
+        f"  as results: helped {sum(helped for helped, _ in results)}, misled {sum(misled for _, misled in results)}; "
+        "a help counts for nothing where the verdict says the work went wrong on it. "
+        f"As proof that lessons work, the helps are {worth.cases(recs)} cases: several verdicts on one piece of work are one"
+    )
+    check_stats(recs)
+    listed = [r for r in recs if r.get("titles")]
+    if listed:
+        print(
+            f"  past events shown only as titles: {sum(r['titles'] for r in listed)}, opened {sum(r['opened'] for r in listed)}; "
+            f"none opened before {sum(not r['opened'] for r in listed)} of {len(listed)} verdicts"
+        )
+    by = {r["id"]: r for r in recs}
+    ignored = "; ".join(f"{i} {by[i]['tag']} ({', '.join(why)})" for i, why in worth.ignored(recs).items() if i in by)
+    print("  shown, not followed, and the work went wrong on exactly that: " + (ignored or "none"))
+
+
+def check_stats(recs: list[Record]) -> None:
+    """How the checks made before showing the work turned out, once the verdict was there."""
+    wrong = worth.wrong(recs)
+    checks = [
+        (lesson, any((verdict, lesson["id"]) in wrong for verdict in linked(guess, "about")))
+        for guess in recs
+        if guess.get("status") == "revealed"
+        for lesson in guess["guess"].get("lessons") or []
+    ]
+    if not checks:
+        return
+    quoted = sum(bool(lesson.get("quote")) for lesson, _ in checks)
+    out = []
+    for now in settings.PROOF:
+        mine = [(lesson, failed) for lesson, failed in checks if lesson["now"] == now]
+        found = f" ({quoted} with a quote found in the work)" if now == "applied" else ""
+        out.append(f"{now} {len(mine)}{found}, {sum(failed for _, failed in mine)} of them went wrong all the same")
+    print("  before showing the work: " + "; ".join(out))
