@@ -669,8 +669,72 @@ class Memory(unittest.TestCase):
         self.assertLessEqual(len(full), hook.MAX_CHARS)
         self.assertIn("about the zeppelin", full)
         self.assertRegex(full, r"\d+ more did not fit here: call recall")
-        self.assertEqual(ask("s3", "tell me about w9x1 w9x2 w9x3"), "")  # others fit now, but it knows of all of them
+        self.assertEqual(ask("s3", "ok, commit it"), "")
+        more = ask("s3", "tell me about w9x1 w9x2 w9x3")  # it knew that others exist, not what they say
+        self.assertEqual(re.findall(r"^- (\w+):", more, re.M), ["t9"])
+        self.assertEqual(ask("s3", "tell me about w9x1 w9x2 w9x3"), "")
         self.assertRegex(ask("s3", event="SessionStart"), r"\d+ more did not fit here: call recall")
+
+    def test_the_hook_chooses_when_not_all_lessons_fit(self):
+        """It took three that fitted and then the oldest: of 100 invented lessons 43% of those that fitted a job came."""
+        settings.choices().unlink(missing_ok=True)
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        fill = "so that nobody has to ask about it again when the next one of these is due " * 3
+
+        def lesson(n: int, thing: str, *links: list[str]) -> dict[str, object]:
+            more = {"check": "Is it?", "source": "ours", "only_here": "w", "links": list(links)}
+            what = f"The {thing} gets a rim of copper, {fill}".strip()
+            return {
+                "id": f"l{n:03d}",
+                "kind": "lesson",
+                "date": "2026-01-01",
+                "for": ["all"],
+                "tag": f"t{n}",
+                "what": what,
+            } | more
+
+        def verdict(n: int, part: str) -> dict[str, object]:
+            more = {"part": part, "said": "ok", "outcome": "liked", "source": "user", "for": ["all"]}
+            return {
+                "id": f"e{n:03d}",
+                "kind": "event",
+                "type": "verdict",
+                "date": "2026-01-01",
+                "tag": f"v{n}",
+                "what": f"v{n}",
+            } | more
+
+        rests = [["proven_by", f"e00{n}"] for n in (1, 2, 3)]
+        same = [["proven_by", f"e00{n}"] for n in (3, 4, 5)]  # three verdicts on one piece of work are one
+        recs = [verdict(n, part) for n, part in enumerate(("hall", "yard", "roof", "roof", "roof"), 1)]
+        recs += [lesson(1, "kettle lid"), lesson(2, "gate", *rests), lesson(3, "fence", *same)]
+        recs += [lesson(n, "zither string" if n in (5, 6, 7, 8, 9) else f"thing{n}") for n in range(4, 61)]
+        store.write(settings.file("a"), "".join(json.dumps(r) + "\n" for r in recs))
+        store.adopt("a")
+        self.assertEqual([worth.proven(recs).get(i) for i in ("l001", "l002", "l003")], [None, 3, 1])
+
+        def ask(prompt: str, chat: str = "one") -> list[str]:
+            out, given = io.StringIO(), {"cwd": str(folder), "prompt": prompt, "session_id": chat}
+            given["hook_event_name"] = "UserPromptSubmit"
+            with contextlib.redirect_stdout(out), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))):
+                hook.main([])
+            self.assertLessEqual(len(out.getvalue()), hook.MAX_CHARS + 1)
+            return re.findall(r"^- (\w+):", out.getvalue(), re.M)
+
+        first = ask("tune the zither string")
+        self.assertEqual(set(first[:5]), {"t5", "t6", "t7", "t8", "t9"})
+        self.assertEqual(first[5:8], ["t2", "t60", "t59"])  # well proven, then the newest
+        self.assertNotIn("t3", first)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "one"}):
+            self.assertNotIn("l001", choicelog.from_hook("a"))
+            self.assertEqual(ask("now the kettle lid"), ["t1"])
+            self.assertTrue({"l001", "l005"} <= set(choicelog.from_hook("a")))  # recall knows of both
+        lines = [json.loads(line) for line in settings.choices().read_text().splitlines()]
+        self.assertEqual(lines[-1]["since"], lines[0]["at"])
+        lines[-1]["since"] = lines[0]["at"] = "2020-01-01T00:00:00+00:00"
+        settings.choices().write_text("".join(json.dumps(line) + "\n" for line in lines))
+        self.assertGreater(len(ask("now the kettle lid")), 20)  # an hour after the first, all again
 
     def test_a_lesson_skipped_on_failed_work_comes_first(self):
         """Agents said which lesson they had not followed, and 13 of 17 times nobody heard of it again."""
