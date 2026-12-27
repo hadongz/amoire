@@ -259,6 +259,7 @@
 <style>
   aside {
     height: 100%;
+    min-width: min-content;
     overflow: auto;
     padding: 0 24px 32px;
     overflow-wrap: anywhere;
@@ -275,6 +276,8 @@
     min-width: 44px;
     height: 44px;
     color: var(--ink2);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .tabs button:hover {
     color: var(--ink);
@@ -463,9 +466,14 @@
   @media (max-width: 900px) {
     aside {
       height: auto;
+      min-width: 0;
       overflow: visible;
       border-left: 0;
       padding-inline: 16px;
+    }
+    .tabs {
+      flex-wrap: wrap;
+      row-gap: 0;
     }
   }
 </style>

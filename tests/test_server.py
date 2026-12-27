@@ -1,6 +1,7 @@
 import contextlib
 import datetime
 import http.client
+import http.server
 import io
 import json
 import os
@@ -44,6 +45,9 @@ import settings
 import store
 import tools_read
 import worth
+
+# uninstall deletes the environment it runs in if install.sh made it, so with the installed Python the tests removed the real app
+installer.remove_app_later = lambda path: None
 
 SECRET = "please never make the robot walk like that again"
 
@@ -1814,6 +1818,91 @@ class Memory(unittest.TestCase):
                 self.fail("detached map did not answer")
             time.sleep(0.05)
         self.assertIn(b"<title>amoire</title>", body)
+
+    def test_the_map_can_restart_a_running_one(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        code = f"import sys;sys.path.insert(0,{str(SRC)!r});import app;app.PORT={port};app.main()"
+
+        def start(*flags):
+            r = subprocess.run(
+                [sys.executable, "-c", code, *flags, "--no-open"], capture_output=True, text=True, timeout=15
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            found = re.search(r"detached, pid (\d+)", r.stdout)
+            self.assertTrue(found, r.stdout)
+            return int(found.group(1)), r.stdout
+
+        def stop(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+        def wait_map():
+            deadline = time.time() + 5
+            while True:
+                try:
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                    c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+                    resp = c.getresponse()
+                    body = resp.read()
+                    c.close()
+                    if resp.status == 200:
+                        return body
+                except OSError:
+                    pass
+                if time.time() > deadline:
+                    self.fail("map did not answer")
+                time.sleep(0.05)
+
+        first, _ = start("--detach")
+        self.addCleanup(stop, first)
+        self.assertIn(b"<title>amoire</title>", wait_map())
+        second, out = start("--restart", "--detach")
+        self.addCleanup(stop, second)
+        self.assertNotEqual(first, second)
+        self.assertIn(f"Stopped the map (pid {first})", out)
+        self.assertIn(b"<title>amoire</title>", wait_map())
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                os.kill(first, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("old map still runs")
+
+    def test_restart_leaves_another_program_on_the_port(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        class Other(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"<title>other</title>")
+
+        other = http.server.ThreadingHTTPServer(("127.0.0.1", port), Other)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        code = f"import sys;sys.path.insert(0,{str(SRC)!r});import app;app.PORT={port};app.main()"
+        r = subprocess.run(
+            [sys.executable, "-c", code, "--restart", "--no-open"], capture_output=True, text=True, timeout=15
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"Port {port} is taken", r.stderr)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+        c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+        self.assertIn(b"<title>other</title>", c.getresponse().read())
+        c.close()
 
     def test_refused(self):
         for o, a in (
@@ -3764,6 +3853,40 @@ class Setup(unittest.TestCase):
             installer.uninstall(self.home, yes=True, purge_memory=True, env={}, log=lambda *a: None)
             self.assertEqual(seen, [fake_app])
             self.assertFalse((self.home / "amoire-data").exists())
+
+    def test_nothing_here_removes_the_app_it_runs_in(self):
+        app_folder = Path(self.d.name) / "installed"
+        app_folder.mkdir()
+        (app_folder / ".amoire-install").touch()
+        logs = []
+        with mock.patch.object(sys, "prefix", str(app_folder)), mock.patch.object(subprocess, "Popen") as started:
+            installer.uninstall(self.home, yes=True, env={}, log=logs.append)
+        self.assertIn(f"{app_folder} will be removed", "\n".join(logs))  # it did get as far as the removal
+        started.assert_not_called()
+
+    def test_uninstall_of_another_home_keeps_the_app(self):
+        """`uninstall --home /tmp/x --yes` is a try-out: it deleted the real app."""
+        app_folder = Path(self.d.name) / "installed"
+        app_folder.mkdir()
+        (app_folder / ".amoire-install").touch()
+        other = Path(self.d.name) / "other"
+        other.mkdir()
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "AMOIRE_DATA": str(self.home / "amoire-data")}
+
+        def removed(*a):
+            seen = []
+            with (
+                mock.patch.dict(os.environ, env, clear=True),  # nothing in it may lead to the real configs
+                mock.patch.object(sys, "prefix", str(app_folder)),
+                mock.patch.object(installer, "remove_app_later", seen.append),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                installer.main(["uninstall", "--yes", *a])
+            return seen
+
+        self.assertEqual(removed("--home", str(other)), [])
+        self.assertEqual(removed("--home", str(self.home)), [app_folder])  # the same home, only spelled out
+        self.assertEqual(removed(), [app_folder])
 
     def test_home_flag_moves_amoires_own_state_and_memory(self):
         """--home must also move amoire's own state and memory, or a try-out (uninstall --home --purge-memory) deletes the real memory."""

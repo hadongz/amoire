@@ -429,7 +429,7 @@
   {#if tip && tip.n.key !== sel}<div class="tip" style="left:{tip.x}px;top:{tip.y}px">
       <b>{tip.n.title}</b><span
         >{tip.n.kind === "general"
-          ? `${near.get("general").length} lessons that hold in every project`
+          ? `${near.get("general").length} that other projects can recall when the job fits`
           : tip.n.kind + (tip.n.part ? `, ${tip.n.part}` : "")}</span
       >
     </div>{/if}

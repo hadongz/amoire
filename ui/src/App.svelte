@@ -281,7 +281,7 @@
   }
   main {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 404px;
+    grid-template-columns: minmax(0, 1fr) minmax(min-content, 404px);
   }
   main > :global(*) {
     min-height: 0;
@@ -377,7 +377,7 @@
   }
   @media (max-width: 1180px) {
     main {
-      grid-template-columns: minmax(0, 1fr) 340px;
+      grid-template-columns: minmax(0, 1fr) minmax(min-content, 340px);
     }
   }
   @media (max-width: 900px) {

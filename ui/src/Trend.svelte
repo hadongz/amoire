@@ -1,7 +1,7 @@
 <script>
   import { tone } from "./memory.js"
   let { verdicts, sel, onpick } = $props()
-  let W = $state(400)
+  let W = $state(0)
   let at = $state(null)
   const H = 150
   const MIDDLE = H / 2 // a mark of 5
@@ -36,29 +36,31 @@
   </div>
   <div bind:clientWidth={W}>
     {#if verdicts.length}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_no_interactive_element_to_noninteractive_role -->
-      <svg
-        width={W}
-        height={H}
-        role="application"
-        aria-label="Last {verdicts.length} verdicts, oldest first. Arrow keys move, Enter opens."
-        tabindex="0"
-        onpointermove={move}
-        onpointerleave={() => (at = null)}
-        onclick={() => v && onpick(v.node.key)}
-        onkeydown={key}
-        onblur={() => (at = null)}
-      >
-        <text x="0" y="11">10</text><text x="0" y={MIDDLE + 4}>5</text><text x="0" y={H - 2}>0</text>
-        <line x1={L} x2={W} y1={MIDDLE} y2={MIDDLE} />
-        {#each verdicts as d, i (d.node.key)}<rect
-            x={x(i) - wide / 2}
-            width={wide}
-            {...bar(d)}
-            style="--tone:var(--{tone(d.node)})"
-            class={{ read: !d.given, dim: at != null && i !== at, sel: d.node.key === sel }}
-          />{/each}
-      </svg>
+      {#if W}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_no_interactive_element_to_noninteractive_role -->
+        <svg
+          viewBox="0 0 {W} {H}"
+          height={H}
+          role="application"
+          aria-label="Last {verdicts.length} verdicts, oldest first. Arrow keys move, Enter opens."
+          tabindex="0"
+          onpointermove={move}
+          onpointerleave={() => (at = null)}
+          onclick={() => v && onpick(v.node.key)}
+          onkeydown={key}
+          onblur={() => (at = null)}
+        >
+          <text x="0" y="11">10</text><text x="0" y={MIDDLE + 4}>5</text><text x="0" y={H - 2}>0</text>
+          <line x1={L} x2={W} y1={MIDDLE} y2={MIDDLE} />
+          {#each verdicts as d, i (d.node.key)}<rect
+              x={x(i) - wide / 2}
+              width={wide}
+              {...bar(d)}
+              style="--tone:var(--{tone(d.node)})"
+              class={{ read: !d.given, dim: at != null && i !== at, sel: d.node.key === sel }}
+            />{/each}
+        </svg>
+      {/if}
       <p>
         Up is above 5. Solid: you gave the number, outlined: read from your reply. Red went wrong, white went right,
         grey was in between.
@@ -107,6 +109,7 @@
   }
   svg {
     display: block;
+    width: 100%;
     cursor: pointer;
     touch-action: pan-y;
   }
