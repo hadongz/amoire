@@ -30,6 +30,7 @@ import appconfig
 import choicelog
 import hook
 import installer
+import sessions
 import lookup
 import memory
 import migrate
@@ -459,6 +460,17 @@ class Memory(unittest.TestCase):
         self.assertIn("not that it is safe", none)
         self.assertNotIn("went", none)
 
+    def test_a_mark_outranks_the_case(self):
+        """A 7 with one fault was listed as work that went wrong, against the user's own number."""
+        liked = {"type": "verdict", "case": "wrong", "score": 7, "outcome": "edited"}
+        improve = {"type": "verdict", "case": "wrong", "felt": 6, "outcome": "edited"}
+        bad = {"type": "verdict", "case": "right", "felt": 3, "outcome": "open"}
+        self.assertEqual([worth.ended(r) for r in (liked, improve, bad)], ["right", None, "wrong"])
+        # "rejected" is the agent's word too: a 6 read from the reply outranks it, no mark at all does not
+        self.assertIsNone(worth.ended({**improve, "case": None, "outcome": "rejected"}))
+        self.assertEqual(worth.ended({"outcome": "rejected"}), "wrong")
+        self.assertTrue(worth.missed(liked))  # the point it missed still counts against the lesson
+
     def test_a_choice_stays_short(self):
         """It is asked several times in a job, so about 1,000 tokens at the most, however long the records are."""
         long = "built at once " * 300
@@ -699,7 +711,7 @@ class Memory(unittest.TestCase):
             "- river: Mind the river Check: Is the river fine? Skipped last time (2/10): the spoon broke", text
         )
         self.assertIn(
-            "not followed in e003, e004, and the work went wrong", server.recall(self.cc("a"), {"about": "river"})
+            "not followed in e003, e004, and the work missed it", server.recall(self.cc("a"), {"about": "river"})
         )
         judge("knife", 4, not_followed=["l001", "l002", "l004"])
         self.assertEqual(text.count("Skipped last time"), 2)
@@ -1336,13 +1348,13 @@ class Memory(unittest.TestCase):
                 "not_followed": ["i002"],
             },
         )
-        self.assertRegex(t, "not followed, and the work went wrong on exactly that: i002")
+        self.assertRegex(t, "not followed, and the work missed exactly that: i002")
         self.assertRegex(t, "Not counted as a help.*: i001")
         self.assertEqual(worth.results(store.load("a")), {})
         t = server.recall(c, {"about": "clear"})
-        self.assertIn("not followed in e003, and the work went wrong", t)
+        self.assertIn("not followed in e003, and the work missed it", t)
         self.assertIn("not followed in e003", self.cmd("a", "get", "i002"))
-        self.assertIn("went wrong: i002 Clear (e003)", self.cmd("a", "stats"))
+        self.assertIn("missed it: i002 Clear (e003)", self.cmd("a", "stats"))
         t = server.remember(
             c,
             {
@@ -4361,6 +4373,101 @@ class Migration(unittest.TestCase):
             logs.clear()
             installer.offer_migration(self.home, logs.append)
             self.assertIn("Couldn't look", logs[0])
+
+
+class Codex(unittest.TestCase):
+    """Codex keeps TOML, its hooks share one file with the user's own, and its sessions are one file each."""
+
+    def setUp(self):
+        Memory.setUp(self)
+        self.home = Path(self.d.name) / "home"
+        self.codex = self.home / ".codex"
+        self.codex.mkdir(parents=True)
+
+    def setup_codex(self):
+        installer.run(self.home, read=lambda p: "y", env={}, log=lambda *a: None, command=["/x/amoire", "server"])
+
+    def test_setup_and_uninstall_leave_the_files_as_they_were(self):
+        config = self.codex / "config.toml"
+        theirs = '# mine\nmodel = "m"\n\n[mcp_servers.other]\ncommand = "o"  # kept\n\n[features]\nmemories = true\n'
+        config.write_text(theirs)
+        (self.codex / "AGENTS.md").write_text("Mine.\n")
+        own_hook = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}
+        (self.codex / "hooks.json").write_text(json.dumps(own_hook))
+        with mock.patch.object(appconfig.shutil, "which", return_value=None):
+            self.setup_codex()
+            once = config.read_text()
+            self.setup_codex()
+            self.assertEqual(config.read_text(), once)
+            self.assertIn(theirs, once)
+            self.assertIn('[mcp_servers.amoire]\ncommand = "/x/amoire"\nargs = ["server"]\n', once)
+            self.assertIn(appconfig.MEMORY_MARK, (self.codex / "AGENTS.md").read_text())
+            hooks = json.loads((self.codex / "hooks.json").read_text())["hooks"]
+            self.assertEqual(set(hooks), {"Stop", "UserPromptSubmit", "SessionStart", "SubagentStart"})
+            # what Codex writes when the user approves a tool goes with the server
+            config.write_text(once + '\n[mcp_servers.amoire.tools.recall]\napproval_mode = "approve"\n')
+            installer.uninstall(self.home, yes=True, env={}, log=lambda *a: None)
+        self.assertEqual(config.read_text(), theirs)
+        self.assertEqual((self.codex / "AGENTS.md").read_text(), "Mine.\n")
+        self.assertEqual(json.loads((self.codex / "hooks.json").read_text()), own_hook)
+
+    def test_an_earlier_entry_comes_back_and_its_privacy_choice_stays(self):
+        config = self.codex / "config.toml"
+        theirs = (
+            '[mcp_servers.amoire]\ncommand = "old"\nargs = [\n  "server",\n  "--hide-said",\n]\ntool_timeout_sec = 9\n'
+        )
+        config.write_text(theirs)
+        appconfig.install_mcp(self.home, ["/new/amoire", "server"], ["codex"], env={}, log=lambda *a: None)
+        self.assertEqual(
+            config.read_text(),
+            '[mcp_servers.amoire]\ncommand = "/new/amoire"\nargs = ["server", "--hide-said"]\ntool_timeout_sec = 9\n',
+        )
+        appconfig.revert_mcp(self.home, env={}, log=lambda *a: None)
+        self.assertEqual(config.read_text(), theirs)
+
+    def test_a_form_that_cannot_be_edited_is_left_alone(self):
+        config = self.codex / "config.toml"
+        for theirs in ('mcp_servers = { other = { command = "o" } }\n', '[mcp_servers]\namoire.command = "a"\n'):
+            config.write_text(theirs)
+            logs = []
+            self.assertEqual(installer.editable(self.home, ["codex"], ["x"], {}, logs.append), [])
+            self.assertEqual(config.read_text(), theirs)
+
+    def test_the_override_file_gets_the_section_when_codex_reads_it(self):
+        (self.codex / "AGENTS.override.md").write_text("Over.\n")
+        appconfig.setup_main_memory(self.home, ["codex"], env={}, log=lambda *a: None)
+        self.assertIn(appconfig.MEMORY_MARK, (self.codex / "AGENTS.override.md").read_text())
+        self.assertFalse((self.codex / "AGENTS.md").exists())
+        appconfig.revert_main_memory(self.home, env={}, log=lambda *a: None)
+        self.assertEqual((self.codex / "AGENTS.override.md").read_text(), "Over.\n")
+
+    def test_sessions_give_what_was_typed_and_answered(self):
+        folder = self.codex / "sessions/2026/12/01"
+        folder.mkdir(parents=True)
+
+        def line(kind, payload):
+            return json.dumps({"timestamp": "2026-12-01T10:00:00Z", "type": kind, "payload": payload}) + "\n"
+
+        def item(kind, block, text):
+            content = [{"type": block, "text": text}]
+            return line("event_msg", {"type": "item_completed", "item": {"type": kind, "content": content}})
+
+        meta = {"id": "s1", "cwd": str(self.home), "thread_source": "user", "source": "cli"}
+        injected = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "# AGENTS.md"}]}
+        (folder / "rollout-a.jsonl").write_text(
+            line("session_meta", meta)
+            + line("response_item", injected)
+            + item("UserMessage", "text", "too dull")
+            + item("AgentMessage", "Text", "noted")
+        )
+        (folder / "rollout-b.jsonl").write_text(
+            line("session_meta", {**meta, "id": "s2", "thread_source": "subagent"})
+            + item("UserMessage", "text", "from the parent agent")
+        )
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.codex)}):
+            found = list(sessions.codex_sessions([]))
+        turns = [(t["who"], t["text"]) for source in found for t in source["turns"]]
+        self.assertEqual(turns, [("user", "too dull"), ("agent", "noted")])
 
 
 class Repair(unittest.TestCase):

@@ -316,7 +316,7 @@ def in_hook(name: str | None, mine: list[Record], raw: list[Record]) -> set[str]
 def not_followed(r: Record, skipped: dict[str, list[str]]) -> str:
     if r["id"] not in skipped:
         return ""
-    return f"\n  not followed in {', '.join(skipped[r['id']])}, and the work went wrong"
+    return f"\n  not followed in {', '.join(skipped[r['id']])}, and the work missed it"
 
 
 def best_lesson(
@@ -456,10 +456,13 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
             f"{'instead' if choosing else 'choosing'} is empty: give both, what you are about to do and at least one other way you "
             "could take. Without another way it is no choice"
         )
-    past = {r["id"]: r for r in mine if r.get("type") == "verdict" and worth.ended(r)}
+    past = {r["id"]: r for r in mine if r.get("type") == "verdict" and (worth.ended(r) or worth.missed(r))}
     hits = [hit for hit in lookup.search(name, f"{choosing} {instead}", past) if not hit["weak"]]
     closest = [past[hit["id"]] for hit in hits[:CHOICE_LOOK]]
-    wrong = [r for r in closest if worth.ended(r) == "wrong"]
+    # work that went wrong, and then what was in between and had a miss
+    wrong = sorted(
+        (r for r in closest if worth.missed(r) and worth.ended(r) != "right"), key=lambda r: not worth.ended(r)
+    )
     right = [r for r in closest if worth.ended(r) == "right"]
     # warnings first: by rank alone, two approvals stood above the one that mattered
     warnings = wrong[:MAX_WARNINGS]
@@ -485,7 +488,8 @@ def past_choice(r: Record, quotes: Quotes) -> str:
         text, most = " ".join(str(r[field]).split()), CHOICE_CUT[field]
         return safe(text if len(text) <= most else text[:most].rsplit(" ", 1)[0] + " ...", quotes)
 
-    head = f"{title(r, quotes)}: went {worth.ended(r)}"
+    ended = worth.ended(r)
+    head = f"{title(r, quotes)}: {f'went {ended}' if ended else 'needed improvement'}"
     if worth.mark(r) is not None:
         head += f", {'' if r.get('score') is not None else 'about '}{worth.mark(r):g}/10"
     lines = [head]

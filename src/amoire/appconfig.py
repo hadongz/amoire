@@ -20,16 +20,18 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import codex_toml
 import settings
 
 Json = dict[str, Any]
 Log = Callable[[str], object]
 Env = Mapping[str, str]
 
-LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "copilot": "GitHub Copilot CLI"}
+LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "copilot": "GitHub Copilot CLI", "codex": "Codex"}
 SERVERS = {"claude": ("mcpServers",), "opencode": ("mcp", "servers"), "copilot": ("mcpServers",)}  # where in its config
 HIDE = "--hide-said"
-OUR_TRACES = ("amoire", "autoMemoryEnabled")  # what setup puts into a JSON file
+OUR_TRACES = ("amoire", "autoMemoryEnabled")  # what setup puts into a config file
+MERGED = ("claude", "codex")  # their hooks share a file with the user's own; the others get a file of ours
 MEMORY_MARK = "amoire is the only memory"
 MEMORY_CHOICE = "- Before you act on a job, ask `recall` with choosing and instead about the step that would be most costly to redo, such as building the whole once a part was liked. Then tell me what is different this time, before you go on.\n"
 MEMORY_OLD = f"""# Memory
@@ -65,7 +67,14 @@ def copilot_dir(home: Path, env: Env | None = None) -> Path:
     return Path(override).expanduser() if override else home / ".copilot"
 
 
+def codex_dir(home: Path, env: Env | None = None) -> Path:
+    override = (os.environ if env is None else env).get("CODEX_HOME")
+    return Path(override).expanduser() if override else home / ".codex"
+
+
 def config_path(app: str, home: Path, env: Env | None = None) -> Path:
+    if app == "codex":
+        return codex_dir(home, env) / "config.toml"
     if app == "claude":
         return home / ".claude.json"
     if app == "opencode":
@@ -74,6 +83,10 @@ def config_path(app: str, home: Path, env: Env | None = None) -> Path:
 
 
 def instructions_path(app: str, home: Path, env: Env | None = None) -> Path:
+    if app == "codex":  # Codex reads only the override file when that one holds anything
+        override = codex_dir(home, env) / "AGENTS.override.md"
+        holds = override.exists() and override.read_text(encoding="utf-8", errors="replace").strip()
+        return override if holds else codex_dir(home, env) / "AGENTS.md"
     if app == "claude":
         return home / ".claude/CLAUDE.md"
     if app == "opencode":
@@ -91,6 +104,7 @@ def detect(home: Path, which: Callable[[str], str | None] = shutil.which, env: E
         "claude": [home / ".claude", home / ".claude.json"],
         "opencode": [home / ".config/opencode"],
         "copilot": [copilot_dir(home, env)],
+        "codex": [codex_dir(home, env)],
     }
     return [app for app, paths in traces.items() if any(path.exists() for path in paths) or which(app)]
 
@@ -152,9 +166,14 @@ def unreadable(home: Path, app: str, env: Env | None = None, only_ours: bool = F
     """Why setup or uninstall can't edit this app's JSON files, else None. Comments make them unreadable too.
     only_ours: pass over a file that holds nothing setup writes, so there is nothing to take out of it.
     """
-    paths = [config_path(app, home, env), *([claude_settings(home)] if app == "claude" else [])]
+    paths = [config_path(app, home, env), *([hook_paths(home, app, env)] if app in MERGED else [])]
     for path in paths:
         try:
+            if path.suffix == ".toml":
+                why = codex_toml.refusal(read(path))
+                if why and not (only_ours and "amoire" not in read(path)):
+                    return f"{path} {why}"
+                continue
             load_json(path)
         except (ValueError, OSError) as error:
             if only_ours and isinstance(error, ValueError):
@@ -163,6 +182,10 @@ def unreadable(home: Path, app: str, env: Env | None = None, only_ours: bool = F
                     continue
             return str(error)
     return None
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 def edit_json(path: Path, change: Callable[[Json], object]) -> bool:
@@ -213,6 +236,27 @@ def hides_said(config: Json, app: str) -> bool:
     return HIDE in [*(command if isinstance(command, list) else []), *(args if isinstance(args, list) else [])]
 
 
+def hides_said_in(app: str, home: Path, env: Env | None = None) -> bool:
+    path = config_path(app, home, env)
+    if app == "codex":
+        return f'"{HIDE}"' in codex_toml.split(read(path))[0]
+    return hides_said(load_json(path), app)
+
+
+def add_codex_server(path: Path, command: list[str]) -> tuple[bool, str]:
+    """(whether the file changed, amoire's tables as they were)."""
+    text = read(path)
+    why = codex_toml.refusal(text)
+    if why:
+        raise ValueError(f"{path} {why}")
+    previous = codex_toml.split(text)[0]
+    if f'"{HIDE}"' in previous and HIDE not in command:
+        command = [*command, HIDE]  # setup must not undo a choice about privacy
+    new = codex_toml.with_server(text, command)
+    codex_toml.parsed(new)  # never write what can't be read back
+    return write_text(path, new), previous
+
+
 def add_server(config: Json, app: str, command: list[str]) -> None:
     if hides_said(config, app) and HIDE not in command:
         command = [*command, HIDE]  # setup must not undo a choice about privacy
@@ -249,8 +293,12 @@ def install_mcp(
     for app in targets:
         path = config_path(app, home, env)
         existed = path.exists()
-        before = servers(load_json(path), app) or {}
-        changed = edit_json(path, partial(add_server, app=app, command=command))
+        if app == "codex":
+            changed, tables = add_codex_server(path, command)
+            before = {"amoire": tables} if tables else {}
+        else:
+            before = servers(load_json(path), app) or {}
+            changed = edit_json(path, partial(add_server, app=app, command=command))
         if changed:
             state.setdefault("mcp", {}).setdefault(
                 app,
@@ -273,6 +321,10 @@ def revert_mcp(home: Path, env: Env | None = None, state: Json | None = None, lo
     changed = []
     for app in LABELS:
         path = config_path(app, home, env)
+        if app == "codex":
+            if revert_codex_server(path, state.get("mcp", {}).get(app, {}), log):
+                changed.append(str(path))
+            continue
         try:
             config = load_json(path)
         except ValueError as error:
@@ -294,6 +346,23 @@ def revert_mcp(home: Path, env: Env | None = None, state: Json | None = None, lo
         changed.append(str(path))
         log(f"  reverted: {path}")
     return changed
+
+
+def revert_codex_server(path: Path, entry: Json, log: Log) -> bool:
+    text = read(path)
+    if not codex_toml.split(text)[0]:
+        return False
+    why = codex_toml.refusal(text)
+    if why:
+        log(f"  skipped {path}: it {why}")
+        return False
+    new = codex_toml.without_server(text, entry.get("previous") if entry.get("had") else None)
+    if not new and entry.get("created_file", True):
+        path.unlink()
+    else:
+        write_text(path, new)
+    log(f"  reverted: {path}")
+    return True
 
 
 # ---- the Memory section in the instruction files ----
@@ -482,6 +551,8 @@ def revert_auto_memory(home: Path, entry: Json | None, log: Log) -> bool:
 def hook_paths(home: Path, app: str, env: Env | None = None) -> Path:
     if app == "claude":
         return claude_settings(home)
+    if app == "codex":
+        return codex_dir(home, env) / "hooks.json"
     if app == "copilot":
         return copilot_dir(home, env) / "hooks" / "amoire.json"
     return home / ".config/opencode/plugins/amoire.ts"
@@ -493,8 +564,10 @@ CLAUDE_EVENTS = ("UserPromptSubmit", "SessionStart", "SubagentStart")
 
 def hook_text(app: str, command: list[str]) -> str:
     """The hook registration for one app. command is how to start `amoire hook`."""
-    if app == "claude":
+    if app in MERGED:
         handler = {"type": "command", "command": shlex.join(command), "timeout": 5}
+        if app == "codex":  # it cuts off what is over 2,500 tokens by itself, too close to what the hook may send
+            handler["additionalContextLimit"] = 5000
         after = {"matcher": "compact", "hooks": [dict(handler)]}
         plain = {"hooks": [handler]}
         return as_json({"hooks": {"UserPromptSubmit": [plain], "SessionStart": [after], "SubagentStart": [plain]}})
@@ -585,9 +658,9 @@ def install_hooks(
     changed = []
     for app in targets:
         path = hook_paths(home, app, env)
-        start = [*command, HIDE] if hides_said(load_json(config_path(app, home, env)), app) else command
+        start = [*command, HIDE] if hides_said_in(app, home, env) else command
         existed, before = path.exists(), path.read_text(encoding="utf-8") if path.exists() else None
-        if app == "claude":
+        if app in MERGED:
             config = load_json(path) if existed else {}
             hooks = config.get("hooks") or {}
             previous = copy.deepcopy(hooks.get("UserPromptSubmit"))
@@ -598,13 +671,13 @@ def install_hooks(
                 for handler in old:
                     handler["command"] = shlex.join(start)  # amoire may have moved
                 if not old:
-                    entry = json.loads(hook_text("claude", start))["hooks"][event][0]
+                    entry = json.loads(hook_text(app, start))["hooks"][event][0]
                     config.setdefault("hooks", {}).setdefault(event, []).append(entry)
             if not edit_json(path, lambda data, text=config: data.update(text)):
                 log(f"  already set: {path}")
                 continue
             state.setdefault("hooks", {}).setdefault(
-                "claude",
+                app,
                 {
                     "path": str(path),
                     "had": previous is not None and not ours,
@@ -636,13 +709,13 @@ def revert_hooks(home: Path, env: Env | None = None, state: Json | None = None, 
     for app in LABELS:
         entry = noted.get(app) or {}
         path = hook_paths(home, app, env)
-        if not entry and app != "claude":
+        if not entry and app not in MERGED:
             if path.exists() and "amoire" in path.read_text(encoding="utf-8"):
                 path.unlink()
                 changed.append(str(path))
                 log(f"  removed: {path}")
             continue
-        if app == "claude":
+        if app in MERGED:
             try:
                 config = load_json(path)
             except ValueError as error:
@@ -688,7 +761,13 @@ def revert_main_memory(home: Path, env: Env | None = None, state: Json | None = 
     if revert_auto_memory(home, noted.get("claude.settings"), log):
         changed.append(str(claude_settings(home)))
     for app in LABELS:
-        path = instructions_path(app, home, env)
-        if path.exists() and revert_instructions(path, noted.get(f"{app}.instructions") or {}, log):
-            changed.append(str(path))
+        paths = [instructions_path(app, home, env)]
+        if app == "codex":  # which file Codex reads may have changed since setup
+            paths = [codex_dir(home, env) / name for name in ("AGENTS.override.md", "AGENTS.md")]
+        for path in paths:
+            entry = noted.get(f"{app}.instructions") or {}
+            if entry.get("path") not in (None, str(path)):
+                entry = {}
+            if path.exists() and revert_instructions(path, entry, log):
+                changed.append(str(path))
     return changed

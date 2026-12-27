@@ -16,15 +16,20 @@ def mark(r: Record) -> float | None:
 
 
 def ended(r: Record) -> str | None:
-    """How a verdict came out: by its case, else by the user's answer or mark. None: in between."""
-    if r.get("case"):
-        return r["case"]
+    """How a verdict came out, by the mark, or without one by the user's answer. None: in between, such as work that only needed
+    improving. Its case is the agent's word on one point, so it never turns liked work into work that went wrong.
+    """
     value, outcome = mark(r), r.get("outcome")
-    if outcome == "rejected" or value is not None and value <= 5:
+    if value is None and outcome == "rejected" or value is not None and value <= 5:
         return "wrong"
     if outcome in ("approved", "liked") or value is not None and value >= 7:
         return "right"
     return None
+
+
+def missed(r: Record) -> bool:
+    """Whether the user had to point something out: the work went wrong as a whole, or on the point of its case."""
+    return r.get("case") == "wrong" or ended(r) == "wrong"
 
 
 def strengths(recs: list[Record]) -> dict[str, float]:
@@ -45,7 +50,7 @@ def strengths(recs: list[Record]) -> dict[str, float]:
 
 
 def wrong(recs: list[Record]) -> set[tuple[str, str]]:
-    """{(verdict id, lesson id)} where the work went wrong on that very lesson. It follows from the verdict (its
+    """{(verdict id, lesson id)} where the work missed that very lesson. It follows from the verdict (its
     case, and the lesson that rests on it), not from what an agent says it followed.
     """
     bad = {r["id"] for r in recs if r.get("case") == "wrong"}
@@ -54,7 +59,7 @@ def wrong(recs: list[Record]) -> set[tuple[str, str]]:
 
 def marks(recs: list[Record]) -> list[tuple[Record, str, str]]:
     """[(verdict, lesson id, link)]: the helped and misled that count, one verdict once for a lesson. Named as a
-    help while the work went wrong on it, a lesson gets nothing: the marks are the agent's own report, the
+    help while the work missed it, a lesson gets nothing: the marks are the agent's own report, the
     verdict is the outcome, and evidence should come from the outcome (IBM, arXiv 2611.26361).
     """
     bad = wrong(recs)
@@ -95,9 +100,9 @@ def merged(recs: list[Record]) -> dict[str, str]:
 
 
 def ignored(recs: list[Record]) -> dict[str, list[str]]:
-    """{lesson id: the verdicts that say it was not followed although the work went wrong on it}: it was shown, it
+    """{lesson id: the verdicts that say it was not followed although the work missed it}: it was shown, it
     was right, and nobody followed it. 'Did not fit' counts too: the verdict shows that it did. unused: records
-    from before the two were told apart. not_followed counts on any work that went wrong: only the agent links a verdict to
+    from before the two were told apart. not_followed counts on any work with a miss: only the agent links a verdict to
     a lesson, and of 17 such admissions 13 had no link and were never shown again (measured).
     """
     bad, now = wrong(recs), merged(recs)
@@ -105,13 +110,13 @@ def ignored(recs: list[Record]) -> dict[str, list[str]]:
     for r in recs:
         for field in ("unused", "not_followed", "did_not_fit"):
             for i in (now.get(x, x) for x in r.get(field, [])):
-                if (r["id"], i) in bad or field == "not_followed" and ended(r) == "wrong":
+                if (r["id"], i) in bad or field == "not_followed" and missed(r):
                     out.setdefault(i, []).append(r["id"])
     return out
 
 
 def skipped(recs: list[Record]) -> list[tuple[str, Record]]:
-    """[(lesson id, verdict)] where a lesson was not followed the last time it fitted, and the work went wrong. The
+    """[(lesson id, verdict)] where a lesson was not followed the last time it fitted, and the work had a miss. The
     newest first, of one verdict the lesson skipped most often. Followed since, it is off the list, so old faults don't pile up.
     """
     last: dict[str, tuple[int, Record]] = {}
@@ -123,7 +128,7 @@ def skipped(recs: list[Record]) -> list[tuple[str, Record]]:
         for rel in ("helped_by", "misled_by"):
             for i in linked(r, rel):
                 last.pop(now.get(i, i), None)
-        if ended(r) == "wrong":
+        if missed(r):
             for i in (now.get(x, x) for x in r.get("not_followed", [])):
                 last[i] = (place, r)
                 times[i] += 1

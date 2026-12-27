@@ -72,7 +72,9 @@ def context(cwd: str | None, prompt: str = "", hide: bool = False) -> tuple[str,
     first = list(costs)[:MAX_SKIPPED]
     texts = {r["id"]: line(r, quotes) + (costs[r["id"]] if r["id"] in first else "") for r in lessons}
     if first:
-        head += " Those that were skipped last time, and the work failed, come first: check them before anything else."
+        head += (
+            " Those that were skipped last time, and the work missed them, come first: check them before anything else."
+        )
     if len(head) + sum(len(text) + 1 for text in texts.values()) > ROOM:  # then those that fit the prompt go next
         fitting = [r["id"] for r in tools_read.pick(name, recs, prompt)[0]]
         lessons.sort(key=lambda r: r["id"] not in fitting)

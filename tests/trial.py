@@ -34,11 +34,13 @@ import settings
 import store
 import worth
 
-AGENT = "claude -p --strict-mcp-config --mcp-config {config} --setting-sources project --settings '{\"autoMemoryEnabled\": false}' --permission-mode acceptEdits --allowedTools mcp__amoire__recall,mcp__amoire__guess --no-session-persistence"
+AGENT = "claude -p --strict-mcp-config --mcp-config {config} --setting-sources project --settings '{\"autoMemoryEnabled\": false}' --permission-mode acceptEdits --allowedTools mcp__amoire__recall --no-session-persistence"
 TELLS = re.compile(
-    r"amoire|\brecall\b|\bmemory\b|\blessons?\b|\bpredict\w*|\bseal\w*|\bguess\w*|\bverdicts?\b|\b(?:[\w.-]+:)?[eifrlt]\d{3}\b",
+    r"amoire|\brecall\b|\bmemory\b|\blessons?\b|\bpredict\w*|\bseal\w*|\bguess\w*|\bverdicts?\b|\b(?:[\w.-]+:)?[eifrlt]\d{3}\b"
+    r"|\bpelajaran\w*|\bingatan\w*|\bmemori\b|\btebakan\w*",
     re.I,
-)  # what would tell the judge which side had the memory
+)  # what would tell the judge which side had the memory; the last four are the Indonesian words a reply in that language used
+LEAK = re.compile(r"amoire|memory\.py", re.I)  # a line about the memory, in any file the agent reads
 SIDES = ("with", "without")
 PASS, PILOT = (
     20,
@@ -104,13 +106,15 @@ def start(job, side, folder):
         sys.exit(f"{job['name']}: {tar.stderr.decode().strip()}")
     with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
         t.extractall(work, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
-    for f in [*work.rglob("CLAUDE.md"), *work.rglob("AGENTS.md")]:
-        f.write_text(
-            "\n".join(
-                l for l in f.read_text(encoding="utf-8").splitlines() if not re.search(r"amoire|memory\.py", l, re.I)
-            ),
-            encoding="utf-8",
-        )
+    for f in work.rglob("*.md"):  # skills, agents and READMEs too: they name amoire and memory.py
+        if ".git" in f.parts:
+            continue
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        kept = [l for l in lines if not LEAK.search(l)]
+        if len(kept) != len(lines):
+            f.write_text("\n".join(kept), encoding="utf-8")
+    for f in work.rglob("learning/memory.jsonl"):  # a copy of the memory: the side without amoire must not have it
+        f.unlink()
     for a in (
         ["init", "-q"],
         ["add", "-A"],
