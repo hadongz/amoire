@@ -90,10 +90,14 @@ TOOLS = [
                     "The user's exact words, never reworded. Required for a verdict, and for any kind if they said it; not quoted in what."
                 ),
                 "title": text("At most 8 words."),
-                "outcome": {"type": "string", "enum": settings.OUTCOMES, "description": "For a verdict."},
+                "outcome": {
+                    "type": "string",
+                    "enum": settings.OUTCOMES,
+                    "description": "rejected: called bad. edited: changes wanted.",
+                },
                 "score": number("For a verdict: the number from 0 to 10 the user gave. Never your own."),
                 "felt": number(
-                    "For a verdict without the user's number: how good they found it, read from their reply. Delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts over 1 to 3."
+                    "For a verdict without the user's number: how good they found it, read from their reply. Delighted 9, moves on content 7 to 8, good enough 7, wants changes 6 to 7, calls it bad or not to be done 1 to 5."
                 ),
                 "felt_why": text(
                     "With felt: the words or behaviour it rests on. Without felt: why the reply holds no judgement, such as a bare choice."

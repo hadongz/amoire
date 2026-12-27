@@ -26,6 +26,7 @@ import settings
 import store
 from appconfig import LABELS, Env, Json, Log
 from records import Record
+from screen import Plain, Screen
 from sessions import is_note
 
 Read = Callable[[str], str]  # asks the user one thing and returns the answer
@@ -112,11 +113,15 @@ def editable(home: Path, targets: list[str], command: list[str], env: Env | None
 def offer_hooks(home: Path, targets: list[str], read: Read, env: Env | None, log: Log) -> None:
     if ask_yes("Add automatic before-turn recall hooks (backups are made)? ", True, read):
         appconfig.install_hooks(home, targets, hook_command(), env=env, log=log)
+        if "codex" in targets:
+            log(
+                "One step is yours: Codex skips a new hook until you trust it. Open codex, type /hooks and trust amoire's."
+            )
     else:
         log("  agents will keep calling recall by themselves")
 
 
-def offer_migration(home: Path, log: Log = print) -> None:
+def offer_migration(home: Path, log: Log = print, screen: Plain | None = None) -> None:
     """Which sessions are worth keeping is a judgement, so an agent reads them and the user chooses. Setup only says
     that they are there. What goes wrong here must not stop a setup that is done.
     """
@@ -130,6 +135,7 @@ def offer_migration(home: Path, log: Log = print) -> None:
     finally:
         settings.HOME = old
     if not sources:
+        log("No earlier sessions or memory files found.")
         return
     files = sum(map(is_note, sources))
     projects = len({source["project"] for source in sources})
@@ -139,33 +145,44 @@ def offer_migration(home: Path, log: Log = print) -> None:
     log(
         "To bring over what they taught, open the agent app that may read them (its model will see their text) and say:"
     )
-    log("  " + migrate.sentence())
+    (screen or Plain()).copy(migrate.sentence(), log)
     log(
         "The agent proposes a list, and you choose what is saved. Claude Code deletes old sessions after a while, so don't wait long."
     )
 
 
 def run(
-    home: Path, read: Read = tty_input, env: Env | None = None, log: Log = print, command: list[str] | None = None
+    home: Path,
+    read: Read = tty_input,
+    env: Env | None = None,
+    log: Log = print,
+    command: list[str] | None = None,
+    screen: Plain | None = None,
 ) -> None:
+    screen = screen or Plain()
     command = command or server_command()
     found = appconfig.detect(home, env=env)
     targets = []
+    screen.step("Apps")
     if found:
         names = ", ".join(LABELS[app] for app in found)
         log(f"Found: {names}")
         everywhere = ask_yes(f"Add amoire's MCP server to all of them ({names})? ", True, read)
         targets = found if everywhere else choose_subset(found, read, log)
     else:
-        log("No supported agent app found (Claude Code, OpenCode, GitHub Copilot CLI).")
+        log("No supported agent app found (Claude Code, OpenCode, GitHub Copilot CLI, Codex).")
         log("You can still add amoire by hand: any app that starts a local MCP server can run: " + " ".join(command))
     targets = editable(home, targets, command, env, log)
     if targets:
         log("Installing the MCP server: " + " ".join(command))
         appconfig.install_mcp(home, command, targets, env=env, log=log)
+        screen.step("Memory")
         offer_main_memory(home, targets, read, env, log)
+        screen.step("Recall")
         offer_hooks(home, targets, read, env, log)
-    offer_migration(home, log)
+    screen.step("History")
+    offer_migration(home, log, screen)
+    screen.finish(bool(targets))
     log("Done. Close and reopen your agent apps; open a new session so amoire is loaded.")
     hint = f"{launcher() or 'amoire'} list --all"
     log(f"Backups of edited files sit beside them as *.bak-<time>. Check the memory with: {hint}")
@@ -355,7 +372,9 @@ def main(argv: list[str] | None = None) -> None:
         settings.redirect_home(home)
     try:
         if action == "setup":
-            run(home)
+            screen = Screen(home)
+            screen.banner()
+            run(home, read=lambda prompt: tty_input(screen.prompt(prompt)), log=screen.log, screen=screen)
         else:
             uninstall(home, yes=options.yes, purge_memory=options.purge_memory, keep_app=options.keep_app)
     except KeyboardInterrupt:

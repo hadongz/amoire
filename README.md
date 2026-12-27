@@ -29,12 +29,12 @@ You need Python 3.9 or newer, on macOS or Linux.
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/hadongz/amoire/master/install.sh)"
 ```
 
-This installs amoire into `~/.amoire-app` and starts a setup wizard. The wizard finds Claude Code, OpenCode and GitHub Copilot CLI, and asks before each of these:
+This installs amoire into `~/.amoire-app` and starts a setup wizard. The wizard finds Claude Code, OpenCode, GitHub Copilot CLI and Codex, and asks before each of these:
 
 1. Add amoire's MCP server to the apps it found.
-2. Add a Memory section to their global instructions, which makes amoire their main memory. OpenCode reads Claude Code's `CLAUDE.md` when it has no `AGENTS.md` of its own; then one section serves both.
+2. Add a Memory section to their global instructions, which makes amoire their main memory. OpenCode reads Claude Code's `CLAUDE.md` when it has no `AGENTS.md` of its own; then one section serves both. In Codex it goes into `AGENTS.md`, or into `AGENTS.override.md` when that one holds anything.
 3. Turn off Claude Code's own auto memory.
-4. Add a hook that gives the agent every lesson of the project, with its check, without a call to `recall`: in Claude Code once a session, and again after a compaction, an hour or a changed lesson, and to each subagent when it starts; in OpenCode on each prompt; in Copilot when a session starts, because it ignores what a hook on a prompt returns. Up to three lessons that were skipped the last time they fitted, on work that then failed, come first, with what it cost, until they are followed again. If the lessons are longer than about 9,650 characters, those that fit the prompt go first and the agent is told to call `recall` for the rest. A lesson longer than 250 characters is saved with a short version, which the hook gives; `recall` has the whole.
+4. Add a hook that gives the agent every lesson of the project, with its check, without a call to `recall`: in Claude Code once a session, and again after a compaction, an hour or a changed lesson, and to each subagent when it starts; in OpenCode on each prompt; in Copilot when a session starts, because it ignores what a hook on a prompt returns; in Codex as in Claude Code, but only after you have trusted the hook there: open `codex` and type `/hooks`. Up to three lessons that were skipped the last time they fitted, on work that then failed, come first, with what it cost, until they are followed again. If the lessons are longer than about 9,650 characters, those that fit the prompt go first and the agent is told to call `recall` for the rest. A lesson longer than 250 characters is saved with a short version, which the hook gives; `recall` has the whole.
 
 Every file it edits gets a `.bak-<time>` copy beside it, and `amoire uninstall` puts them back. Open a new session in your app afterwards.
 
@@ -81,6 +81,14 @@ GitHub Copilot, in `~/.copilot/mcp-config.json`:
     }
   }
 }
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.amoire]
+command = "/full/path/to/.amoire-app/bin/amoire"
+args = ["server"]
 ```
 
 For any other app, check three things:
@@ -134,7 +142,7 @@ A project is recognised by the name of its git repository, so two repositories w
 
 `~/.amoire-app/bin/amoire map` opens it at http://127.0.0.1:4747. Add `--detach` to keep it running in the background after the terminal returns (it prints the pid; stop it with `kill PID`), and `--no-open` to skip opening the browser. It shows a 3D map of everything amoire knows, the latest memories, how the lessons did, and what agents chose before a costly step. Its Scan tab lists records with something wrong, and choices that no verdict judged: link the verdict, or close the choice without one; a record you want left alone, keep as is. That is all the page writes. Leave it open: a new memory appears within seconds, with a ring until you click it.
 
-On the map every project is a cluster. Lessons are blue circles, verdicts orange squares, facts green triangles, and a red cross is work that went wrong. General lessons, which hold in every project, are joined to the ring in the middle. Drag to turn the map and scroll to zoom. Click a memory to see what it is linked to, and press Esc to go back.
+On the map every project is a cluster. Lessons are blue circles, verdicts orange squares, facts green triangles, and a red cross is work that went wrong: you scored it 5 or lower, or turned it down. Work you only asked to improve is not. General lessons, which hold in every project, are joined to the ring in the middle. Drag to turn the map and scroll to zoom. Click a memory to see what it is linked to, and press Esc to go back.
 
 ### The command line
 
@@ -157,7 +165,7 @@ Which part of an old session is worth keeping is a judgement, so an agent reads 
 Run `~/.amoire-app/bin/amoire migrate` and follow the steps it prints.
 ```
 
-It reads one project at a time: your messages in Claude Code and OpenCode, each with the end of what the agent had said before, and Claude Code's memory files. Then it shows you a numbered list with your exact words and why each find is worth keeping, and you say which numbers to save. The command checks that each quote really stands in your message and that no session was skipped. The sessions are never changed.
+It reads one project at a time: your messages in Claude Code, OpenCode and Codex, each with the end of what the agent had said before, and Claude Code's memory files. Then it shows you a numbered list with your exact words and why each find is worth keeping, and you say which numbers to save. The command checks that each quote really stands in your message and that no session was skipped. The sessions are never changed.
 
 - The model of your app sees the text of those sessions, also of the ones from other apps. Obvious passwords and keys are left out, but not every kind is recognised.
 - A model may refuse some material, such as security work. Nothing is saved then; another model may do it.
@@ -174,7 +182,7 @@ amoire has no model of its own. The agent does the thinking; amoire gives it the
 
 **Following.** Reading a lesson is not following it; papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, a yes/no question about the finished work. The agent is told to answer it before it shows you the work, and after your verdict it has to say what became of each lesson: it helped, misled, was not followed or did not fit. amoire can't tell whether a check was really done. A tool that had agents report their checks first was removed: they nearly always reported success, and invented jobs went as well without it.
 
-**Judging.** Your verdict outranks the agent's word: a lesson the work went wrong on did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down.
+**Judging.** Your verdict outranks the agent's word: a lesson the work missed did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down.
 
 **Tidying.** When a new record is close to an older one, the agent has to say whether the older one is replaced, corrected or still true. Until then the new record waits as a draft in that session, and the reply says it is not saved yet. A replaced record is no longer shown, but nothing is deleted and nothing fades because it is old. Your own words give way only to something you said. An idea needs two cases or your word, and only you approve or reject a rule.
 
