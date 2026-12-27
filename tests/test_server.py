@@ -27,6 +27,8 @@ os.environ["AMOIRE_DATA"] = SAFE.name
 ]  # before the imports, so that nothing here can reach the real memory, not even in a process a test starts
 import app
 import appconfig
+import choicelog
+import hook
 import installer
 import lookup
 import memory
@@ -557,6 +559,195 @@ class Memory(unittest.TestCase):
                 "Project: a", server.recall(self.cc("a"), {"about": "x"})
             )  # a log that can't be written stops nothing
 
+    def test_compliance_counts_sessions_that_never_called_recall(self):
+        """A session that opens over MCP and never calls recall is counted, so silent no-ops are visible."""
+        settings.choices().unlink(missing_ok=True)
+        quiet, called = dict(self.cc("a")), dict(self.cc("a"))
+        server.initialize(quiet, {"protocolVersion": "2025-11-25"})
+        server.initialize(called, {"protocolVersion": "2025-11-25"})
+        server.recall(called, {"about": "x"})
+        _, sessions = app.choices()
+        self.assertEqual(sorted((s["asked"], s["recall"]) for s in sessions), [(0, False), (0, True)])
+        self.assertIn("1 of 2 sessions called recall", self.cmd("a", "stats"))
+        lines = settings.choices().read_text().splitlines()
+        self.assertEqual({json.loads(line)["what"] for line in lines}, {"start", "recall"})
+        self.assertNotIn("x", settings.choices().read_text())
+
+    def test_before_turn_hook_brings_lessons_without_user_words(self):
+        """A hook injects the fitting lessons and their checks, never the prompt, and counts separately."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        server.remember(
+            self.cc("a"),
+            {
+                "kind": "lesson",
+                "what": "Check the regulator polarity before power-up",
+                "check": "Is polarity marked?",
+                "only_here": "the board has no key",
+            },
+        )
+        secret = "unusual lavender marmalade prompt"
+        text = hook.context(str(folder), secret)
+        self.assertIn("Check the regulator polarity", text)
+        self.assertIn("Is polarity marked?", text)
+        self.assertNotIn(secret, text)
+        self.assertLessEqual(len(text), hook.MAX_CHARS)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(sys, "stdin", io.StringIO("{}")):
+            hook.main(["--json", "--cwd", str(folder), "--about", secret])
+        self.assertEqual(json.loads(out.getvalue())["additionalContext"], text)
+        self.assertEqual(choicelog.signals()["a"]["hook"], 1)
+        self.assertEqual(app.choices()[1], [])  # hook context is not a session
+
+    def test_the_correction_hint_leaves_ordinary_prompts_alone(self):
+        """It fired on "no problem", "don't commit yet" and "should have rounded corners"."""
+        for said in (
+            "No, that's wrong",
+            "nope, still broken",
+            "that's not what I asked",
+            "You should have asked first",
+            "it doesn’t look right",
+            "still not right",
+            "6/10, too flat",
+        ):
+            self.assertTrue(hook.CORRECTION.search(said), said)
+        for said in (
+            "no problem, go on",
+            "No, thanks",
+            "no",
+            "don't commit yet",
+            "Stop the server when done",
+            "please fix the login bug",
+            "the button should have rounded corners",
+            "that's not a problem",
+            "9/10 great",
+            "16/10 is the aspect ratio",
+        ):
+            self.assertFalse(hook.CORRECTION.search(said), said)
+
+    def test_hook_counts_stay_with_their_project(self):
+        """The counts of all projects stood beside the sessions of one."""
+        settings.choices().unlink(missing_ok=True)
+        for project in ("a", "a", "b"):
+            choicelog.noted({"project": project, "client": "hook"}, "hook")
+        server.initialize(dict(self.cc("a")), {})
+        self.assertEqual({p: c["hook"] for p, c in choicelog.signals().items()}, {"a": 2, "b": 1})
+        self.assertIn("supplied recall context 2 time(s)", self.cmd("a", "stats"))
+
+    def test_the_hook_can_hide_the_users_words(self):
+        """The server kept them from an app with --hide-said, and the hook then sent them there."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        said = "the lamp flickers like a dying firefly"
+        server.remember(
+            self.cc("b"),
+            {
+                "kind": "verdict",
+                "what": "The lamp was turned down",
+                "part": "lamp",
+                "gist": "flicker",
+                "said": said,
+                "outcome": "rejected",
+                "score": 3,
+            },
+        )
+        server.remember(
+            self.cc("a"),
+            {"kind": "lesson", "what": f"Avoid it: {said}", "check": "Is the light steady?", "only_here": "w"},
+        )
+
+        def run(*more: str) -> str:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                hook.main(["--cwd", str(folder), "--about", "lamp", *more])
+            return out.getvalue()
+
+        self.assertIn(said, run())
+        hidden = run("--hide-said")
+        self.assertNotIn("dying firefly", hidden)
+        self.assertIn("Check: Is the light steady?", hidden)
+
+    def test_a_long_lesson_keeps_its_whole_check_in_the_hook(self):
+        """The hook cut each lesson at its end, where the check stood: 30 of 57 lessons lost it."""
+        check = "Is every weak spot " + "that was written down " * 6 + "named to the user?"
+        text = hook.line({"tag": "Tell a known weak spot", "what": "It was left out. " * 40, "check": check})
+        self.assertIn(f"Check: {check}", text)
+        self.assertIn("Lesson: It was left out.", text)
+        self.assertLessEqual(len(text), hook.MAX_LESSON)
+        longer = hook.line({"tag": "t", "what": "Short lesson", "check": "long " * 100})
+        self.assertIn("long " * 100, longer)
+        self.assertEqual(hook.line({"tag": "t", "what": "Short lesson"}), "- t. Lesson: Short lesson")
+
+    def test_the_packaged_command_starts_the_hook_and_never_blocks_a_prompt(self):
+        """`amoire hook` was no command, so it ended with 2, which makes Claude Code refuse the user's prompt."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        server.remember(
+            self.cc("a"), {"kind": "lesson", "what": "Check polarity", "check": "Is it marked?", "only_here": "w"}
+        )
+        start = "import sys; from amoire.cli import main; sys.argv = ['amoire', 'hook']; main()"
+
+        def run(data: Path) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [sys.executable, "-c", start],
+                input=json.dumps({"cwd": str(folder), "prompt": "power up the board"}),
+                env={**os.environ, "PYTHONPATH": str(SRC.parent), "AMOIRE_DATA": str(data)},
+                capture_output=True,
+                text=True,
+            )
+
+        good = run(settings.STORE.parent)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertIn("Check: Is it marked?", good.stdout)
+        broken = Path(self.d.name) / "broken"
+        (broken / "graph").mkdir(parents=True)
+        (broken / "graph/junk").write_text("not a graph")
+        bad = run(broken)
+        self.assertEqual((bad.returncode, bad.stdout), (0, ""))
+        self.assertIn("amoire hook:", bad.stderr)
+
+    def test_correction_signal_and_tool_counts(self):
+        """A correction hint is injected and counted without creating a session or writing user words."""
+        settings.choices().unlink(missing_ok=True)
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        server.remember(
+            self.cc("a"),
+            {"kind": "lesson", "what": "Check polarity", "check": "Is it marked?", "only_here": "w"},
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(sys, "stdin", io.StringIO("{}")):
+            hook.main(["--cwd", str(folder), "--about", "No, that's the wrong colour"])
+        self.assertIn("call feedback with their words", out.getvalue())
+        self.assertEqual(app.choices()[1], [])
+        server.answer(
+            dict(self.cc("a")),
+            {"id": 1, "method": "tools/call", "params": {"name": "feedback", "arguments": {"said": "No"}}},
+        )
+        self.assertEqual(choicelog.signals(), {"a": {"hook": 1, "correction": 1, "feedback": 1, "remember": 0}})
+        self.assertNotIn("wrong colour", settings.choices().read_text())
+        self.assertIn("possible corrections seen by the hook 1", self.cmd("a", "stats"))
+
+    def test_secrets_are_refused_on_every_save(self):
+        """A key or password in a new record is refused through the tool and the command, while plain records save."""
+        c = self.cc("a")
+        with self.assertRaisesRegex(ValueError, "password or key"):
+            server.remember(c, {"kind": "fact", "what": "use password: hunter2!"})
+        with self.assertRaisesRegex(SystemExit, "password or key"):
+            self.cmd("a", "add", "fact", "--tag", "t", "--what", "Token: sk-abcdefghijklmnopqrstuv")
+        self.assertEqual(store.load("a"), [])
+        self.assertIn("saved f001", server.remember(c, {"kind": "fact", "what": "Plain note"}))
+
+    def test_schema_marker_blocks_a_newer_memory(self):
+        """A save writes the current schema, and an older amoire refuses a newer one instead of corrupting it."""
+        self.assertEqual(store.schema(), 0)
+        self.cmd("a", "add", "fact", "--tag", "t", "--what", "Plain note", "--source", "ours")
+        self.assertEqual(json.loads(store.schema_path().read_text()), {"schema": settings.SCHEMA})
+        store.write(store.schema_path(), json.dumps({"schema": settings.SCHEMA + 1}))
+        with self.assertRaisesRegex(SystemExit, "newer than this amoire"):
+            self.cmd("a", "add", "fact", "--tag", "t", "--what", "Another note", "--source", "ours")
+        self.assertEqual(len(store.load("a")), 1)
+
     def test_a_verdict_finds_its_choice_after_a_restart(self):
         """Two choices stood as not judged though the user had judged both: the app was restarted in between, or the
         verdict came in the next session. A third got the verdict on the work before it."""
@@ -697,6 +888,20 @@ class Memory(unittest.TestCase):
         self.assertIn(f"[{mine}]", t)
         self.assertNotIn(mine, muted)
         self.assertIn(f"[{reply.HIDDEN}]", muted)  # a title can repeat the user's words too
+
+    def test_a_title_tells_why_the_verdict_ended_so(self):
+        """29 of 211 titles were opened: a title alone did not tell what there was to learn."""
+        r = {"id": "e001", "kind": "event", "type": "verdict", "date": "2026-01-01", "tag": "Lamp", "what": "story"}
+        self.assertEqual(reply.titled(r, None), reply.title(r, None))  # a record without a reason stays a title
+        self.assertEqual(reply.titled({**r, "gist": "too\nbright"}, None), reply.title(r, None) + " too bright")
+        long = reply.titled({**r, "gist": "word " * 60}, None)
+        self.assertTrue(long.endswith("word ..."))
+        self.assertLessEqual(len(long), len(reply.title(r, None)) + 1 + reply.MAX_REASON + 4)
+        said = "it flickers like a dying firefly"
+        self.assertNotIn("dying", reply.titled({**r, "gist": said}, reply.runs(said)))  # it can repeat the user's words
+        from tests import bench
+
+        self.assertEqual(bench.ids(reply.titled({**r, "gist": "too bright"}, None), False), ["e001"])  # still a title
 
     def test_no_score_means_read_the_reply(self):
         v = {"kind": "verdict", "gist": "g", "part": "v", "what": "intro", "said": "fine, next"}
@@ -958,6 +1163,36 @@ class Memory(unittest.TestCase):
             c, {"kind": "trait", "what": "Says so when unhappy", "said": "I will tell you", "replaces": "t001"}
         )
         self.assertNotIn("Moving on", ask())
+
+    def test_a_later_reply_does_not_repeat_a_record_in_full(self):
+        """An event and a shared record came whole with every recall. Now once a session, unless it changed; then by title."""
+        c = self.cc("a")
+        server.remember(
+            c,
+            {
+                "kind": "verdict",
+                "part": "lamp",
+                "gist": "too bright",
+                "what": "The lamp blinded the reader at night",
+                "outcome": "rejected",
+                "score": 3,
+                "said": "too bright",
+            },
+        )
+        server.remember(c, {"kind": "fact", "what": "A lamp needs a dimmer in every room", "shared": True})
+        s = dict(c)
+        first, second = (server.recall(s, {"about": "lamp"}) for _ in range(2))
+        for text in ("The lamp blinded the reader", "A lamp needs a dimmer"):
+            self.assertIn("\n  " + text, first)
+            self.assertNotIn("\n  " + text, second)
+        listed = second.split("These fit too")[1]
+        self.assertIn("\ne001 verdict", listed)
+        self.assertIn("\nshared:f001 fact", listed)
+        self.assertNotIn("These fit too", first)
+        self.assertIn("The lamp blinded", server.recall(s, {"about": "e001"}))  # by id it always comes whole
+        self.assertIn("The lamp blinded", server.recall(dict(c), {"about": "lamp"}))  # another session has nothing yet
+        s["listed"] -= tools_read.STEPS_AGAIN  # by then the conversation may have been shortened
+        self.assertIn("The lamp blinded", server.recall(s, {"about": "lamp"}))
 
     def test_the_steps_come_once_and_again_after_an_hour(self):
         c = self.cc("a")
@@ -1879,9 +2114,14 @@ class Memory(unittest.TestCase):
             "letter length",
             "sheets letter length allowed",
         ):  # whether the search finds the newer one or not, it stands once, and last
-            t = server.recall(c, {"about": q})
+            t = server.recall(dict(c), {"about": q})
             self.assertEqual(t.count("Up to four sheets now"), 1, t)
             self.assertLess(t.index("Length of a letter"), t.index("Up to four sheets now"))
+        old, new = (next(r for r in store.load("a") if r["id"] == i) for i in ("e001", "f001"))
+        session = {}
+        tools_read.unsent(session, [new], [old, new], None)
+        in_full, again = tools_read.unsent(session, [old, new], [old, new], None)
+        self.assertEqual((len(in_full), again), (2, []))  # sent before, but the old value must not stand alone
         self.assertIn("corrected since by: f001 Four allowed: Up to four sheets now", self.cmd("a", "get", "e001"))
         with mock.patch.object(settings, "SHORT", 10):
             t = server.recall(c, {"about": "letter length"})
@@ -2720,7 +2960,7 @@ class Setup(unittest.TestCase):
     def test_wizard_answers_and_subset(self):
         (self.home / ".claude").mkdir()
         (self.home / ".config/opencode").mkdir(parents=True)
-        answers = iter(["y", "y", "y"])
+        answers = iter(["y", "y", "y", "y"])
         logs = []
         installer.run(
             self.home,
@@ -2740,7 +2980,7 @@ class Setup(unittest.TestCase):
         home2 = Path(self.d.name) / "second"
         (home2 / ".claude").mkdir(parents=True)
         (home2 / ".config/opencode").mkdir(parents=True)
-        answers = iter(["n", "2", "y"])
+        answers = iter(["n", "2", "y", "y"])
         logs = []
         installer.run(
             home2, read=lambda p: next(answers), env={}, log=lambda s: logs.append(s), command=["/x/amoire", "server"]
@@ -2770,10 +3010,14 @@ class Setup(unittest.TestCase):
             json.dumps({"model": "m", "mcp": {"servers": {"other": {"type": "local", "command": ["y"]}}}})
         )
         (self.home / ".copilot").mkdir()
-        answers = iter(["y", "y", "y"])
+        answers = iter(["y", "y", "y", "y"])
         installer.run(
             self.home, read=lambda p: next(answers), env={}, log=lambda *a: None, command=["/x/amoire", "server"]
         )
+        self.assertIn("UserPromptSubmit", json.loads((self.home / ".claude/settings.json").read_text())["hooks"])
+        self.assertIn("amoire", (self.home / ".config/opencode/plugins/amoire.ts").read_text())
+        self.assertIn('"sessionStart"', (self.home / ".copilot/hooks/amoire.json").read_text())
+        self.assertIn("hook.py --json", (self.home / ".copilot/hooks/amoire.json").read_text())
         self.assertFalse(json.loads((self.home / ".claude/settings.json").read_text())["autoMemoryEnabled"])
         self.assertEqual(store.load("film"), [])
         migrated()
@@ -2797,7 +3041,9 @@ class Setup(unittest.TestCase):
         for gone in (
             ".copilot/mcp-config.json",
             ".copilot/copilot-instructions.md",
+            ".copilot/hooks/amoire.json",
             ".config/opencode/AGENTS.md",
+            ".config/opencode/plugins/amoire.ts",
             "amoire-data/setup.json",
         ):
             self.assertFalse((self.home / gone).exists(), gone)
@@ -2850,11 +3096,93 @@ class Setup(unittest.TestCase):
         self.assertFalse((self.home / ".claude/settings.json").exists())
         self.assertEqual(len(store.load("film")), 2)
 
+    def test_hooks_keep_earlier_config_and_revert_exactly(self):
+        settings.choices().unlink(missing_ok=True)
+        (self.home / ".claude").mkdir(exist_ok=True)
+        sp = self.home / ".claude/settings.json"
+        before = appconfig.as_json(
+            {"model": "opus", "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo old"}]}]}}
+        )
+        sp.write_text(before)
+        plugin = self.home / ".config/opencode/plugins/amoire.ts"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text("export default {}\n")
+        command = ["/x/amoire", "hook"]
+        appconfig.install_hooks(self.home, ["claude", "opencode"], command, env={}, log=lambda *a: None)
+        self.assertIn("echo old", sp.read_text())
+        self.assertIn("/x/amoire hook", sp.read_text())
+        self.assertIn("/x/amoire", plugin.read_text())
+        self.assertEqual(
+            appconfig.install_hooks(self.home, ["claude", "opencode"], command, env={}, log=lambda *a: None), []
+        )
+        appconfig.revert_hooks(self.home, env={}, log=lambda *a: None)
+        self.assertEqual(sp.read_text(), before)
+        self.assertEqual(plugin.read_text(), "export default {}\n")
+
+    def test_setup_updates_a_moved_hook_and_ignores_one_that_only_sounds_like_ours(self):
+        sp = self.home / ".claude/settings.json"
+        sp.parent.mkdir(exist_ok=True)
+        near = {"hooks": [{"type": "command", "command": "/me/amoire/hooks/lint.sh"}]}
+        before = {"hooks": {"UserPromptSubmit": [near]}}
+        sp.write_text(json.dumps(before))
+        quiet = {"env": {}, "log": lambda *a: None}
+        for place in ("/old/amoire", "/new/amoire"):
+            self.assertEqual(appconfig.install_hooks(self.home, ["claude"], [place, "hook"], **quiet), [str(sp)])
+            groups = json.loads(sp.read_text())["hooks"]["UserPromptSubmit"]
+            self.assertEqual([g["hooks"][0]["command"] for g in groups], [near["hooks"][0]["command"], f"{place} hook"])
+        self.assertEqual(appconfig.install_hooks(self.home, ["claude"], ["/new/amoire", "hook"], **quiet), [])
+        appconfig.revert_hooks(self.home, **quiet)
+        self.assertEqual(json.loads(sp.read_text()), before)
+
+    def test_setup_keeps_the_users_words_hidden(self):
+        """Setup wrote the server's command anew without --hide-said, and the hook never had it."""
+        (self.home / ".claude").mkdir()
+        config = self.home / ".config/opencode/opencode.json"
+        config.parent.mkdir(parents=True)
+        manual = {"type": "local", "command": ["python3", "/old/server.py", "--client", "opencode", "--hide-said"]}
+        config.write_text(json.dumps({"mcp": {"servers": {"amoire": manual}}}))
+        quiet = {"env": {}, "log": lambda *a: None}
+        apps = ["claude", "opencode"]
+        appconfig.install_mcp(self.home, ["/x/amoire", "server"], apps, **quiet)
+        appconfig.install_hooks(self.home, apps, ["/x/amoire", "hook"], **quiet)
+        entry = json.loads(config.read_text())["mcp"]["servers"]["amoire"]
+        self.assertEqual(entry["command"], ["/x/amoire", "server", "--hide-said"])
+        plugin = (self.home / ".config/opencode/plugins/amoire.ts").read_text()
+        self.assertIn('["/x/amoire", "hook", "--hide-said"]', plugin)
+        self.assertNotIn("--hide-said", (self.home / ".claude/settings.json").read_text())
+        self.assertNotIn("--hide-said", (self.home / ".claude.json").read_text())
+        appconfig.revert_mcp(self.home, **quiet)
+        self.assertEqual(json.loads(config.read_text())["mcp"]["servers"]["amoire"], manual)
+
+    def test_uninstall_takes_out_only_our_hook(self):
+        """It put the old list back, so a hook the user added after setup was lost."""
+        sp = self.home / ".claude/settings.json"
+        sp.parent.mkdir(exist_ok=True)
+        old, later, near = (
+            {"type": "command", "command": c} for c in ("echo old", "echo later", "/me/amoire/hooks/lint.sh")
+        )
+        quiet = {"env": {}, "log": lambda *a: None}
+        for command in (["/x/amoire", "hook"], ["/my apps/python", "/x/src/amoire/hook.py"]):
+            for before in ([], [{"hooks": [old]}, {"hooks": [near]}]):
+                with self.subTest(command=command, before=before):
+                    appconfig.state_path().unlink(missing_ok=True)
+                    sp.write_text(json.dumps({"hooks": {"UserPromptSubmit": before}} if before else {"model": "m"}))
+                    self.assertEqual(appconfig.install_hooks(self.home, ["claude"], command, **quiet), [str(sp)])
+                    config = json.loads(sp.read_text())
+                    config["hooks"]["UserPromptSubmit"][-1]["hooks"].append(later)  # in our own group
+                    config["hooks"]["UserPromptSubmit"].append({"hooks": [later]})
+                    sp.write_text(json.dumps(config))
+                    appconfig.revert_hooks(self.home, **quiet)
+                    self.assertEqual(
+                        json.loads(sp.read_text())["hooks"]["UserPromptSubmit"],
+                        [*before, {"hooks": [later]}, {"hooks": [later]}],
+                    )
+
     def test_wizard_can_keep_claude_auto_memory_on(self):
         (self.home / ".claude").mkdir()
         (self.home / ".claude/settings.json").write_text('{"model": "opus", "autoMemoryEnabled": true}')
         logs = []
-        answers = iter(["y", "y", "n"])
+        answers = iter(["y", "y", "n", "n"])
         installer.run(
             self.home,
             read=lambda p: next(answers),
@@ -2867,6 +3195,7 @@ class Setup(unittest.TestCase):
         )
         self.assertIn("both memories stay active", "\n".join(logs))
         self.assertIn("amoire", (self.home / ".claude.json").read_text())
+        self.assertNotIn(".claude/settings.json.bak", "\n".join(logs))
 
     def test_uninstall_restores_replaced_manual_entries(self):
         (self.home / ".claude").mkdir()
@@ -3555,7 +3884,7 @@ class Migration(unittest.TestCase):
     def test_setup_only_points_to_it_and_uninstall_keeps_verdicts(self):
         self.claude("aaaaaaaa-1", self.user("this is boring"))
         logs = []
-        answers = iter(["y", "y", "y"])
+        answers = iter(["y", "y", "y", "y"])
         installer.run(self.home, read=lambda p: next(answers), env={}, log=logs.append, command=["/x/amoire", "server"])
         text = "\n".join(logs)
         self.assertIn("Found 1 earlier session(s) and 0 memory file(s) in 1 project(s). Nothing was imported.", text)

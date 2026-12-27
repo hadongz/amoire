@@ -49,10 +49,11 @@ test("choices", () => {
     c = { project: "a", instead: "wait", shown: ["a:e1", "a:gone"] }
   const g = {
     sessions: [
-      { project: "a", asked: 2 },
-      { project: "a", asked: 0 },
-      { project: "b", asked: 1 },
+      { project: "a", asked: 2, recall: true },
+      { project: "a", asked: 0, recall: false },
+      { project: "b", asked: 1, recall: true },
     ],
+    hooks: { a: 3, b: 2 },
     choices: [
       { ...c, key: "1", choosing: "Build all", verdict: "a:e2" },
       { ...c, key: "2", choosing: "Cut it", verdict: "a:e2" },
@@ -60,7 +61,8 @@ test("choices", () => {
     ],
   }
   const x = choices(g, "a", by)
-  assert.deepEqual([x.sessions, x.asked, x.right, x.wrong, x.list.length], [2, 1, 1, 0, 2]) // one verdict that closes two choices counts once
+  assert.deepEqual([x.sessions, x.recalled, x.asked, x.hooks, x.right, x.wrong, x.list.length], [2, 1, 1, 3, 1, 0, 2]) // one verdict that closes two choices counts once
+  assert.equal(choices(g, "", by).hooks, 5)
   assert.deepEqual(
     x.list[0].cases.map((n) => n.key),
     ["a:e1"],

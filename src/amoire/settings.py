@@ -57,6 +57,7 @@ def use_memory(folder: Path) -> None:
 use_memory(Path(os.environ.get("AMOIRE_DATA") or (ROOT / "data" if CHECKOUT else HOME / ".amoire")).expanduser())
 
 SHARED = "shared"
+SCHEMA = 1  # version of the memory format, kept in schema.json beside the graph and the copies
 # a trait: how the user tends to react to work
 KINDS = {"idea": "i", "event": "e", "fact": "f", "rule": "r", "lesson": "l", "trait": "t"}
 TYPES = ["verdict", "fault", "review", "test", "score"]  # and "prediction", which only older records have

@@ -95,6 +95,32 @@ def lock_path() -> Path:
     return settings.STORE.parent / ".write.lock"
 
 
+def schema_path() -> Path:
+    return settings.STORE.parent / "schema.json"
+
+
+def schema() -> int:
+    """The format version of this memory; 0 for one written before versioning."""
+    try:
+        return int(json.loads(schema_path().read_text(encoding="utf-8"))["schema"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def check_schema() -> None:
+    found = schema()
+    if found > settings.SCHEMA:
+        sys.exit(
+            f"not saved: this memory uses schema {found}, newer than this amoire ({settings.SCHEMA}). "
+            "Upgrade amoire before writing to it"
+        )
+
+
+def write_schema() -> None:
+    if schema() < settings.SCHEMA:
+        write(schema_path(), json.dumps({"schema": settings.SCHEMA}, indent=2, ensure_ascii=False) + "\n")
+
+
 def mend(held: bool) -> None:
     """A program that is killed while it saves can leave a graph that doesn't open, though nothing in it is lost
     (measured: 34 of 320 kills). Both causes have a cure that touches no record: a half-written list of the
@@ -354,6 +380,7 @@ def change(name: str, fn: Callable[[list[Record]], Any], adopt: bool = False) ->
     fn changes the list it gets; what it returns is returned here. adopt: a copy is taken over, so it keeps the
     times it has.
     """
+    check_schema()
     settings.STORE.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(settings.STORE.parent, 0o700)
     with open(lock_path(), "w") as lock:
@@ -364,7 +391,7 @@ def change(name: str, fn: Callable[[list[Record]], Any], adopt: bool = False) ->
             out = fn(recs)
             if not adopt:
                 stamp(old, recs)
-            bad = records.problems(recs, name) + records.rewritten(old, recs)
+            bad = records.problems(recs, name) + records.rewritten(old, recs) + records.secrets(recs, old)
             if not adopt:
                 bad += [
                     f"{path} differs from amoire in {', '.join(odd[:MOST_ODD])}: something else wrote there. Ask the user "
@@ -381,6 +408,7 @@ def change(name: str, fn: Callable[[list[Record]], Any], adopt: bool = False) ->
                 f"SAVED in the graph, so don't send it again. Only a plain copy could not be written: {error}. "
                 "Tell the user; the next save writes the copies again"
             )
+        write_schema()
     return out
 
 

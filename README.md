@@ -26,8 +26,9 @@ This installs amoire into `~/.amoire-app` and starts a setup wizard. The wizard 
 1. Add amoire's MCP server to the apps it found.
 2. Add a Memory section to their global instructions, which makes amoire their main memory. OpenCode reads Claude Code's `CLAUDE.md` when it has no `AGENTS.md` of its own; then one section serves both.
 3. Turn off Claude Code's own auto memory.
+4. Add a hook that gives the agent the fitting lessons and their checks without a call to `recall`: on each prompt in Claude Code and OpenCode, and when a session starts in Copilot, which ignores what a hook on a prompt returns.
 
-Every file it edits gets a `.bak-<time>` copy beside it. Open a new session in your app afterwards.
+Every file it edits gets a `.bak-<time>` copy beside it, and `amoire uninstall` puts them back. Open a new session in your app afterwards.
 
 To run the wizard again, use `~/.amoire-app/bin/amoire setup`; it skips what is already done. Add `--home /tmp/test-home` to try it without touching your own configs.
 
@@ -80,7 +81,7 @@ For any other app, check three things:
 - Some apps may not pass on the instructions amoire sends. Then add this to the file your agent reads, such as `AGENTS.md`: "Call amoire's `recall` before starting a task, `feedback` when I comment on the work, and `remember` when I judge it."
 - An app that runs in the cloud can't reach a memory on your computer.
 
-The server takes two options. `--hide-said` leaves your literal words out of the replies, for example because the model there is another company's. `--client NAME` changes the app name that is noted on each record.
+The server takes two options. `--hide-said` leaves your literal words out of the replies, for example because the model there is another company's. Setup keeps it when you run it again, and gives it to the hook of that app too. `--client NAME` changes the app name that is noted on each record.
 
 ### From the source
 
@@ -171,7 +172,7 @@ amoire has no model of its own. The agent does the thinking; amoire gives it the
 
 **Between projects.** Projects stay apart, except for lessons and ideas marked as general, which are written without the project's words. Another project sees at most two of those per `recall`, and only when they fit the job. How you tend to react to work is kept for all projects.
 
-**Storage.** The memory is a graph in [Relate](https://pypi.org/project/relate-db/), a database that needs no server. Many programs can read at once; writers wait for each other. A save counts only after it is read back the same. After each save amoire also writes a plain copy to `projects`, and keeps one a day in `backup`. If the graph ever breaks for good, `amoire rebuild` makes it again from the copies.
+**Storage.** The memory is a graph in [Relate](https://pypi.org/project/relate-db/), a database that needs no server. Many programs can read at once; writers wait for each other. A save counts only after it is read back the same; anything that looks like a password or key is refused before it is written. After each save amoire also writes a plain copy to `projects`, and keeps one a day in `backup`. A `schema.json` beside the graph names the format version, so an older amoire refuses to write to a newer memory. If the graph ever breaks for good, `amoire rebuild` makes it again from the copies.
 
 **The folder `~/.amoire` (or `data/`) is your memory.** Back it up yourself, and don't share it. If you have a `settings.json`, include it: the copies can't be read right without it.
 
@@ -207,7 +208,7 @@ Three tools answer different questions about a change:
 - `tests/trial.py`: does the memory make the work better? An agent does past jobs again, with and without amoire, and you judge the results without knowing which is which. Each job costs two agent runs. With 20 jobs, a fall from 50 to 20% of repeated complaints would show in 90 of 100 tries, one to 35% in only 30 (simulated).
 - `tests/follow.py`: does an agent act on the lessons it is shown? An agent does invented jobs with two versions of amoire, and a program checks each lesson. `follow.py house` compares amoire with a plain notes file. It also costs agent runs, and says nothing about taste or about your real work.
 
-The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`.
+The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`. `EVAL.md` collects the measured results, the commands that produced them, and what is still unproven.
 
 The dashboard's source is in `ui/` (Svelte). The built page, `web/index.html`, is committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.
 

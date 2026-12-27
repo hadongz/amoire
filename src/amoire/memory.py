@@ -280,13 +280,14 @@ def get(options: Namespace, name: str, recs: list[Record], raw: list[Record]) ->
 
 
 def check(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
+    store.check_schema()
     bad = records.problems(raw, name) + store.altered(name, raw) + store.differs(name, raw)
     report.print_or(bad, f"ok: {len(recs)} records")
     sys.exit(bool(bad))
 
 
 def stats(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
-    report.stats(recs)
+    report.stats(recs, name)
 
 
 def sleep(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:

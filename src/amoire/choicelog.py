@@ -16,6 +16,7 @@ Choice = dict[str, Any]
 
 RECENT = 14  # days a choice is still asked about; a guess: the longest wait for a verdict so far was two hours
 MAX_OPEN = 3  # of those, the newest
+SIGNALS = ("hook", "correction", "feedback", "remember")
 CUT = 160  # letters of one in a reply: enough to tell it from the others
 
 
@@ -57,8 +58,12 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             session, project, what = entry["session"], entry["project"], entry["what"]
         except (ValueError, KeyError, TypeError):
             continue  # a line cut off by a kill
-        sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0})
+        if what in ("hook", "tool", "correction"):
+            continue  # telemetry lines are not MCP sessions and must not inflate the denominator
+        sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0, "recall": False})
         mine = [choice for choice in asked if choice["project"] == project]
+        if what in ("session", "recall"):
+            sessions[session]["recall"] = True
         if what == "choice":
             sessions[session]["asked"] += 1
             asked.append(
@@ -77,6 +82,26 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
                 if choice["id"] in named if named else choice["session"] == session and not choice["verdict"]:
                     choice["verdict"] = entry.get("verdict")
     return asked, sessions
+
+
+def signals() -> dict[str, dict[str, int]]:
+    """{project: how often a hook added lessons, a prompt looked like a correction, and each saving tool was called}."""
+    out: dict[str, dict[str, int]] = {}
+    try:
+        lines = settings.choices().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            what, project = entry["what"], entry["project"]
+        except (ValueError, KeyError, TypeError):
+            continue  # a line cut off by a kill
+        name = entry.get("name") if what == "tool" else what
+        if name in SIGNALS:
+            counts = out.setdefault(project, dict.fromkeys(SIGNALS, 0))
+            counts[name] += 1
+    return out
 
 
 def still_open(project: str | None) -> list[Choice]:

@@ -8,6 +8,7 @@ import re
 import sys
 from collections.abc import Iterable
 
+import choicelog
 import lookup
 import records
 import settings
@@ -206,10 +207,28 @@ def brief(recs: list[Record], options: argparse.Namespace) -> None:
 # ---- the numbers ----
 
 
-def stats(recs: list[Record]) -> None:
+def stats(recs: list[Record], project: str | None = None) -> None:
     part_stats(recs)
     rule_stats(recs)
     lesson_stats(recs)
+    compliance(project)
+
+
+def compliance(project: str | None = None) -> None:
+    """How many MCP sessions called recall. Sessions before start lines were logged appear only if they called it."""
+    _, sessions = choicelog.read()
+    mine = [s for s in sessions.values() if not project or s["project"] == project]
+    if mine:
+        print(f"\ncompliance: {sum(s['recall'] for s in mine)} of {len(mine)} sessions called recall")
+    every = [counts for name, counts in choicelog.signals().items() if not project or name == project]
+    counts = {name: sum(one[name] for one in every) for name in choicelog.SIGNALS}
+    if counts["hook"]:
+        print(f"  a before-turn hook supplied recall context {counts['hook']} time(s)")
+    if counts["feedback"] or counts["remember"] or counts["correction"]:
+        print(
+            f"  feedback {counts['feedback']}, remember {counts['remember']}, "
+            f"possible corrections seen by the hook {counts['correction']}"
+        )
 
 
 def part_stats(recs: list[Record]) -> None:
