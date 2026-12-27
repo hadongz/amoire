@@ -30,9 +30,11 @@
 
 <div class="trend">
   <div class="head">
-    {#if v}<span class="now"><b>{v.mark}</b> {v.given ? "your score" : "read from your reply"}: {v.node.title}</span>
-    {:else}<h3>{verdicts.length ? `Your last ${verdicts.length} verdicts` : "No scores yet"}</h3>
-      {#if average != null}<span>last five: {average.toFixed(1)}</span>{/if}{/if}
+    <div class="base" aria-hidden={v ? "true" : undefined}>
+      <h3>{verdicts.length ? `Your last ${verdicts.length} verdicts` : "No scores yet"}</h3>
+      {#if average != null}<span>last five: {average.toFixed(1)}</span>{/if}
+    </div>
+    {#if v}<span class="now"><b>{v.mark}</b> {v.given ? "your score" : "read from your reply"}: {v.node.title}</span>{/if}
   </div>
   <div bind:clientWidth={W}>
     {#if verdicts.length}
@@ -88,12 +90,15 @@
     padding-top: 16px;
   }
   .head {
-    display: flex;
-    justify-content: space-between;
-    gap: 14px;
+    position: relative;
     font-size: 14px;
     color: var(--ink2);
     white-space: nowrap;
+  }
+  .base {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
   }
   h3 {
     font-size: 14px;
@@ -101,8 +106,11 @@
     color: var(--ink);
   }
   .now {
+    position: absolute;
+    inset: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    background: var(--ground);
   }
   .now b {
     color: var(--ink);
