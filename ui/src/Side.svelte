@@ -3,6 +3,7 @@
   import { slide } from "svelte/transition"
   import { tick } from "svelte"
   import Icon from "./Icon.svelte"
+  import Scan from "./Scan.svelte"
   import Scores from "./Scores.svelte"
   import { ago, day, newer, when } from "./memory.js"
   let {
@@ -19,6 +20,8 @@
     fresh,
     message,
     now,
+    project,
+    by,
     onpick,
   } = $props()
   const most = $derived(Math.max(1, ...ranks.ranked.map((x) => x.uses)))
@@ -81,6 +84,7 @@
   const most14 = $derived(Math.max(1, ...m.days.map((d) => d.n)))
   const short = (d) => new Date(d + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })
 
+  let found = $state.raw(null) // the last scan, kept while a record is open
   let opened = null
   $effect(() => {
     const key = node?.key || null
@@ -148,7 +152,7 @@
       </ul>{/each}
   {:else}
     <div class="tabs" role="group" aria-label="Side bar">
-      {#each ["Latest", "Lessons", "Choices", "Scores"] as t}<button
+      {#each ["Latest", "Lessons", "Choices", "Scores", "Scan"] as t}<button
           aria-pressed={tab === t}
           onclick={() => {
             tab = t
@@ -157,7 +161,8 @@
           >{t}{#if t === "Latest" && fresh.size}<span>{fresh.size}<i class="sr"> new</i></span>{/if}</button
         >{/each}
     </div>
-    {#if message && tab !== "Choices"}<p class="none">{message}</p>
+    {#if tab === "Scan"}<Scan bind:found {project} {by} {past} {item} />
+    {:else if message && tab !== "Choices"}<p class="none">{message}</p>
     {:else if tab === "Latest"}
       <div class="days">
         <p>{m.week} new in 7 days</p>
@@ -235,7 +240,11 @@
             <h3>Did in the end</h3>
             {#if c.end}<p>{c.end.chose || "Not said."}</p>
               {@render past(c.end)}{:else}<p class="open">
-                {c.verdict ? "Its verdict is no longer shown." : "No verdict yet."}
+                {c.closed
+                  ? "Closed without a verdict."
+                  : c.verdict
+                    ? "Its verdict is no longer shown."
+                    : "No verdict yet."}
               </p>{/if}
           </li>{:else}<li class="none">
             {asked.sessions

@@ -5,7 +5,8 @@
   python3 app.py --no-open  the same without opening the browser
   python3 app.py --detach   keeps running in the background after the terminal returns
 
-It reads the graph in data/graph, the memory itself, and never writes. The page listens on this Mac only.
+It reads the graph in data/graph, the memory itself, and never writes to it. The one thing it writes is how a choice
+ended, by a verdict or closed without one, in the log of choices, and which findings of the scan you keep as they are, each when you click for it. The page listens on this Mac only.
 Your own questions in Cypher: python3 memory.py ask "MATCH ..."
 """
 
@@ -24,12 +25,14 @@ from typing import Any
 
 import choicelog
 import records
+import scan
 import settings
 import store
 import worth
 from records import Record
 
 PORT = 4747
+MOST_POSTED = 10_000  # what the page sends is a few short names
 GROUPS = {**dict.fromkeys(settings.LESSONS, "lesson"), "verdict": "verdict"}  # everything else is "fact"
 DETAILS = "lesson ask check said date at part status score felt felt_why general when only_here via chose".split()
 HEADERS = {
@@ -138,6 +141,13 @@ def record_links(every: dict[str, list[Record]], shown: dict[str, Record]) -> li
     return out
 
 
+def ending(project: str, verdict: str | None) -> dict[str, Any]:
+    """How a choice ended: by a verdict, closed without one, or not yet."""
+    if not verdict:
+        return {}
+    return {"closed": True} if verdict == choicelog.CLOSED else {"verdict": f"{project}:{verdict}"}
+
+
 def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """What agents asked before a costly step, newest first, and how many sessions asked at all."""
     asked, sessions = choicelog.read()
@@ -150,7 +160,7 @@ def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             **{field: choice[field] for field in ("project", "at", "client", "choosing", "instead")},
             "key": key(choice, choice["id"]),
             "shown": [key(choice, i) for i in choice["shown"]],
-            **({"verdict": key(choice, choice["verdict"])} if choice["verdict"] else {}),
+            **ending(choice["project"], choice["verdict"]),
         }
         for choice in asked
     ]
@@ -184,15 +194,58 @@ class Page(http.server.BaseHTTPRequestHandler):
     def send_data(self, code: int, data: dict[str, Any], **more: str) -> None:
         self.send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json", **more)
 
+    def is_local(self) -> bool:
+        """False, and answered, for a website that points its name at this Mac."""
+        if self.headers.get("Host") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+            return True
+        self.send_data(403, {"error": "local use only"})
+        return False
+
     def do_GET(self) -> None:
-        if self.headers.get("Host") not in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
-            self.send_data(403, {"error": "local use only"})  # a website that points its name at this Mac
-        elif self.path == "/":  # built from ui/, see README
+        if not self.is_local():
+            return
+        if self.path == "/":  # built from ui/, see README
             self.send(200, (settings.HERE / "web/index.html").read_bytes(), "text/html")
         elif self.path == "/api/graph":
             self.send_graph()
+        elif self.path == "/api/scan":
+            self.send_scan()
         else:
             self.send_data(404, {"error": "not found"})
+
+    def do_POST(self) -> None:
+        if not self.is_local():
+            return
+        # another website can post a form here, but not JSON, and its Origin is not ours
+        own = self.headers.get("Origin") in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
+        if not own or self.headers.get("Content-Type") != "application/json":
+            self.send_data(403, {"error": "only this page may do that"})
+            return
+        if self.path not in ("/api/link", "/api/keep"):
+            self.send_data(404, {"error": "not found"})
+            return
+        try:
+            body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), MOST_POSTED))
+            sent = json.loads(body)
+            if self.path == "/api/keep":
+                scan.keep(str(sent["finding"]))
+            else:
+                scan.link(*(str(sent[field]) for field in ("project", "choice", "verdict")))
+        except (KeyError, TypeError, ValueError) as error:
+            self.send_data(400, {"error": str(error)})
+            return
+        except (Exception, SystemExit) as error:
+            self.send_data(503, {"error": str(error)})
+            return
+        self.send_data(200, {"done": True})
+
+    def send_scan(self) -> None:
+        try:
+            found = scan.scan()
+        except (Exception, SystemExit) as error:
+            self.send_data(503, {"error": str(error)})
+            return
+        self.send_data(200, found)
 
     def send_graph(self) -> None:
         try:

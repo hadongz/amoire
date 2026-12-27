@@ -1,0 +1,38 @@
+name: CodeQL
+
+# GitHub's own security scan, free for a public repository. Its findings are under Security > Code scanning.
+# A green run means the scan ran, not that it found nothing.
+on:
+  push:
+    branches: [master, pre-release]
+  pull_request:
+    branches: [master, pre-release]
+  schedule:
+    - cron: "23 3 * * 1" # Mondays: newer queries also look at unchanged code
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          # the page is built from ui/, which is scanned
+          config: |
+            paths-ignore:
+              - src/amoire/web
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

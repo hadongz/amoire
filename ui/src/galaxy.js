@@ -36,3 +36,13 @@ export function dust(count) {
   }
   return points
 }
+
+export const STAR_FIELDS = 3 // x and y from 0 to 1, and how bright
+
+/** Stars far behind everything: they stay where they are when the galaxy turns, and hold no memory either */
+export function stars(count) {
+  const random = seeded(11)
+  const points = new Float32Array(count * STAR_FIELDS)
+  for (let i = 0; i < count; i++) points.set([random(), random(), random() ** 2], i * STAR_FIELDS) // few are bright
+  return points
+}

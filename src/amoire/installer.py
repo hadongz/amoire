@@ -96,6 +96,19 @@ def hook_command() -> list[str]:
     return [str(installed), "hook"] if installed else [sys.executable, str(settings.HERE / "hook.py")]
 
 
+def editable(home: Path, targets: list[str], command: list[str], env: Env | None, log: Log) -> list[str]:
+    """The apps whose files can be read. The others are named and left as they are."""
+    out = []
+    for app in targets:
+        why = appconfig.unreadable(home, app, env)
+        if why:
+            log(f"  left out {LABELS[app]}, nothing of it was changed: {why}")
+            log(f"  put the file right and run setup again, or add by hand: {' '.join(command)}")
+        else:
+            out.append(app)
+    return out
+
+
 def offer_hooks(home: Path, targets: list[str], read: Read, env: Env | None, log: Log) -> None:
     if ask_yes("Add automatic before-turn recall hooks (backups are made)? ", True, read):
         appconfig.install_hooks(home, targets, hook_command(), env=env, log=log)
@@ -146,6 +159,7 @@ def run(
     else:
         log("No supported agent app found (Claude Code, OpenCode, GitHub Copilot CLI).")
         log("You can still add amoire by hand: any app that starts a local MCP server can run: " + " ".join(command))
+    targets = editable(home, targets, command, env, log)
     if targets:
         log("Installing the MCP server: " + " ".join(command))
         appconfig.install_mcp(home, command, targets, env=env, log=log)
@@ -267,7 +281,10 @@ def uninstall(
     purge_memory: bool = False,
     keep_app: bool = False,
 ) -> None:
-    """Revert setup, then ask about imported memories, the app folder and the memory folder."""
+    """Revert setup, then ask about imported memories, the app folder and the memory folder. While a config file
+    can't be read, the record of what setup changed stays, and so does what is needed to run this again.
+    """
+    skipped = [why for app in LABELS if (why := appconfig.unreadable(home, app, env, only_ours=True))]
     state = appconfig.load_state()
     log("Reverting agent app configuration...")
     changed = (
@@ -278,10 +295,16 @@ def uninstall(
     if not changed:
         log("  nothing to revert")
     _, entries = imported()
-    if entries and (yes or ask_yes(f"Remove {len(entries)} migrated memories from amoire? ", True, read)):
+    if entries and not yes and ask_yes(f"Remove {len(entries)} migrated memories from amoire? ", False, read):
         counts = remove_imported_records(log=log)
         kept = f", kept {counts['kept']}: your own verdicts, or still linked" if counts["kept"] else ""
         log(f"  removed {counts['removed']} migrated record(s){kept}")
+    if skipped:
+        log("Not finished. These could not be read, so amoire may still be in them:")
+        for why in skipped:
+            log(f"  {why}")
+        log("Put them right and run uninstall again. The app, the memory and the record of earlier values are kept.")
+        return
     appconfig.state_path().unlink(missing_ok=True)
     memory = settings.STORE.parent
     if not settings.CHECKOUT and memory.exists():
@@ -314,7 +337,7 @@ def arguments(action: str, argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--yes",
         action="store_true",
-        help="use the default answers without asking (keeps the memory folder unless --purge-memory)",
+        help="use the default answers without asking (keeps memories, and the memory folder unless --purge-memory)",
     )
     parser.add_argument(
         "--purge-memory", action="store_true", help="also delete the amoire memory folder: all memories are lost"
@@ -344,6 +367,9 @@ def main(argv: list[str] | None = None) -> None:
         print(f"  {INSTALL}{' sh --uninstall' if action == 'uninstall' else ''}")
         print(f"Or, if the app is installed: ~/.amoire-app/bin/amoire {action}")
         sys.exit(2)
+    except (ValueError, OSError) as error:
+        print(f"\nStopped: {error}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

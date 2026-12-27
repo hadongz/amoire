@@ -1,0 +1,34 @@
+name: MCP scan
+
+# Cisco's MCP scanner matches patterns (YARA) against what our tools tell an agent. A pass says nothing about
+# what is saved in the memory. It gets no secret and may not write to the repository.
+on:
+  push:
+    branches: [master, pre-release]
+  pull_request:
+    branches: [master, pre-release]
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install amoire and the scanner, apart from each other
+        run: |
+          python -m venv "$RUNNER_TEMP/amoire"
+          "$RUNNER_TEMP/amoire/bin/pip" install --quiet .
+          python -m venv "$RUNNER_TEMP/scanner"
+          "$RUNNER_TEMP/scanner/bin/pip" install --quiet cisco-ai-mcp-scanner==4.8.9
+      - name: Scan the tools
+        env:
+          AMOIRE_DATA: ${{ runner.temp }}/memory
+        run: |
+          "$RUNNER_TEMP/scanner/bin/mcp-scanner" --analyzers yara --format raw --output "$RUNNER_TEMP/report.json" \
+            stdio --stdio-command "$RUNNER_TEMP/amoire/bin/amoire" --stdio-arg server
+          python .github/scripts/mcp_check.py "$RUNNER_TEMP/report.json" recall feedback remember

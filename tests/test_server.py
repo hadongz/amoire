@@ -37,6 +37,7 @@ import proposals
 import records
 import repair
 import reply
+import scan
 import server
 import settings
 import store
@@ -999,10 +1000,135 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "needs chose"):
             server.remember(c, {**v, "choice": ["c003"]})
         server.recall(old, {"choosing": "Cut the end", "instead": "keep it"})
-        self.assertIn("saved", server.remember(self.cc("a"), v))  # says nothing of a choice: no question
+        other = self.cc("a")  # says nothing of a choice another session left open: asked about, saved on the answer
+        self.assertRegex(server.remember(other, v), "(?s)^NOT SAVED YET.*asked in another session.*c004 .*Cut the end")
+        self.assertIn("saved", server.remember(other, {"kind": "verdict", "draft": "d1", "choice": "none"}))
+        self.assertIn("saved", server.remember(other, v))  # once for each choice is enough
         t = server.remember(fresh, {**v, "chose": "Something else"})
         self.assertIn("saved", server.remember(fresh, {"kind": "verdict", "draft": "d2", "choice": "none"}), t)
         self.assertIsNone(ended()["a:c004"])
+
+    def test_an_old_or_answered_choice_is_not_asked_about(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "The film",
+            "gist": "fine",
+            "said": "good",
+            "felt": 8,
+            "felt_why": "w",
+            "outcome": "liked",
+        }
+        settings.choices().unlink(missing_ok=True)
+        server.recall(self.cc("a"), {"choosing": "Render all scenes", "instead": "one scene"})
+        self.assertIn("saved", server.remember(self.cc("a"), {**v, "chose": "none, only the notes"}))
+        log = settings.choices().read_text().replace('"at": "20', '"at": "19')
+        settings.choices().write_text(log)
+        self.assertIn("saved", server.remember(self.cc("a"), v))
+
+    def test_the_page_links_a_choice_only_to_a_later_verdict(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "The film",
+            "gist": "fine",
+            "said": "good",
+            "felt": 8,
+            "felt_why": "w",
+            "outcome": "liked",
+        }
+        settings.choices().unlink(missing_ok=True)
+        server.remember(self.cc("a"), v)  # e001, before the choice
+        server.recall(self.cc("a"), {"choosing": "Render all scenes", "instead": "one scene"})
+        self.assertEqual([c["verdicts"] for c in scan.scan()["choices"]], [[]])  # listed, so it can be closed
+        time.sleep(1.1)  # times are kept to the second
+        server.remember(self.cc("a"), {**v, "chose": "none, only the notes", "what": "The film again"})  # e002
+        (offer,) = scan.scan()["choices"]
+        self.assertEqual((offer["id"], offer["verdicts"]), ("c001", ["a:e002"]))
+        sessions = len(app.choices()[1])
+        for choice, verdict in (("c009", "e002"), ("c001", "e001"), ("c001", "l001")):
+            with self.assertRaises(ValueError):
+                scan.link("a", choice, verdict)
+        before = store.load("a")
+        scan.link("a", "c001", "e002")
+        self.assertEqual(app.choices()[0][0]["verdict"], "a:e002")
+        self.assertEqual(len(app.choices()[1]), sessions)  # a click is no session of an agent
+        self.assertEqual(store.load("a"), before)  # no record changes
+        self.assertEqual(scan.scan()["choices"], [])
+        with self.assertRaises(ValueError):
+            scan.link("a", "c001", "e002")  # not open any more
+
+        server.recall(self.cc("a"), {"choosing": "Cut the end", "instead": "keep it"})
+        scan.link("a", "c002", "none")  # closed without a verdict
+        self.assertEqual(scan.scan()["choices"], [])
+        self.assertEqual(choicelog.still_open("a"), [])
+        newest = app.choices()[0][0]
+        self.assertEqual((newest["closed"], newest.get("verdict")), (True, None))
+
+    def test_the_scan_asks_for_a_lesson_only_where_work_failed(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "w",
+            "gist": "g",
+            "said": "s",
+            "outcome": "open",
+            "felt_why": "w",
+        }
+        server.remember(self.cc("a"), {**v, "felt": 8, "what": "Thanked and moved on"})
+        server.remember(self.cc("a"), {**v, "felt": 3, "what": "Too flat"})
+        found = [f["keys"] for f in scan.scan()["faults"] if f["kind"] == "untaught"]
+        self.assertEqual(found, [["a:e002"]])
+
+    def test_a_merged_lesson_keeps_what_was_skipped(self):
+        verdict = {"id": "e001", "kind": "event", "type": "verdict", "case": "wrong", "not_followed": ["l001"]}
+        old = {"id": "l001", "kind": "lesson", "retired": "today", "into": "l002"}
+        recs = [old, {"id": "l002", "kind": "lesson"}, verdict]
+        self.assertEqual([i for i, _ in worth.skipped(recs)], ["l002"])
+        self.assertEqual(worth.ignored(recs), {"l002": ["e001"]})
+        later = {"id": "e002", "kind": "event", "type": "verdict", "links": [["helped_by", "l002"]]}
+        self.assertEqual(worth.skipped([*recs, later]), [])
+
+    def test_a_kept_finding_stays_away(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "Too flat",
+            "gist": "g",
+            "said": "s",
+            "felt": 3,
+            "felt_why": "w",
+        }
+        scan.kept_path().unlink(missing_ok=True)
+        server.remember(self.cc("a"), {**v, "outcome": "rejected"})
+        (found,) = [f for f in scan.scan()["faults"] if f["kind"] == "untaught"]
+        with self.assertRaises(ValueError):
+            scan.keep("untaught a:e999")
+        before = store.load("a")
+        scan.keep(found["id"])
+        self.assertEqual([f for f in scan.scan()["faults"] if f["kind"] == "untaught"], [])
+        self.assertEqual(store.load("a"), before)
+
+    def test_only_the_page_itself_may_link(self):
+        web = app.http.server.ThreadingHTTPServer(("127.0.0.1", 0), app.Page)
+        self.addCleanup(web.server_close)
+        self.addCleanup(web.shutdown)
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        host = f"127.0.0.1:{app.PORT}"
+        ours = {"Host": host, "Origin": f"http://{host}", "Content-Type": "application/json"}
+
+        def code(headers, body="{}"):
+            c = http.client.HTTPConnection("127.0.0.1", web.server_address[1])
+            c.request("POST", "/api/link", body=body, headers=headers)
+            status = c.getresponse().status
+            c.close()
+            return status
+
+        self.assertEqual(code({**ours, "Origin": "http://evil.example"}), 403)
+        self.assertEqual(code({**ours, "Content-Type": "text/plain"}), 403)
+        self.assertEqual(code({**ours, "Host": "evil.example"}), 403)
+        self.assertEqual(code(ours), 400)  # ours, but nothing to link
+        self.assertEqual(code(ours, "not json"), 400)
 
     def test_choices_from_before_they_had_ids(self):
         """An older line names no choice and closes what its session had open; a later line puts it right."""
@@ -1884,6 +2010,50 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "no copies"):
             store.rebuild()  # an empty folder must not end in an empty memory
         self.assertEqual(store.load_all(), kept)
+
+    def test_rebuild_refuses_a_copy_with_a_password_before_it_touches_the_graph(self):
+        for p in ("a", "film", "z"):
+            server.remember(self.cc(p), {"kind": "fact", "what": "x"})
+        kept = store.load_all()
+        text = self.copy.read_text().replace('"x"', '"token: abc123456"')
+        for path in store.copies("film"):
+            path.write_text(text)
+        with self.assertRaisesRegex(SystemExit, "(?s)nothing was changed.*password"):
+            store.rebuild()
+        self.assertEqual(store.load_all(), kept)
+
+    def test_mirror_saves_what_it_writes_over(self):
+        server.remember(self.cc("film"), {"kind": "fact", "what": "x"})
+        theirs = self.copy.read_text() + self.copy.read_text().replace("f001", "f002")
+        self.copy.write_text(theirs)
+        (saved,) = store.mirror("film")
+        self.assertEqual(saved.read_text(), theirs)
+        self.assertNotIn("f002", self.copy.read_text())
+        self.assertEqual(store.mirror("film"), [])
+
+    def test_a_pasted_log_does_not_break_search(self):
+        server.remember(self.cc("a"), {"kind": "fact", "what": "wombat"})
+        recs = {r["id"]: r for r in store.load("a")}
+        words = " ".join(f"w{i}" for i in range(3000))
+        self.assertEqual([h["id"] for h in lookup.search("a", "wombat " + words, recs)], ["f001"])
+
+    def test_a_bad_request_does_not_end_the_server(self):
+        session = self.cc("a")
+        bad = server.handle(session, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1]})
+        self.assertEqual(bad["error"]["code"], server.BROKE)
+        self.assertEqual(server.handle(session, {"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
+
+    def test_a_password_in_a_choice_is_not_kept(self):
+        settings.choices().unlink(missing_ok=True)
+        server.recall(self.cc("a"), {"choosing": "password: hunter2secret", "instead": "token: abc123456"})
+        log = settings.choices().read_text()
+        self.assertNotIn("hunter2secret", log)
+        self.assertNotIn("abc123456", log)
+
+    def test_a_folder_named_shared_is_not_the_shared_memory(self):
+        folder = Path(self.d.name) / "somewhere/shared"
+        folder.mkdir(parents=True)
+        self.assertEqual(settings.project(folder), "shared-project")
 
     def test_the_same_link_counts_once(self):
         server.remember(self.cc("a"), {"kind": "lesson", "check": "Seen?", "what": "w", "only_here": "w"})
@@ -3156,6 +3326,67 @@ class Setup(unittest.TestCase):
         (h3 / ".claude/settings.json").write_text('{"autoMemoryEnabled": false}')
         self.assertFalse(appconfig.set_auto_memory(h3, True, log=lambda *a: None))
         self.assertFalse((self.home / "amoire-data/setup.json").exists())
+
+    def test_a_config_setup_cannot_read_is_left_out_before_anything_is_written(self):
+        (self.home / ".claude").mkdir()
+        theirs = self.home / ".config/opencode/opencode.json"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text('{ // mine\n "model": "x" }')
+        logs = []
+        installer.run(self.home, read=lambda p: "y", env={}, log=logs.append, command=["/x/amoire", "server"])
+        self.assertEqual(theirs.read_text(), '{ // mine\n "model": "x" }')
+        self.assertIn("left out OpenCode", "\n".join(logs))
+        self.assertIn("amoire", (self.home / ".claude.json").read_text())
+        self.assertIn("claude", appconfig.load_state()["mcp"])
+
+    def test_a_linked_instruction_file_stays_a_link(self):
+        target = Path(self.d.name) / "dotfiles.md"
+        target.write_text("Mine.\n")
+        link = self.home / ".claude/CLAUDE.md"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(target)
+        appconfig.setup_main_memory(self.home, ["claude"], env={}, log=lambda *a: None)
+        self.assertTrue(link.is_symlink())
+        self.assertIn(appconfig.MEMORY_MARK, target.read_text())
+        appconfig.revert_main_memory(self.home, env={}, log=lambda *a: None)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_text(), "Mine.\n")
+
+    def test_uninstall_keeps_its_record_while_a_file_cannot_be_read(self):
+        (self.home / ".claude").mkdir()
+        installer.run(self.home, read=lambda p: "y", env={}, log=lambda *a: None, command=["/x/amoire", "server"])
+        settings_file = self.home / ".claude/settings.json"
+        good = settings_file.read_text()
+        settings_file.write_text(good + "typo")
+        logs = []
+        installer.uninstall(self.home, yes=True, env={}, log=logs.append)
+        self.assertIn("Not finished", "\n".join(logs))
+        self.assertTrue(appconfig.state_path().exists())
+        settings_file.write_text(good)
+        installer.uninstall(self.home, yes=True, env={}, log=lambda *a: None)
+        self.assertNotIn("autoMemoryEnabled", settings_file.read_text() if settings_file.exists() else "")
+        self.assertFalse(appconfig.state_path().exists())
+
+    def test_uninstall_finishes_beside_a_commented_config_without_amoire(self):
+        (self.home / ".claude").mkdir()
+        theirs = self.home / ".config/opencode/opencode.json"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text("{ // mine\n}")
+        installer.run(self.home, read=lambda p: "y", env={}, log=lambda *a: None, command=["/x/amoire", "server"])
+        logs = []
+        installer.uninstall(self.home, yes=True, env={}, log=logs.append)
+        self.assertIn("Uninstall complete", "\n".join(logs))
+        self.assertFalse(appconfig.state_path().exists())
+
+    def test_uninstall_keeps_migrated_memories_unless_told(self):
+        entries = ({}, {"a": {"project": "a", "record": "f001"}})
+        for how in ({"yes": True}, {"read": lambda p: ""}):
+            with (
+                mock.patch.object(installer, "imported", return_value=entries),
+                mock.patch.object(installer, "remove_imported_records") as remove,
+            ):
+                installer.uninstall(self.home, env={}, log=lambda *a: None, **how)
+            remove.assert_not_called()
 
     def test_wizard_answers_and_subset(self):
         (self.home / ".claude").mkdir()

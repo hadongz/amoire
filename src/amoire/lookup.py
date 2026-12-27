@@ -18,6 +18,9 @@ from records import Record, linked
 FOUND = 12  # find: more is a list nobody reads
 
 
+MOST_TERMS = 1000  # the full-text index takes 1,024 in one query (measured)
+
+
 class Unsettled(ValueError):
     """Nothing is wrong with the new record: only what it does to close older ones is still open."""
 
@@ -147,6 +150,8 @@ def search(name: str | None, text: str, keep: Iterable[str]) -> list[dict[str, A
     Only ids in keep are found or named. weak: it shares only words that are common in this project.
     """
     words, keep = re.findall(r"\w+", text), list(keep)
+    if len(words) > MOST_TERMS:  # a pasted log. Under that, a word said twice still counts twice
+        words = list(dict.fromkeys(words))[:MOST_TERMS]
     if not words or not keep or not settings.STORE.exists():
         return []  # without a record there may be no index yet either: the first save makes both
     with contextlib.closing(store.connect()) as graph:
