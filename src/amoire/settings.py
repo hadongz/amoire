@@ -88,8 +88,8 @@ PROOF = (
 # What a refused save answers. The fields are named by the caller: the tools and the command call them differently.
 NO_MARK = (
     "did the user give a number? Then {0}. If not, read their reply and give {1} from 0 to 10, with {2}: the words it "
-    "rests on (delighted 9, moves on content 7 to 8, good enough 7, argues or asks for better 3 to 5, angry or starts "
-    "over 1 to 3). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
+    "rests on (delighted 9, moves on content 7 to 8, good enough 7, wants changes 6 to 7, calls it bad or says it "
+    "should not have been done 1 to 5). A bare choice or instruction with no judgement in it: only {2}, no number; never invent one"
 )
 NAMED = (
     "a verdict needs {0}: what failed or worked, without naming the part or the object, so that the case is recognised "

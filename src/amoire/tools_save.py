@@ -411,15 +411,15 @@ def saved_line(r: Record, name: str, older: dict[str, list[str]], taught: list[s
 
 
 def went_wrong(marks: dict[str, list[str]], taught: Iterable[str]) -> str:
-    """What a verdict that went wrong says about the lessons it accounts for and rests under."""
+    """What a verdict with a miss says about the lessons it accounts for and rests under."""
     left = ", ".join(i for i in [*marks["not_followed"], *marks["did_not_fit"]] if i in taught)
     helped = ", ".join(i for i in marks["helped"] if i in taught)
     out = ""
     if left:
         out += (
-            f"\nShown for this job, not followed, and the work went wrong on exactly that: {left}. In the next version follow it, and "
+            f"\nShown for this job, not followed, and the work missed exactly that: {left}. In the next version follow it, and "
             "check the whole work for it before you show it"
         )
     if helped:
-        out += f"\nNot counted as a help, because this verdict says the work went wrong on it: {helped}"
+        out += f"\nNot counted as a help, because this verdict says the work missed it: {helped}"
     return out

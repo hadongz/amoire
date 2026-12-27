@@ -22,7 +22,7 @@ import settings
 Source = dict[str, Any]
 Said = tuple[str, str]  # who, text
 
-CLAUDE, OPENCODE, NOTE = "Claude Code", "OpenCode", "Claude Code's memory"
+CLAUDE, OPENCODE, CODEX, NOTE = "Claude Code", "OpenCode", "Codex", "Claude Code's memory"
 STEPS = "and follow the steps it prints"  # the end of migrate.sentence(): a session that begins with it was itself a migration
 SHORT_ID = 8  # letters of a session's id that are shown, more if two begin alike
 OPENCODE_PREFIX = "ses_"  # every id of OpenCode begins with it, so it tells nothing apart
@@ -247,6 +247,59 @@ def opencode_new(db: sqlite3.Connection, has_parts: bool) -> Iterator[Source]:
         yield source
 
 
+# ---- Codex ----
+
+
+def codex_root() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or settings.HOME / ".codex").expanduser()
+
+
+def codex_turns(kind: str, payload: dict[str, Any]) -> list[Said]:
+    """The turns in one line of a session. The messages in its response_item lines also hold what Codex adds itself,
+    such as AGENTS.md, so only its events are read.
+    """
+    if kind == "compacted":
+        return [("summary", payload.get("message") or "")]
+    if kind != "event_msg":
+        return []
+    event = payload.get("type")
+    if event == "item_completed":
+        item = payload.get("item") or {}
+        who = {"UserMessage": "user", "AgentMessage": "agent"}.get(item.get("type"))
+        blocks = [b for b in item.get("content") or [] if isinstance(b, dict)]
+        text = "\n".join(b.get("text") or "" for b in blocks if str(b.get("type")).lower() == "text")
+    else:  # older versions; written from memory, never seen in a real file
+        who = {"user_message": "user", "agent_message": "agent"}.get(event)
+        text = payload.get("message") or ""
+    if not who:
+        return []
+    return [(who, human(text) if who == "user" else text.strip())]
+
+
+def codex_sessions(odd: list[str]) -> Iterator[Source]:
+    """One file a session, under sessions/<year>/<month>/<day>. A subagent's is left out."""
+    root = codex_root()
+    for path in sorted([*root.glob("sessions/**/rollout-*.jsonl"), *root.glob("archived_sessions/**/rollout-*.jsonl")]):
+        source: Source = {"app": CODEX, "id": path.stem[-36:], "folder": None, "title": "", "turns": []}
+        unread = 0
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for text in lines:
+                try:
+                    line = json.loads(text)
+                    kind, payload = line["type"], line["payload"]
+                    if kind == "session_meta":
+                        if isinstance(payload.get("source"), dict) or payload.get("thread_source") == "subagent":
+                            break
+                        source["id"], source["folder"] = payload.get("id") or source["id"], payload.get("cwd")
+                    at = line.get("timestamp") or ""
+                    source["turns"] += [{"who": w, "text": t, "at": at} for w, t in codex_turns(kind, payload) if t]
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    unread += 1
+        if unread:
+            odd.append(f"{CODEX} session {source['id'][:SHORT_ID]}: {unread} lines could not be read")
+        yield source
+
+
 # ---- all of them ----
 
 
@@ -263,7 +316,7 @@ def gather() -> tuple[list[Source], list[str]]:
     out = []
     folders: dict[Path, str] = {}  # where Claude Code keeps a project's files: the project's own folder
     own = empty = 0
-    for source in [*claude_sessions(odd), *opencode_sessions(odd)]:
+    for source in [*claude_sessions(odd), *opencode_sessions(odd), *codex_sessions(odd)]:
         home = source.pop("home", None)
         if home and source["folder"]:
             folders.setdefault(home, source["folder"])

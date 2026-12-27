@@ -46,9 +46,9 @@ def ideas(recs: list[Record], area: str | None = None, examples: int = 4, once: 
         right = [case for case in near if case.get("case") == "right"]
         wrong = [case for case in near if case not in right]
         print(f"- {r['id']} **{r['tag']}** {r['what']}\n  Ask: {r['ask']}")
-        print(f"  Seen {len(cases)}x. Went wrong: {tell(wrong) or '-'}")
+        print(f"  Seen {len(cases)}x. Missed: {tell(wrong) or '-'}")
         if right:
-            print(f"  Went right: {tell(right)}")
+            print(f"  Met: {tell(right)}")
 
 
 def near(recs: list[Record], i: str) -> dict[str, list[str]]:
@@ -167,7 +167,7 @@ def show(r: Record, recs: list[Record]) -> None:
         print("    results: helped {}, misled {}".format(*result))
     skipped = worth.ignored(recs).get(i)
     if skipped:
-        print(f"    not followed in {', '.join(skipped)}, and the work went wrong")
+        print(f"    not followed in {', '.join(skipped)}, and the work missed it")
     by = {x["id"]: x for x in recs}
     for rel, to in r.get("links", []):
         print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
@@ -292,7 +292,7 @@ def lesson_stats(recs: list[Record]) -> None:
     results = worth.results(recs).values()
     print(
         f"  as results: helped {sum(helped for helped, _ in results)}, misled {sum(misled for _, misled in results)}; "
-        "a help counts for nothing where the verdict says the work went wrong on it. "
+        "a help counts for nothing where the verdict says the work missed it. "
         f"As proof that lessons work, the helps are {worth.cases(recs)} cases: several verdicts on one piece of work are one"
     )
     check_stats(recs)
@@ -304,7 +304,7 @@ def lesson_stats(recs: list[Record]) -> None:
         )
     by = {r["id"]: r for r in recs}
     ignored = "; ".join(f"{i} {by[i]['tag']} ({', '.join(why)})" for i, why in worth.ignored(recs).items() if i in by)
-    print("  shown, not followed, and the work went wrong: " + (ignored or "none"))
+    print("  shown, not followed, and the work missed it: " + (ignored or "none"))
 
 
 def check_stats(recs: list[Record]) -> None:
@@ -323,5 +323,5 @@ def check_stats(recs: list[Record]) -> None:
     for now in settings.PROOF:
         mine = [(lesson, failed) for lesson, failed in checks if lesson["now"] == now]
         found = f" ({quoted} with a quote found in the work)" if now == "applied" else ""
-        out.append(f"{now} {len(mine)}{found}, {sum(failed for _, failed in mine)} of them went wrong all the same")
+        out.append(f"{now} {len(mine)}{found}, {sum(failed for _, failed in mine)} of them missed all the same")
     print("  before showing the work: " + "; ".join(out))
