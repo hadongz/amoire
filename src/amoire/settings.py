@@ -95,6 +95,11 @@ NAMED = (
     "a verdict needs {0}: what failed or worked, without naming the part or the object, so that the case is recognised "
     "in other work (if they gave no reason, say that); and {1}: the piece of work it is about"
 )
+LONG = 250  # letters of a lesson before it needs a short version: a placeholder. Every lesson of a project shares the 10,000 letters a hook may give
+TOO_LONG = (
+    "not saved: what is {0} letters, and every session gets every lesson. Send it again with short beside it: what to do and why, in at "
+    "most {1} letters, without dates, scores and side details. what stays whole, and recall brings it when it fits"
+)
 CHECK = (
     "not saved: a lesson needs {0}, one yes/no question about the finished work that shows whether it was followed, "
     'such as "Does every chart name its source?"'

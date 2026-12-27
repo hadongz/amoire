@@ -1,4 +1,4 @@
-"""Before-turn recall context for agent hooks: the lessons that fit, with their checks, and no user words."""
+"""What agent hooks inject by themselves: every lesson of the project with its check, once a session."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ import store
 import tools_read
 from reply import Quotes, quoted, safe
 
-MAX_CHARS = 2400
-MAX_LESSON = 320  # measured on 57 lessons: the longest check (169) and title (47) still leave about 90 for the lesson
+MAX_CHARS = 9900  # Claude Code takes 10,000 from a hook (its hooks reference)
+ROOM = MAX_CHARS - 250  # for the lessons; the rest is the last line and the hint below
 # Tuned on the comments saved in one memory: it finds 17 of 70 criticisms, and 1 of 174 prompts from real sessions. Most criticism
 # has no fixed words ("flat", "awkward"), so this only reminds; the agent still has to judge.
 CORRECTION = re.compile(
@@ -34,34 +34,44 @@ CORRECTION_HINT = "If the user is correcting the work, call feedback with their 
 
 
 def line(r: records.Record, quotes: Quotes = None) -> str:
-    """One lesson. The check comes first and stays whole, for the agent has to answer it; the lesson is cut to fit."""
+    """One lesson as it would stand in a notes file: its short version, if it has one."""
     check = r.get("check") or r.get("ask")
-    text = f"- {safe(r['tag'], quotes)}." + (f" Check: {safe(check, quotes)}" if check else "")
-    lesson = f" Lesson: {safe(r['what'], quotes)}"
-    room = MAX_LESSON - len(text)
-    if len(lesson) > room:
-        lesson = lesson[: max(room - 4, 0)].rpartition(" ")[0]
-        lesson = lesson + " ..." if len(lesson) > len(" Lesson:") else ""
-    return text + lesson
+    return f"- {safe(r['tag'], quotes)}: {safe(r.get('short') or r['what'], quotes)}" + (
+        f" Check: {safe(check, quotes)}" if check else ""
+    )
 
 
-def context(cwd: str | None, prompt: str = "", hide: bool = False) -> str:
-    """What an app should inject before a turn. Empty when there is nothing useful to say. hide: as --hide-said."""
+def context(cwd: str | None, prompt: str = "", hide: bool = False) -> tuple[str, dict[str, str], dict[str, str]]:
+    """(every lesson of the project, for an app to inject; {id: mark} of those in it; of those that did not fit). hide:
+    as --hide-said.
+    """
     name = settings.project(cwd or os.getcwd())
     if not name or not settings.STORE.exists():
-        return ""
+        return "", {}, {}
     every = store.load_all() if hide else {name: store.load(name)}  # words said in one project can stand in another
     recs = records.shown(every.get(name, []))
-    lessons, _, _ = tools_read.pick(name, recs, prompt)
-    if not lessons:  # word search often misses; recall sends the other lessons whole for the same reason
-        lessons = [r for r in recs if r["kind"] in settings.LESSONS][: tools_read.MAX_LESSONS]
+    lessons = [r for r in recs if r["kind"] in settings.LESSONS]
     if not lessons:
-        return ""
-    lines = [f"amoire ({name}): lessons from earlier verdicts, with how to check them."]
+        return "", {}, {}
     quotes = quoted({"hide": hide}, every)
-    lines += [line(r, quotes) for r in lessons[: tools_read.MAX_LESSONS]]
-    lines.append("Before showing work, answer each check; call recall for past cases and feedback when I comment.")
-    return "\n".join(lines)[:MAX_CHARS]
+    head = f"{tools_read.IN_HOOK.format(name)}, from the user's verdicts. Follow every lesson that fits the job, and do its check on the finished work before you show it."
+    if len(head) + sum(len(line(r, quotes)) + 1 for r in lessons) > ROOM:  # then those that fit the prompt go first
+        fitting = [r["id"] for r in tools_read.pick(name, recs, prompt)[0]]
+        lessons.sort(key=lambda r: r["id"] not in fitting)
+    lines, sent, left = [head], {}, {}
+    for r in lessons:
+        text = line(r, quotes)
+        if sum(map(len, lines)) + len(lines) + len(text) > ROOM:
+            left[r["id"]] = choicelog.mark(r)
+        else:
+            lines.append(text)
+            sent[r["id"]] = choicelog.mark(r)
+    lines.append(
+        f"{len(left)} more did not fit here: call recall for them, and for past cases."
+        if left
+        else "These are all of them; recall is for past cases."
+    )
+    return "\n".join(lines), sent, left
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -80,16 +90,29 @@ def main(argv: list[str] | None = None) -> None:
             data = {}
         cwd = options.cwd or data.get("cwd")
         prompt = options.about or data.get("prompt") or data.get("initialPrompt") or ""
-        text = context(cwd, str(prompt), options.hide_said)
+        name = settings.project(cwd or os.getcwd())
+        text, sent, left = context(cwd, str(prompt), options.hide_said)
+        session = {"project": name, "client": "hook"}
+        if data.get("session_id"):  # only Claude Code asks at every prompt and keeps what it got
+            session["log"] = str(data["session_id"])
+        event = data.get("hook_event_name")
+        if event == "SubagentStart":  # noted apart: what a subagent got, the chat has not
+            session["log"] = f"{data.get('session_id')}/{data.get('agent_id')}"
+        # after a compaction what was given is gone, and a subagent never had it
+        before = {} if event in ("SessionStart", "SubagentStart") else choicelog.given(session.get("log"), name)
+        if before and {**before["lessons"], **before.get("left", {})} == {**sent, **left}:
+            text = ""  # which of them fit depends on the prompt, so that alone is no reason to send them again
+        if text:
+            choicelog.noted(session, "hook", lessons=sent, left=left)
         correcting = bool(prompt) and bool(CORRECTION.search(str(prompt)))
         if correcting:
             text = (text + "\n" if text else "") + CORRECTION_HINT
         if text:
-            name = settings.project(cwd or os.getcwd())
-            choicelog.noted({"project": name, "client": "hook"}, "hook")
             if correcting:
-                choicelog.noted({"project": name, "client": "hook"}, "correction")
-            if options.json:
+                choicelog.noted(session, "correction")
+            if event == "SubagentStart":  # plain text is not taken here
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+            elif options.json:
                 print(json.dumps({"additionalContext": text}, ensure_ascii=False))
             else:
                 print(text)

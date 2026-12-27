@@ -469,11 +469,17 @@ def hook_paths(home: Path, app: str, env: Env | None = None) -> Path:
     return home / ".config/opencode/plugins/amoire.ts"
 
 
+# at a prompt; after a compaction, which drops the lessons; and for a subagent, which gets nothing of the chat
+CLAUDE_EVENTS = ("UserPromptSubmit", "SessionStart", "SubagentStart")
+
+
 def hook_text(app: str, command: list[str]) -> str:
     """The hook registration for one app. command is how to start `amoire hook`."""
     if app == "claude":
         handler = {"type": "command", "command": shlex.join(command), "timeout": 5}
-        return as_json({"hooks": {"UserPromptSubmit": [{"hooks": [handler]}]}})
+        after = {"matcher": "compact", "hooks": [dict(handler)]}
+        plain = {"hooks": [handler]}
+        return as_json({"hooks": {"UserPromptSubmit": [plain], "SessionStart": [after], "SubagentStart": [plain]}})
     if (
         app == "copilot"
     ):  # at session start only: it drops what a hook on a prompt returns (its hooks reference, 2026-12)
@@ -567,12 +573,15 @@ def install_hooks(
             config = load_json(path) if existed else {}
             hooks = config.get("hooks") or {}
             previous = copy.deepcopy(hooks.get("UserPromptSubmit"))
+            had_events = {event: event in hooks for event in CLAUDE_EVENTS}
             ours = our_hooks(hooks.get("UserPromptSubmit") or [])
-            for handler in ours:
-                handler["command"] = shlex.join(start)  # amoire may have moved
-            if not ours:
-                entry = json.loads(hook_text("claude", start))["hooks"]["UserPromptSubmit"][0]
-                config.setdefault("hooks", {}).setdefault("UserPromptSubmit", []).append(entry)
+            for event in CLAUDE_EVENTS:
+                old = our_hooks(hooks.get(event) or [])
+                for handler in old:
+                    handler["command"] = shlex.join(start)  # amoire may have moved
+                if not old:
+                    entry = json.loads(hook_text("claude", start))["hooks"][event][0]
+                    config.setdefault("hooks", {}).setdefault(event, []).append(entry)
             if not edit_json(path, lambda data, text=config: data.update(text)):
                 log(f"  already set: {path}")
                 continue
@@ -584,7 +593,7 @@ def install_hooks(
                     "previous": previous,
                     "created_file": not existed,
                 },
-            )
+            ).setdefault("had_events", had_events)
         else:
             text = hook_text(app, start)
             if existed and before == text:
@@ -622,16 +631,19 @@ def revert_hooks(home: Path, env: Env | None = None, state: Json | None = None, 
                 log(f"  skipped {path}: {error}")
                 continue
             hooks = config.get("hooks")
-            groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
-            if not isinstance(groups, list):
+            found = False
+            for event in CLAUDE_EVENTS:
+                had = entry.get("had") if event == "UserPromptSubmit" else entry.get("had_events", {}).get(event)
+                groups = hooks.get(event) if isinstance(hooks, dict) else None
+                if not isinstance(groups, list) or (kept := without_our_hook(groups)) == groups:
+                    continue
+                found = True
+                if kept or had:
+                    hooks[event] = kept
+                else:
+                    del hooks[event]
+            if not found:
                 continue
-            kept = without_our_hook(groups)
-            if kept == groups:
-                continue
-            if kept or entry.get("had"):
-                hooks["UserPromptSubmit"] = kept
-            else:
-                del hooks["UserPromptSubmit"]
             if not hooks:
                 del config["hooks"]
             if not config and entry.get("created_file"):

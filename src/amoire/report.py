@@ -17,7 +17,7 @@ from records import Record, linked
 
 DETAILS = (  # the fields show() prints, in this order
     "date at what chose gist ask said lesson source test where score felt felt_why seen check not_followed did_not_fit unused titles "
-    "opened corrects core general when only_here fails changes used sample decided guess retired into"
+    "opened corrects core general when only_here fails changes used sample decided guess retired into short"
 ).split()
 
 

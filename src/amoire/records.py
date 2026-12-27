@@ -221,6 +221,13 @@ def field_rules(r: Record, have: set[str]) -> Iterator[Rule]:
         r.get("check") is None or r.get("kind") == "lesson" and isinstance(r["check"], str) and "?" in r["check"],
         "check is a yes/no question, and belongs to a lesson",
     )
+    yield (
+        r.get("short") is None
+        or r.get("kind") in settings.LESSONS
+        and isinstance(r["short"], str)
+        and 0 < len(r["short"].strip()) < len(r.get("what") or ""),
+        "short is the text of a lesson, idea or rule in fewer letters than what",
+    )
 
 
 def link_rules(r: Record, have: set[str]) -> Iterator[Rule]:

@@ -587,7 +587,7 @@ class Memory(unittest.TestCase):
             },
         )
         secret = "unusual lavender marmalade prompt"
-        text = hook.context(str(folder), secret)
+        text = hook.context(str(folder), secret)[0]
         self.assertIn("Check the regulator polarity", text)
         self.assertIn("Is polarity marked?", text)
         self.assertNotIn(secret, text)
@@ -598,6 +598,160 @@ class Memory(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["additionalContext"], text)
         self.assertEqual(choicelog.signals()["a"]["hook"], 1)
         self.assertEqual(app.choices()[1], [])  # hook context is not a session
+
+    def test_the_hook_gives_every_lesson_once_a_session(self):
+        """Three lessons a prompt changed nothing measured; a notes file, which holds them all, did best."""
+        settings.choices().unlink(missing_ok=True)
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+
+        def learn(n: int, more: str = "") -> None:
+            what = f"Lesson number {n} {more}".strip()
+            server.remember(
+                self.cc("a"),
+                {
+                    "kind": "lesson",
+                    "title": f"t{n}",
+                    "what": what,
+                    "short": what[:-1] if len(what) > settings.LONG else None,
+                    "check": f"Is {n} done?",
+                    "only_here": "w",
+                },
+            )
+
+        def ask(session: str | None, prompt: str = "build it", event: str = "UserPromptSubmit") -> str:
+            out, given = io.StringIO(), {"cwd": str(folder), "prompt": prompt, "hook_event_name": event}
+            if event == "SessionStart":
+                given = {"cwd": str(folder), "source": "compact", "hook_event_name": event}
+            given |= {"session_id": session} if session else {}
+            with contextlib.redirect_stdout(out), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))):
+                hook.main([])
+            return out.getvalue()
+
+        for n in range(6):
+            learn(n)
+        first = ask("s1")
+        for n in range(6):
+            self.assertIn(f"Lesson number {n}", first)
+            self.assertIn(f"Is {n} done?", first)
+        self.assertEqual(ask("s1"), "")
+        self.assertEqual(ask("s1", "No, that's wrong").strip(), hook.CORRECTION_HINT)
+        self.assertEqual(ask("s1", event="SessionStart"), first)  # after a compaction
+        self.assertEqual(ask("s1"), "")
+        self.assertEqual(ask("s2"), first)  # another session
+        self.assertEqual(ask(None), ask(None))  # an app that names no session keeps nothing: always
+        old = settings.choices().read_text().replace('"at": "20', '"at": "19')
+        settings.choices().write_text(old)
+        self.assertEqual(ask("s1"), first)  # long ago
+        learn(6)
+        self.assertIn("Lesson number 6", ask("s1"))  # changed since
+        for n in range(7, 30):
+            learn(n, " ".join(f"w{n}x{k}" for k in range(80)))
+        learn(30, "about the zeppelin " + " ".join(f"z{k}" for k in range(80)))
+        full = ask("s3", "No, that's wrong: paint the zeppelin")
+        self.assertLessEqual(len(full), hook.MAX_CHARS)
+        self.assertIn("about the zeppelin", full)
+        self.assertRegex(full, r"\d+ more did not fit here: call recall")
+        self.assertEqual(ask("s3", "tell me about w9x1 w9x2 w9x3"), "")  # others fit now, but it knows of all of them
+        self.assertRegex(ask("s3", event="SessionStart"), r"\d+ more did not fit here: call recall")
+
+    def test_a_long_lesson_goes_short_into_the_hook_and_whole_into_recall(self):
+        """Ten long lessons took 58% of what a hook may give."""
+        settings.choices().unlink(missing_ok=True)
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        what = (
+            "Turn the kiln down slowly, for the glaze cracks when it cools fast. " + "It happened on a cold day. " * 9
+        )
+        long = {"kind": "lesson", "title": "kiln", "what": what, "check": "Did it cool slowly?", "only_here": "w"}
+        with self.assertRaisesRegex(ValueError, "with short beside it"):
+            server.remember(self.cc("a"), long)
+        brief = "Cool the kiln slowly: the glaze cracks when it is fast."
+        reply = server.remember(self.cc("a"), {**long, "short": brief})
+        self.assertIn(f"show it to the user: {brief}", reply)
+        with self.assertRaisesRegex(ValueError, "short belongs"):
+            server.remember(self.cc("a"), {"kind": "fact", "what": "The kiln is red", "short": "red"})
+        text, sent, _ = hook.context(str(folder), "x")
+        self.assertIn(f"- kiln: {brief} Check: Did it cool slowly?", text)
+        self.assertNotIn("cold day", text)
+        choicelog.noted({"project": "a", "client": "hook", "log": "one"}, "hook", lessons=sent, left={})
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "one"}):
+            self.assertIn("cold day", server.recall(dict(self.cc("a")), {"about": "the kiln glaze"}))
+        self.cmd("a", "short", "l001", "Cool it slowly.")
+        self.assertIn("- kiln: Cool it slowly. Check", hook.context(str(folder), "x")[0])
+        self.assertIn("short: Cool it slowly.", self.cmd("a", "get", "l001"))
+        self.assertRaises(SystemExit, self.cmd, "a", "short", "l001", what + "longer than before")
+        self.cmd("a", "rebuild")
+        self.assertEqual(store.load("a")[-1]["short"], "Cool it slowly.")
+        self.cmd("a", "short", "l001", "")
+        self.assertIn("cold day", hook.context(str(folder), "x")[0])
+
+    def test_recall_does_not_repeat_what_the_hook_gave_this_chat(self):
+        """Agents got every lesson twice: from the hook, and in their first recall."""
+        settings.choices().unlink(missing_ok=True)
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+
+        def learn(n: int, what: str, **more: object) -> None:
+            check = f"Is {what.split()[-1]} done?"
+            server.remember(
+                self.cc("a"),
+                {"kind": "lesson", "title": f"t{n}", "what": what, "check": check, "only_here": "w", **more},
+            )
+
+        words = (
+            "lamp glows amber",
+            "door creaks loudly",
+            "river floods fields",
+            "tower leans east",
+            "piano sounds flat",
+        )
+        for n, what in enumerate(words):
+            learn(n, what)
+
+        def prompt(chat: str) -> None:
+            given = {"cwd": str(folder), "prompt": "go", "session_id": chat, "hook_event_name": "UserPromptSubmit"}
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))),
+            ):
+                hook.main([])
+
+        def recall(chat: str | None) -> str:
+            env = {"CLAUDE_CODE_SESSION_ID": chat} if chat else {}
+            with mock.patch.dict(os.environ, env):
+                if not chat:
+                    os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+                return server.recall(dict(self.cc("a")), {"about": "the lamp glows"})
+
+        def whole(reply: str) -> list[str]:
+            return [what for what in words if what in reply]
+
+        given = {"cwd": str(folder), "session_id": "one", "agent_id": "sub", "hook_event_name": "SubagentStart"}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))):
+            hook.main([])
+        told = json.loads(out.getvalue())["hookSpecificOutput"]
+        self.assertEqual((told["hookEventName"], whole(told["additionalContext"])), ("SubagentStart", list(words)))
+        self.assertEqual(whole(recall("one")), list(words))  # the subagent has them, its chat does not
+        prompt("one")
+        reply = recall("one")
+        self.assertEqual(whole(reply), [])
+        self.assertIn("these fit best:\nl001 lesson", reply)
+        self.assertIn("The other lessons came at the start too", reply)
+        self.assertRegex(reply, r"remember asks what became of each lesson: .*l001")
+        for chat in ("two", None):  # another chat, an app that doesn't name it
+            self.assertEqual(whole(recall(chat)), list(words))
+        server.remember(
+            self.cc("a"),
+            {"kind": "fact", "title": "door oiled", "what": "The door is silent since the oil", "corrects": ["l002"]},
+        )
+        self.assertEqual(whole(recall("one")), ["door creaks loudly"])  # the hook doesn't name what corrects it
+        learn(9, "bridge sways gently")
+        self.assertIn("bridge sways gently", recall("one"))  # saved since
+        log = settings.choices().read_text().replace('"at": "20', '"at": "19')
+        settings.choices().write_text(log)
+        self.assertEqual(whole(recall("one")), list(words))  # long ago
 
     def test_the_correction_hint_leaves_ordinary_prompts_alone(self):
         """It fired on "no problem", "don't commit yet" and "should have rounded corners"."""
@@ -666,17 +820,6 @@ class Memory(unittest.TestCase):
         hidden = run("--hide-said")
         self.assertNotIn("dying firefly", hidden)
         self.assertIn("Check: Is the light steady?", hidden)
-
-    def test_a_long_lesson_keeps_its_whole_check_in_the_hook(self):
-        """The hook cut each lesson at its end, where the check stood: 30 of 57 lessons lost it."""
-        check = "Is every weak spot " + "that was written down " * 6 + "named to the user?"
-        text = hook.line({"tag": "Tell a known weak spot", "what": "It was left out. " * 40, "check": check})
-        self.assertIn(f"Check: {check}", text)
-        self.assertIn("Lesson: It was left out.", text)
-        self.assertLessEqual(len(text), hook.MAX_LESSON)
-        longer = hook.line({"tag": "t", "what": "Short lesson", "check": "long " * 100})
-        self.assertIn("long " * 100, longer)
-        self.assertEqual(hook.line({"tag": "t", "what": "Short lesson"}), "- t. Lesson: Short lesson")
 
     def test_the_packaged_command_starts_the_hook_and_never_blocks_a_prompt(self):
         """`amoire hook` was no command, so it ended with 2, which makes Claude Code refuse the user's prompt."""
@@ -2708,6 +2851,12 @@ class Memory(unittest.TestCase):
         for j in js[::9]:
             self.assertEqual(records.problems(follow.memory(j), "house"), [])
         self.assertIsNone(follow.broken(js[0], Path(self.d.name)))
+        ways = {what: follow.Way(what) for what in ("now", "hook", "setup")}
+        self.assertEqual(len({w.code for w in ways.values()}), 3)  # their results are kept apart
+        told = {w: json.loads(follow.claude_settings(v.how, Path("/c"), Path("/d"))) for w, v in ways.items()}
+        self.assertNotIn("hooks", told["now"])
+        self.assertEqual(told["hook"], told["setup"])
+        self.assertIn("AMOIRE_DATA=/d", told["hook"]["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])
 
     def test_the_benchmark_tells_versions_apart(self):
         """On an invented memory: the same code gives the same answers, code whose events no longer lead to their lessons gives worse ones, and nothing but its own folder is touched."""
@@ -3133,6 +3282,22 @@ class Setup(unittest.TestCase):
         self.assertEqual(appconfig.install_hooks(self.home, ["claude"], ["/new/amoire", "hook"], **quiet), [])
         appconfig.revert_hooks(self.home, **quiet)
         self.assertEqual(json.loads(sp.read_text()), before)
+
+    def test_setup_adds_the_hook_after_a_compaction_to_an_older_setup(self):
+        sp = self.home / ".claude/settings.json"
+        sp.parent.mkdir(exist_ok=True)
+        mine = {"matcher": "startup", "hooks": [{"type": "command", "command": "echo mine"}]}
+        ours = {"hooks": [{"type": "command", "command": "/x/amoire hook", "timeout": 5}]}
+        sp.write_text(json.dumps({"hooks": {"UserPromptSubmit": [ours], "SessionStart": [mine]}}))
+        quiet = {"env": {}, "log": lambda *a: None}
+        self.assertEqual(appconfig.install_hooks(self.home, ["claude"], ["/x/amoire", "hook"], **quiet), [str(sp)])
+        hooks = json.loads(sp.read_text())["hooks"]
+        self.assertEqual(hooks["UserPromptSubmit"], [ours])
+        self.assertEqual(hooks["SessionStart"], [mine, {"matcher": "compact", **ours}])
+        self.assertEqual(hooks["SubagentStart"], [ours])
+        self.assertEqual(appconfig.install_hooks(self.home, ["claude"], ["/x/amoire", "hook"], **quiet), [])
+        appconfig.revert_hooks(self.home, **quiet)
+        self.assertEqual(json.loads(sp.read_text())["hooks"], {"SessionStart": [mine]})
 
     def test_setup_keeps_the_users_words_hidden(self):
         """Setup wrote the server's command anew without --hide-said, and the hook never had it."""

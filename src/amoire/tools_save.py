@@ -183,6 +183,8 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
     out = saved_line(r, name, older, taught, now)
     if is_verdict:
         out += judged(session, r, marks, taught, now)
+    if r["short"]:
+        out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
     return out + ("\n" + untaught if untaught else "")
 
@@ -268,6 +270,10 @@ def check_belongs(args: dict[str, Any], kind: str) -> None:
         raise ValueError(settings.CHECK.format("check"))
     if kind != "lesson" and given(args, "check"):
         raise ValueError("check belongs to a lesson; an idea has ask")
+    if kind not in settings.LESSONS and given(args, "short"):
+        raise ValueError("short belongs to a lesson or idea")
+    if kind in settings.LESSONS and len(text(args, "what")) > settings.LONG and not text(args, "short"):
+        raise ValueError(settings.TOO_LONG.format(len(text(args, "what")), settings.LONG))
 
 
 def check_far_links(kind: str, links: list[str]) -> None:
@@ -314,6 +320,7 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "what": what,
         "ask": args.get("ask"),
         "check": args.get("check"),
+        "short": text(args, "short") or None,
         "gist": args.get("gist"),
         "chose": text(args, "chose") or None,
         "case": args.get("case"),

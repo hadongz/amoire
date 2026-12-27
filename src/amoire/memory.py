@@ -23,6 +23,7 @@ Write:
   memory.py add rule    --tag T --what W --source S --test "proven wrong if ..." [--where file]
   memory.py add lesson  --tag T --what W --check "yes/no question about the finished work that shows it was followed?" [--link proven_by=ID]     what to do differently, learned from one case; an idea needs two
   memory.py question ID "yes/no question?"            gives an older lesson its check, or a better one
+  memory.py short ID "the lesson in fewer letters"    what the hook shows in every session instead of the whole; "" takes it out again
   memory.py add idea    --tag T --what "the general truth" --ask "question for the whole work" --source ours --link proven_by=ID (two cases, or the user said it)
         idea, lesson and rule also need: --general "said without this project's words" --when "the sign in a job that it applies", or --only-here "why not elsewhere"
   memory.py reach ID --general T --when W | --only-here WHY       change that later. Other projects see only the general ones, and only the text of --general
@@ -178,6 +179,9 @@ def arguments() -> argparse.ArgumentParser:
     question_parser = commands.add_parser("question")
     question_parser.add_argument("id")
     question_parser.add_argument("check")
+    short_parser = commands.add_parser("short")
+    short_parser.add_argument("id")
+    short_parser.add_argument("text")
     for name in ("check", "stats", "adopt", "mirror", "sleep"):
         commands.add_parser(name)
     retire = commands.add_parser("retire")
@@ -444,6 +448,14 @@ def question(options: Namespace, r: Record, recs: list[Record], name: str) -> No
     r["check"] = options.check
 
 
+def short(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    if r["kind"] not in settings.LESSONS:
+        sys.exit(f"{options.id} is not an idea, lesson or rule")
+    r.pop("short", None)
+    if options.text.strip():
+        r["short"] = options.text.strip()
+
+
 def rule(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
     if r["kind"] != "rule":
         sys.exit(f"{options.id} is not a rule")
@@ -472,7 +484,15 @@ READ = {
     "tags": tags,
     "find": find,
 }
-CHANGE = {"link": link, "reach": reach, "question": question, "rule": rule, "restore": restore, "retire": retire}
+CHANGE = {
+    "link": link,
+    "reach": reach,
+    "question": question,
+    "short": short,
+    "rule": rule,
+    "restore": restore,
+    "retire": retire,
+}
 
 
 def check_area(parser: argparse.ArgumentParser, options: Namespace, name: str) -> None:
