@@ -1,5 +1,13 @@
 # amoire
 
+[![PyPI](https://img.shields.io/pypi/v/amoire)](https://pypi.org/project/amoire/)
+[![CI](https://github.com/hadongz/amoire/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/hadongz/amoire/actions/workflows/release.yml?query=branch%3Amaster)
+[![CodeQL](https://github.com/hadongz/amoire/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/hadongz/amoire/actions/workflows/codeql.yml?query=branch%3Amaster)
+[![MCP scan](https://github.com/hadongz/amoire/actions/workflows/mcp-scan.yml/badge.svg?branch=master)](https://github.com/hadongz/amoire/actions/workflows/mcp-scan.yml?query=branch%3Amaster)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+[![License: MIT](https://img.shields.io/pypi/l/amoire)](https://github.com/hadongz/amoire/blob/master/LICENSE)
+
 A memory for AI agents that stays on your computer. It keeps what you said about their work, the lessons from it, and facts that stay true. Every agent app you connect reads and writes the same memory, and each project has its own part of it.
 
 Agents forget what you told them last week, and a note they can read is easily ignored. So amoire does more than store notes:
@@ -104,9 +112,9 @@ The memory is then in `data/` inside that folder, not in `~/.amoire`. If you mov
 
 An upgrade leaves your memory alone. Restart the dashboard and open new sessions after it.
 
-Uninstall puts back what setup changed, from the record setup keeps in `~/.amoire/setup.json`. That includes the auto memory setting of Claude Code. Edits you made to the instruction files after setup are kept. Then it asks whether to delete three more things: the facts and lessons you brought over from earlier sessions (your verdicts stay), the app, and the memory folder `~/.amoire`, which it keeps unless you say otherwise.
+Uninstall puts back what setup changed, from the record setup keeps in `~/.amoire/setup.json`. That includes the auto memory setting of Claude Code. Edits you made to the instruction files after setup are kept. Then it asks whether to delete three more things: the facts and lessons you brought over from earlier sessions (your verdicts stay), the app, and the memory folder `~/.amoire`. It deletes the facts, lessons and memory folder only if you say so.
 
-`--yes` takes the default answers, which delete the first two and keep the memory. `--keep-app` keeps the app, and `--purge-memory` deletes all your memories. If you remove amoire by hand instead, turn Claude Code's auto memory back on in `/memory`.
+`--yes` takes the default answers, which delete the app and keep what is remembered. `--keep-app` keeps the app, and `--purge-memory` deletes all your memories. If a config file can't be read, for example because of a comment in it, uninstall says so and keeps the app and its record, so that you can run it again. If you remove amoire by hand instead, turn Claude Code's auto memory back on in `/memory`.
 
 ## Use
 

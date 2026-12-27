@@ -29,6 +29,7 @@ Env = Mapping[str, str]
 LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "copilot": "GitHub Copilot CLI"}
 SERVERS = {"claude": ("mcpServers",), "opencode": ("mcp", "servers"), "copilot": ("mcpServers",)}  # where in its config
 HIDE = "--hide-said"
+OUR_TRACES = ("amoire", "autoMemoryEnabled")  # what setup puts into a JSON file
 MEMORY_MARK = "amoire is the only memory"
 MEMORY_CHOICE = "- Before you act on a job, ask `recall` with choosing and instead about the step that would be most costly to redo, such as building the whole once a part was liked. Then tell me what is different this time, before you go on.\n"
 MEMORY_OLD = f"""# Memory
@@ -123,6 +124,7 @@ def write_text(path: Path, text: str, backup: bool = True) -> bool:
             return False
         if backup:
             back_up(path)
+    path = path.resolve()  # a link, such as into a dotfiles repository, stays one: its target is written
     path.parent.mkdir(parents=True, exist_ok=True)
     new = path.with_name(path.name + ".tmp-amoire")
     new.write_text(text, encoding="utf-8")
@@ -144,6 +146,23 @@ def load_json(path: Path) -> Json:
     if not isinstance(data, dict):
         raise ValueError(f"{path} is not a JSON object")
     return data
+
+
+def unreadable(home: Path, app: str, env: Env | None = None, only_ours: bool = False) -> str | None:
+    """Why setup or uninstall can't edit this app's JSON files, else None. Comments make them unreadable too.
+    only_ours: pass over a file that holds nothing setup writes, so there is nothing to take out of it.
+    """
+    paths = [config_path(app, home, env), *([claude_settings(home)] if app == "claude" else [])]
+    for path in paths:
+        try:
+            load_json(path)
+        except (ValueError, OSError) as error:
+            if only_ours and isinstance(error, ValueError):
+                text = path.read_text(encoding="utf-8", errors="replace")
+                if not any(trace in text for trace in OUR_TRACES):
+                    continue
+            return str(error)
+    return None
 
 
 def edit_json(path: Path, change: Callable[[Json], object]) -> bool:
@@ -242,10 +261,9 @@ def install_mcp(
                     "created_file": not existed,
                 },
             )
+            save_state(state)  # at once: whatever stops setup later, this can be undone
         out[app] = (str(path), changed)
         log(f"  {'updated' if changed else 'already set'}: {path}")
-    if any(changed for _, changed in out.values()):
-        save_state(state)
     return out
 
 

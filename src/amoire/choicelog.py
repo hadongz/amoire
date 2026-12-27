@@ -10,6 +10,7 @@ import json
 import os
 from typing import Any
 
+import records
 import settings
 from records import Record
 from reply import Quotes, Session, safe
@@ -32,6 +33,9 @@ def noted(session: Session, what: str, **more: Any) -> None:
     if not session["project"]:
         return
     session.setdefault("log", os.urandom(6).hex())
+    for field in ("choosing", "instead"):  # an agent's own words, and the only free text kept here
+        if field in more:
+            more[field] = records.safe(more[field])
     entry = {
         "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "session": session["log"],

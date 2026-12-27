@@ -2011,6 +2011,50 @@ class Memory(unittest.TestCase):
             store.rebuild()  # an empty folder must not end in an empty memory
         self.assertEqual(store.load_all(), kept)
 
+    def test_rebuild_refuses_a_copy_with_a_password_before_it_touches_the_graph(self):
+        for p in ("a", "film", "z"):
+            server.remember(self.cc(p), {"kind": "fact", "what": "x"})
+        kept = store.load_all()
+        text = self.copy.read_text().replace('"x"', '"token: abc123456"')
+        for path in store.copies("film"):
+            path.write_text(text)
+        with self.assertRaisesRegex(SystemExit, "(?s)nothing was changed.*password"):
+            store.rebuild()
+        self.assertEqual(store.load_all(), kept)
+
+    def test_mirror_saves_what_it_writes_over(self):
+        server.remember(self.cc("film"), {"kind": "fact", "what": "x"})
+        theirs = self.copy.read_text() + self.copy.read_text().replace("f001", "f002")
+        self.copy.write_text(theirs)
+        (saved,) = store.mirror("film")
+        self.assertEqual(saved.read_text(), theirs)
+        self.assertNotIn("f002", self.copy.read_text())
+        self.assertEqual(store.mirror("film"), [])
+
+    def test_a_pasted_log_does_not_break_search(self):
+        server.remember(self.cc("a"), {"kind": "fact", "what": "wombat"})
+        recs = {r["id"]: r for r in store.load("a")}
+        words = " ".join(f"w{i}" for i in range(3000))
+        self.assertEqual([h["id"] for h in lookup.search("a", "wombat " + words, recs)], ["f001"])
+
+    def test_a_bad_request_does_not_end_the_server(self):
+        session = self.cc("a")
+        bad = server.handle(session, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": [1]})
+        self.assertEqual(bad["error"]["code"], server.BROKE)
+        self.assertEqual(server.handle(session, {"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
+
+    def test_a_password_in_a_choice_is_not_kept(self):
+        settings.choices().unlink(missing_ok=True)
+        server.recall(self.cc("a"), {"choosing": "password: hunter2secret", "instead": "token: abc123456"})
+        log = settings.choices().read_text()
+        self.assertNotIn("hunter2secret", log)
+        self.assertNotIn("abc123456", log)
+
+    def test_a_folder_named_shared_is_not_the_shared_memory(self):
+        folder = Path(self.d.name) / "somewhere/shared"
+        folder.mkdir(parents=True)
+        self.assertEqual(settings.project(folder), "shared-project")
+
     def test_the_same_link_counts_once(self):
         server.remember(self.cc("a"), {"kind": "lesson", "check": "Seen?", "what": "w", "only_here": "w"})
         server.remember(
@@ -3282,6 +3326,67 @@ class Setup(unittest.TestCase):
         (h3 / ".claude/settings.json").write_text('{"autoMemoryEnabled": false}')
         self.assertFalse(appconfig.set_auto_memory(h3, True, log=lambda *a: None))
         self.assertFalse((self.home / "amoire-data/setup.json").exists())
+
+    def test_a_config_setup_cannot_read_is_left_out_before_anything_is_written(self):
+        (self.home / ".claude").mkdir()
+        theirs = self.home / ".config/opencode/opencode.json"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text('{ // mine\n "model": "x" }')
+        logs = []
+        installer.run(self.home, read=lambda p: "y", env={}, log=logs.append, command=["/x/amoire", "server"])
+        self.assertEqual(theirs.read_text(), '{ // mine\n "model": "x" }')
+        self.assertIn("left out OpenCode", "\n".join(logs))
+        self.assertIn("amoire", (self.home / ".claude.json").read_text())
+        self.assertIn("claude", appconfig.load_state()["mcp"])
+
+    def test_a_linked_instruction_file_stays_a_link(self):
+        target = Path(self.d.name) / "dotfiles.md"
+        target.write_text("Mine.\n")
+        link = self.home / ".claude/CLAUDE.md"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(target)
+        appconfig.setup_main_memory(self.home, ["claude"], env={}, log=lambda *a: None)
+        self.assertTrue(link.is_symlink())
+        self.assertIn(appconfig.MEMORY_MARK, target.read_text())
+        appconfig.revert_main_memory(self.home, env={}, log=lambda *a: None)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_text(), "Mine.\n")
+
+    def test_uninstall_keeps_its_record_while_a_file_cannot_be_read(self):
+        (self.home / ".claude").mkdir()
+        installer.run(self.home, read=lambda p: "y", env={}, log=lambda *a: None, command=["/x/amoire", "server"])
+        settings_file = self.home / ".claude/settings.json"
+        good = settings_file.read_text()
+        settings_file.write_text(good + "typo")
+        logs = []
+        installer.uninstall(self.home, yes=True, env={}, log=logs.append)
+        self.assertIn("Not finished", "\n".join(logs))
+        self.assertTrue(appconfig.state_path().exists())
+        settings_file.write_text(good)
+        installer.uninstall(self.home, yes=True, env={}, log=lambda *a: None)
+        self.assertNotIn("autoMemoryEnabled", settings_file.read_text() if settings_file.exists() else "")
+        self.assertFalse(appconfig.state_path().exists())
+
+    def test_uninstall_finishes_beside_a_commented_config_without_amoire(self):
+        (self.home / ".claude").mkdir()
+        theirs = self.home / ".config/opencode/opencode.json"
+        theirs.parent.mkdir(parents=True)
+        theirs.write_text("{ // mine\n}")
+        installer.run(self.home, read=lambda p: "y", env={}, log=lambda *a: None, command=["/x/amoire", "server"])
+        logs = []
+        installer.uninstall(self.home, yes=True, env={}, log=logs.append)
+        self.assertIn("Uninstall complete", "\n".join(logs))
+        self.assertFalse(appconfig.state_path().exists())
+
+    def test_uninstall_keeps_migrated_memories_unless_told(self):
+        entries = ({}, {"a": {"project": "a", "record": "f001"}})
+        for how in ({"yes": True}, {"read": lambda p: ""}):
+            with (
+                mock.patch.object(installer, "imported", return_value=entries),
+                mock.patch.object(installer, "remove_imported_records") as remove,
+            ):
+                installer.uninstall(self.home, env={}, log=lambda *a: None, **how)
+            remove.assert_not_called()
 
     def test_wizard_answers_and_subset(self):
         (self.home / ".claude").mkdir()

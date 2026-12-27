@@ -206,7 +206,8 @@ def project(folder: str | Path) -> str | None:
         root = projects / folder.relative_to(projects).parts[0]
     else:
         root = folder
-    return None if root in (HOME, Path("/")) else clean(root.name)
+    name = None if root in (HOME, Path("/")) else clean(root.name)
+    return f"{name}-project" if name == SHARED else name  # a folder of that name is not what all projects share
 
 
 def clean(name: str) -> str | None:
