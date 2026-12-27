@@ -167,7 +167,7 @@ def show(r: Record, recs: list[Record]) -> None:
         print("    results: helped {}, misled {}".format(*result))
     skipped = worth.ignored(recs).get(i)
     if skipped:
-        print(f"    not followed in {', '.join(skipped)}, and the work went wrong on exactly this")
+        print(f"    not followed in {', '.join(skipped)}, and the work went wrong")
     by = {x["id"]: x for x in recs}
     for rel, to in r.get("links", []):
         print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
@@ -304,7 +304,7 @@ def lesson_stats(recs: list[Record]) -> None:
         )
     by = {r["id"]: r for r in recs}
     ignored = "; ".join(f"{i} {by[i]['tag']} ({', '.join(why)})" for i, why in worth.ignored(recs).items() if i in by)
-    print("  shown, not followed, and the work went wrong on exactly that: " + (ignored or "none"))
+    print("  shown, not followed, and the work went wrong: " + (ignored or "none"))
 
 
 def check_stats(recs: list[Record]) -> None:

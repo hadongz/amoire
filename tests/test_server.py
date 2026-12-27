@@ -655,6 +655,57 @@ class Memory(unittest.TestCase):
         self.assertEqual(ask("s3", "tell me about w9x1 w9x2 w9x3"), "")  # others fit now, but it knows of all of them
         self.assertRegex(ask("s3", event="SessionStart"), r"\d+ more did not fit here: call recall")
 
+    def test_a_lesson_skipped_on_failed_work_comes_first(self):
+        """Agents said which lesson they had not followed, and 13 of 17 times nobody heard of it again."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        things = ("lamp", "door", "river", "tower", "piano")
+        for thing in things:
+            server.remember(
+                self.cc("a"),
+                {
+                    "kind": "lesson",
+                    "title": thing,
+                    "what": f"Mind the {thing}",
+                    "check": f"Is the {thing} fine?",
+                    "only_here": "w",
+                },
+            )
+
+        def judge(what: str, score: int, **marks: list[str]) -> None:
+            fields = {
+                "kind": "verdict",
+                "what": what,
+                "part": what,
+                "gist": f"the {what} broke",
+                "said": f"{what}: {score}",
+            }
+            server.remember(self.cc("a"), {**fields, "score": score, "still_true": [], **marks})
+
+        def order() -> list[str]:
+            return re.findall(r"^- (\w+):", hook.context(str(folder), "x")[0], re.M)
+
+        self.assertEqual(order(), list(things))
+        self.assertNotIn("skipped", hook.context(str(folder), "x")[0].lower())
+        judge("chair", 9, not_followed=["l002"])  # the work was good without it
+        judge("table", 3, did_not_fit=["l001"])
+        self.assertEqual(order(), list(things))
+        judge("glass", 3, not_followed=["l003"])
+        judge("spoon", 2, not_followed=["l005", "l003"])
+        self.assertEqual(order(), ["river", "piano", "lamp", "door", "tower"])  # of one verdict, the one skipped more
+        text = hook.context(str(folder), "x")[0]
+        self.assertIn(
+            "- river: Mind the river Check: Is the river fine? Skipped last time (2/10): the spoon broke", text
+        )
+        self.assertIn(
+            "not followed in e003, e004, and the work went wrong", server.recall(self.cc("a"), {"about": "river"})
+        )
+        judge("knife", 4, not_followed=["l001", "l002", "l004"])
+        self.assertEqual(text.count("Skipped last time"), 2)
+        self.assertEqual(hook.context(str(folder), "x")[0].count("Skipped last time"), hook.MAX_SKIPPED)
+        judge("plate", 8, helped=["l001", "l002", "l003", "l004", "l005"])
+        self.assertEqual(order(), list(things))  # followed since
+
     def test_a_long_lesson_goes_short_into_the_hook_and_whole_into_recall(self):
         """Ten long lessons took 58% of what a hook may give."""
         settings.choices().unlink(missing_ok=True)
@@ -1163,9 +1214,9 @@ class Memory(unittest.TestCase):
         self.assertRegex(t, "Not counted as a help.*: i001")
         self.assertEqual(worth.results(store.load("a")), {})
         t = server.recall(c, {"about": "clear"})
-        self.assertIn("not followed in e003, and the work went wrong on exactly this", t)
+        self.assertIn("not followed in e003, and the work went wrong", t)
         self.assertIn("not followed in e003", self.cmd("a", "get", "i002"))
-        self.assertIn("went wrong on exactly that: i002 Clear (e003)", self.cmd("a", "stats"))
+        self.assertIn("went wrong: i002 Clear (e003)", self.cmd("a", "stats"))
         t = server.remember(
             c,
             {

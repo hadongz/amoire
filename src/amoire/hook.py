@@ -14,9 +14,11 @@ import records
 import settings
 import store
 import tools_read
-from reply import Quotes, quoted, safe
+import worth
+from reply import MAX_REASON, Quotes, quoted, safe
 
 MAX_CHARS = 9900  # Claude Code takes 10,000 from a hook (its hooks reference)
+MAX_SKIPPED = 3  # a guess: more warnings at the top would be a list like any other
 ROOM = MAX_CHARS - 250  # for the lessons; the rest is the last line and the hint below
 # Tuned on the comments saved in one memory: it finds 17 of 70 criticisms, and 1 of 174 prompts from real sessions. Most criticism
 # has no fixed words ("flat", "awkward"), so this only reminds; the agent still has to judge.
@@ -41,6 +43,16 @@ def line(r: records.Record, quotes: Quotes = None) -> str:
     )
 
 
+def cost(verdict: records.Record, quotes: Quotes) -> str:
+    """What skipping a lesson led to, to stand after it."""
+    value = worth.mark(verdict)
+    given = "" if value is None else f" ({'' if verdict.get('score') is not None else 'about '}{value:g}/10)"
+    reason = " ".join(str(verdict.get("gist") or verdict["tag"]).split())
+    if len(reason) > MAX_REASON:
+        reason = reason[:MAX_REASON].rpartition(" ")[0] + " ..."
+    return f" Skipped last time{given}: {safe(reason, quotes)}"
+
+
 def context(cwd: str | None, prompt: str = "", hide: bool = False) -> tuple[str, dict[str, str], dict[str, str]]:
     """(every lesson of the project, for an app to inject; {id: mark} of those in it; of those that did not fit). hide:
     as --hide-said.
@@ -55,12 +67,19 @@ def context(cwd: str | None, prompt: str = "", hide: bool = False) -> tuple[str,
         return "", {}, {}
     quotes = quoted({"hide": hide}, every)
     head = f"{tools_read.IN_HOOK.format(name)}, from the user's verdicts. Follow every lesson that fits the job, and do its check on the finished work before you show it."
-    if len(head) + sum(len(line(r, quotes)) + 1 for r in lessons) > ROOM:  # then those that fit the prompt go first
+    own = {r["id"] for r in lessons}
+    costs = {i: cost(r, quotes) for i, r in worth.skipped(every.get(name, [])) if i in own}
+    first = list(costs)[:MAX_SKIPPED]
+    texts = {r["id"]: line(r, quotes) + (costs[r["id"]] if r["id"] in first else "") for r in lessons}
+    if first:
+        head += " Those that were skipped last time, and the work failed, come first: check them before anything else."
+    if len(head) + sum(len(text) + 1 for text in texts.values()) > ROOM:  # then those that fit the prompt go next
         fitting = [r["id"] for r in tools_read.pick(name, recs, prompt)[0]]
         lessons.sort(key=lambda r: r["id"] not in fitting)
+    lessons.sort(key=lambda r: first.index(r["id"]) if r["id"] in first else MAX_SKIPPED)
     lines, sent, left = [head], {}, {}
     for r in lessons:
-        text = line(r, quotes)
+        text = texts[r["id"]]
         if sum(map(len, lines)) + len(lines) + len(text) > ROOM:
             left[r["id"]] = choicelog.mark(r)
         else:

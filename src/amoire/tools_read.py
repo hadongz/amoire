@@ -316,7 +316,7 @@ def in_hook(name: str | None, mine: list[Record], raw: list[Record]) -> set[str]
 def not_followed(r: Record, skipped: dict[str, list[str]]) -> str:
     if r["id"] not in skipped:
         return ""
-    return f"\n  not followed in {', '.join(skipped[r['id']])}, and the work went wrong on exactly this"
+    return f"\n  not followed in {', '.join(skipped[r['id']])}, and the work went wrong"
 
 
 def best_lesson(
