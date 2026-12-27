@@ -141,6 +141,22 @@ def pick(
     return [by[i] for i in best], telling, taught_by
 
 
+def fitting(name: str | None, recs: list[Record], about: str, least: int = 1) -> list[str]:
+    """The ids of all lessons that fit, best first. pick() stops at three, for a reply that lists the others too; the
+    hook has to choose from all of them. What shares only common words with the job doesn't count, nor what shares
+    fewer than least.
+    """
+    by = {r["id"]: r for r in recs}
+    hits = [hit for hit in lookup.search(name, about, by) if not hit["weak"] and hit["words"] >= least]
+    votes: dict[str, float] = {}
+    for place, event in enumerate(hit for hit in hits if hit["group"] != "lesson"):
+        for i in event["near"]:
+            votes[i] = votes.get(i, 0) + 1 / (place + 2)
+    for place, hit in enumerate(hit for hit in hits if hit["group"] == "lesson"):
+        votes[hit["id"]] = votes.get(hit["id"], 0) + OWN_MATCH / (place + 1)
+    return sorted(votes, key=lambda i: (-votes[i], i))
+
+
 # ---- recall ----
 
 

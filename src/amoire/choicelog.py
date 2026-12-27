@@ -104,7 +104,7 @@ def mark(r: Record) -> str:
 
 def given(session: str | None, project: str | None) -> dict[str, Any]:
     """What a hook last gave this chat of the app within the hour: lessons, {id: mark}, and left, those that did not
-    fit. Later they may be far back or gone.
+    fit. Later they may be far back or gone: since is when the first of them came.
     """
     if not session:
         return {}
@@ -112,14 +112,15 @@ def given(session: str | None, project: str | None) -> dict[str, Any]:
         lines = settings.choices().read_text(encoding="utf-8").splitlines()
     except OSError:
         return {}
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(timespec="seconds")
+    oldest = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(timespec="seconds")
     for line in reversed(lines):
         try:
             entry = json.loads(line)
-            if entry["at"] < since:
+            if entry["at"] < oldest:
                 return {}
             if (entry["what"], entry["session"], entry["project"]) == ("hook", session, project):
-                return entry if isinstance(entry.get("lessons"), dict) else {}
+                entry.setdefault("since", entry["at"])
+                return entry if isinstance(entry.get("lessons"), dict) and entry["since"] >= oldest else {}
         except (ValueError, KeyError, TypeError):
             continue  # a line cut off by a kill
     return {}
