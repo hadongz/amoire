@@ -111,7 +111,9 @@ export function choices(g, project = "", nodes = new Map(), words = []) {
   return {
     list,
     sessions: sessions.length,
+    recalled: sessions.filter((s) => s.recall).length,
     asked: sessions.filter((s) => s.asked).length,
+    hooks: Object.entries(g.hooks || {}).reduce((sum, [p, n]) => sum + (mine({ project: p }) ? n : 0), 0),
     right: ends.filter((n) => n.went === "right").length,
     wrong: ends.filter((n) => n.went === "wrong").length,
   }

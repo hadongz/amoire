@@ -206,7 +206,17 @@ class Page(http.server.BaseHTTPRequestHandler):
         except (Exception, SystemExit) as error:  # the page shows what went wrong and asks again
             self.send_data(503, {"state": "failed", "error": str(error)})
             return
-        self.send_data(200, {"nodes": nodes, "links": links, "choices": asked, "sessions": sessions}, ETag=tag)
+        self.send_data(
+            200,
+            {
+                "nodes": nodes,
+                "links": links,
+                "choices": asked,
+                "sessions": sessions,
+                "hooks": {project: counts["hook"] for project, counts in choicelog.signals().items()},
+            },
+            ETag=tag,
+        )
 
 
 def silence() -> None:
@@ -240,7 +250,9 @@ def detach() -> int | None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
-    parser.add_argument("--detach", action="store_true", help="keep running in the background after the terminal returns")
+    parser.add_argument(
+        "--detach", action="store_true", help="keep running in the background after the terminal returns"
+    )
     options = parser.parse_args()
     settings.own_python()
     address = f"http://127.0.0.1:{PORT}"

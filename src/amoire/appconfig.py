@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 from collections.abc import Callable, Mapping
@@ -27,18 +28,30 @@ Env = Mapping[str, str]
 
 LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "copilot": "GitHub Copilot CLI"}
 SERVERS = {"claude": ("mcpServers",), "opencode": ("mcp", "servers"), "copilot": ("mcpServers",)}  # where in its config
+HIDE = "--hide-said"
 MEMORY_MARK = "amoire is the only memory"
 MEMORY_CHOICE = "- Before you act on a job, ask `recall` with choosing and instead about the step that would be most costly to redo, such as building the whole once a part was liked. Then tell me what is different this time, before you go on.\n"
-MEMORY_TEXT = f"""# Memory
+MEMORY_OLD = f"""# Memory
 - amoire is the only memory. Call its `recall` before starting a task, and again after a compaction.
 {MEMORY_CHOICE}- Save my verdicts, lasting preferences and proven lessons with its `remember`.
 - If amoire isn't available, say so at once. Don't save memories anywhere else.
 """
+MEMORY_CALL = "Call its `recall` before starting a task, and again after a compaction."
+# true in every app, and for a user who said no to the hooks: Copilot runs them only when a session starts
+MEMORY_TEXT = MEMORY_OLD.replace(
+    MEMORY_CALL,
+    "Lessons may arrive by themselves, before a turn or when a session starts. If none came with a task, call its `recall` before starting it; call it for past cases too, and again after a compaction.",
+)
 MEMORY_BEFORE = [  # what earlier versions wrote, word for word: setup brings it up to date, uninstall still removes it
-    MEMORY_TEXT.replace(MEMORY_CHOICE, ""),  # before the choice line existed
-    MEMORY_TEXT.replace(
+    MEMORY_OLD.replace(MEMORY_CHOICE, ""),  # before the choice line existed
+    MEMORY_OLD.replace(
         MEMORY_CHOICE,
         "- Before a step that is costly to redo, such as building the whole once a part was liked, call `recall` with choosing and instead. Then tell me what is different this time, before you go on.\n",
+    ),
+    MEMORY_OLD,  # before hooks
+    MEMORY_OLD.replace(  # promised lessons before each turn, which Copilot can't do
+        MEMORY_CALL,
+        "Lessons arrive automatically before each turn; call its `recall` for past cases and again after a compaction.",
     ),
 ]
 
@@ -172,7 +185,18 @@ def servers(config: Json, app: str) -> Json | None:
     return found if isinstance(found, dict) else None
 
 
+def hides_said(config: Json, app: str) -> bool:
+    """Whether the user told amoire to keep their literal words from this app."""
+    entry = (servers(config, app) or {}).get("amoire")
+    if not isinstance(entry, dict):
+        return False
+    command, args = entry.get("command"), entry.get("args")
+    return HIDE in [*(command if isinstance(command, list) else []), *(args if isinstance(args, list) else [])]
+
+
 def add_server(config: Json, app: str, command: list[str]) -> None:
+    if hides_said(config, app) and HIDE not in command:
+        command = [*command, HIDE]  # setup must not undo a choice about privacy
     if app == "opencode":
         entry: Json = {"type": "local", "command": list(command)}
     else:
@@ -432,6 +456,211 @@ def revert_auto_memory(home: Path, entry: Json | None, log: Log) -> bool:
         write_text(path, as_json(config))
         log(f"  restored Claude Code's own auto memory: {path}")
     return True
+
+
+# ---- before-turn recall hooks ----
+
+
+def hook_paths(home: Path, app: str, env: Env | None = None) -> Path:
+    if app == "claude":
+        return claude_settings(home)
+    if app == "copilot":
+        return copilot_dir(home, env) / "hooks" / "amoire.json"
+    return home / ".config/opencode/plugins/amoire.ts"
+
+
+# at a prompt; after a compaction, which drops the lessons; and for a subagent, which gets nothing of the chat
+CLAUDE_EVENTS = ("UserPromptSubmit", "SessionStart", "SubagentStart")
+
+
+def hook_text(app: str, command: list[str]) -> str:
+    """The hook registration for one app. command is how to start `amoire hook`."""
+    if app == "claude":
+        handler = {"type": "command", "command": shlex.join(command), "timeout": 5}
+        after = {"matcher": "compact", "hooks": [dict(handler)]}
+        plain = {"hooks": [handler]}
+        return as_json({"hooks": {"UserPromptSubmit": [plain], "SessionStart": [after], "SubagentStart": [plain]}})
+    if (
+        app == "copilot"
+    ):  # at session start only: it drops what a hook on a prompt returns (its hooks reference, 2026-12)
+        handler = {"type": "command", "bash": shlex.join([*command, "--json"]), "timeoutSec": 5}
+        return as_json({"version": 1, "hooks": {"sessionStart": [handler]}})
+    plugin = (
+        'import { spawnSync } from "node:child_process"\n\n'
+        f"const COMMAND = {json.dumps(command)}\n"
+        "const CACHE = new Map()\n\n"
+        "function recall(cwd, prompt) {\n"
+        "  const key = cwd + '\\0' + prompt\n"
+        "  if (CACHE.has(key)) return CACHE.get(key)\n"
+        "  const run = spawnSync(COMMAND[0], [...COMMAND.slice(1), '--json', '--cwd', cwd, '--about', prompt], {\n"
+        "    input: JSON.stringify({ cwd, prompt }), encoding: 'utf8', timeout: 5000,\n"
+        "  })\n"
+        '  let text = ""\n'
+        "  try { text = JSON.parse(run.stdout || '{}').additionalContext || '' } catch {}\n"
+        "  CACHE.set(key, text)\n"
+        "  if (CACHE.size > 20) CACHE.clear()\n"
+        "  return text\n"
+        "}\n\n"
+        "function lastPrompt(messages) {\n"
+        "  for (let i = messages.length - 1; i >= 0; i--) {\n"
+        "    const m = messages[i]\n"
+        '    if (m?.role !== "user") continue\n'
+        '    const parts = m.parts ?? (typeof m.content === "string" ? [{ type: "text", text: m.content }] : [])\n'
+        "    return parts.filter((p) => p?.type === 'text').map((p) => p.text).join(' ').trim()\n"
+        "  }\n"
+        '  return ""\n'
+        "}\n\n"
+        "export default {\n"
+        '  id: "amoire",\n'
+        "  async setup(ctx) {\n"
+        '    await ctx.session.hook("context", (event) => {\n'
+        "      const text = recall(ctx.location.directory, lastPrompt(event.messages || []))\n"
+        '      if (text) event.system.push({ type: "text", text })\n'
+        "    })\n"
+        "  },\n"
+        "}\n"
+    )
+    return plugin
+
+
+def is_our_hook(handler: object) -> bool:
+    """Whether a Claude Code hook starts amoire: `.../amoire hook`, or `python .../amoire/hook.py` in a checkout."""
+    if not isinstance(handler, dict):
+        return False
+    try:
+        words = [word for word in shlex.split(str(handler.get("command") or "")) if not word.startswith("--")]
+    except ValueError:
+        return False  # not a command we wrote
+    if len(words) < 2:
+        return False
+    return (Path(words[-2]).name, words[-1]) == ("amoire", "hook") or Path(words[-1]).parts[-2:] == (
+        "amoire",
+        "hook.py",
+    )
+
+
+def our_hooks(groups: list[Any]) -> list[Json]:
+    """Amoire's own handlers among the hook groups."""
+    lists = [group.get("hooks") for group in groups if isinstance(group, dict)]
+    return [handler for handlers in lists if isinstance(handlers, list) for handler in handlers if is_our_hook(handler)]
+
+
+def without_our_hook(groups: list[Any]) -> list[Any]:
+    """The hook groups less amoire's own; everything else stays as the user has it now."""
+    kept = []
+    for group in groups:
+        handlers = group.get("hooks") if isinstance(group, dict) else None
+        if isinstance(handlers, list) and any(map(is_our_hook, handlers)):
+            others = [handler for handler in handlers if not is_our_hook(handler)]
+            if others:
+                kept.append({**group, "hooks": others})
+        else:
+            kept.append(group)
+    return kept
+
+
+def install_hooks(
+    home: Path, targets: list[str], command: list[str], env: Env | None = None, log: Log = print
+) -> list[str]:
+    """Add automatic before-turn recall to each app, or bring its command up to date. Returns the paths that changed."""
+    state = load_state()
+    changed = []
+    for app in targets:
+        path = hook_paths(home, app, env)
+        start = [*command, HIDE] if hides_said(load_json(config_path(app, home, env)), app) else command
+        existed, before = path.exists(), path.read_text(encoding="utf-8") if path.exists() else None
+        if app == "claude":
+            config = load_json(path) if existed else {}
+            hooks = config.get("hooks") or {}
+            previous = copy.deepcopy(hooks.get("UserPromptSubmit"))
+            had_events = {event: event in hooks for event in CLAUDE_EVENTS}
+            ours = our_hooks(hooks.get("UserPromptSubmit") or [])
+            for event in CLAUDE_EVENTS:
+                old = our_hooks(hooks.get(event) or [])
+                for handler in old:
+                    handler["command"] = shlex.join(start)  # amoire may have moved
+                if not old:
+                    entry = json.loads(hook_text("claude", start))["hooks"][event][0]
+                    config.setdefault("hooks", {}).setdefault(event, []).append(entry)
+            if not edit_json(path, lambda data, text=config: data.update(text)):
+                log(f"  already set: {path}")
+                continue
+            state.setdefault("hooks", {}).setdefault(
+                "claude",
+                {
+                    "path": str(path),
+                    "had": previous is not None and not ours,
+                    "previous": previous,
+                    "created_file": not existed,
+                },
+            ).setdefault("had_events", had_events)
+        else:
+            text = hook_text(app, start)
+            if existed and before == text:
+                log(f"  already set: {path}")
+                continue
+            if not write_text(path, text):
+                continue
+            state.setdefault("hooks", {}).setdefault(
+                app, {"path": str(path), "had": existed, "previous": before, "created_file": not existed}
+            )
+        changed.append(str(path))
+        log(f"  added before-turn recall: {path}")
+    if changed:
+        save_state(state)
+    return changed
+
+
+def revert_hooks(home: Path, env: Env | None = None, state: Json | None = None, log: Log = print) -> list[str]:
+    """Take out what setup added to the app hooks, putting back earlier values."""
+    noted = (load_state() if state is None else state).get("hooks", {})
+    changed = []
+    for app in LABELS:
+        entry = noted.get(app) or {}
+        path = hook_paths(home, app, env)
+        if not entry and app != "claude":
+            if path.exists() and "amoire" in path.read_text(encoding="utf-8"):
+                path.unlink()
+                changed.append(str(path))
+                log(f"  removed: {path}")
+            continue
+        if app == "claude":
+            try:
+                config = load_json(path)
+            except ValueError as error:
+                log(f"  skipped {path}: {error}")
+                continue
+            hooks = config.get("hooks")
+            found = False
+            for event in CLAUDE_EVENTS:
+                had = entry.get("had") if event == "UserPromptSubmit" else entry.get("had_events", {}).get(event)
+                groups = hooks.get(event) if isinstance(hooks, dict) else None
+                if not isinstance(groups, list) or (kept := without_our_hook(groups)) == groups:
+                    continue
+                found = True
+                if kept or had:
+                    hooks[event] = kept
+                else:
+                    del hooks[event]
+            if not found:
+                continue
+            if not hooks:
+                del config["hooks"]
+            if not config and entry.get("created_file"):
+                path.unlink()
+            else:
+                write_text(path, as_json(config))
+            changed.append(str(path))
+            log(f"  reverted before-turn recall: {path}")
+        else:
+            previous = entry.get("previous")
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                write_text(path, previous)
+            changed.append(str(path))
+            log(f"  reverted before-turn recall: {path}")
+    return changed
 
 
 def revert_main_memory(home: Path, env: Env | None = None, state: Json | None = None, log: Log = print) -> list[str]:

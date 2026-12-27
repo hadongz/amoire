@@ -13,15 +13,10 @@ from typing import Any
 
 import settings
 import store
+from records import SECRET, check_no_secret, safe
 
 PAGE = 24000  # letters per reply. Claude Code cuts a command's output at 30,000 letters, OpenCode at 50,000
 MIN_SENTENCE = 3  # guess: words a record needs at least; an agent once sent in "placeholder"
-SECRET = re.compile(
-    r"""-----BEGIN[ A-Z]*PRIVATE\ KEY-----[\s\S]*?(?:-----END[ A-Z]*-----|$) | \b(?:sk|pk|rk)[-_][\w-]{16,} | \bgh[pousr]_\w{20,} | \bgithub_pat_\w{20,} | \bglpat-[\w-]{16,} | \bxox[abprs]-[\w-]{10,}
-    | \bAKIA[0-9A-Z]{16}\b | \bAIza[\w-]{30,} | \beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+ | (?<=://)[^\s/:@]+:[^\s/@]+(?=@)
-    | (?i:\b[\w-]*(?:password|passwd|passphrase|secret|token|api[-_ ]?key)\b["']?\s*(?:=|:|\bis\b)\s*["']?)(?=[^\s"',;]*[\d!@$%^&*+/=])[^\s"',;]{6,}""",
-    re.X,
-)
 
 
 # ---- the notes beside the memory ----
@@ -46,15 +41,6 @@ def keep(path: Path, notes: dict[str, Any]) -> None:
 
 def flat(text: object) -> str:
     return " ".join(str(text or "").split())
-
-
-def safe(text: str) -> str:
-    return SECRET.sub("[a secret, left out]", text)
-
-
-def check_no_secret(proposed: dict[str, Any]) -> None:
-    if SECRET.search(json.dumps(proposed, ensure_ascii=False)):
-        raise ValueError("this looks like a password or key. Say it without")
 
 
 def paged(text: str, page: int, again: str) -> str:

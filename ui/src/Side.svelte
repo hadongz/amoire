@@ -217,7 +217,8 @@
     {:else}
       <p class="hint">Before a costly step, an agent should look at how similar choices ended.</p>
       {#if asked.sessions}<p class="sum">
-          <b>{asked.asked} of {asked.sessions}</b> sessions asked{#if asked.right + asked.wrong}. Afterwards {asked.right}
+          <b>{asked.recalled} of {asked.sessions}</b> sessions called recall{#if asked.hooks}. A hook added lessons
+            {asked.hooks} {asked.hooks === 1 ? "time" : "times"}{/if}{#if asked.right + asked.wrong}. Afterwards {asked.right}
             went right, {asked.wrong} went wrong{/if}
         </p>{/if}
       <ul>

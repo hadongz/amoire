@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import datetime
+import json
 import re
 import sys
 from collections.abc import Iterator
@@ -15,6 +16,31 @@ import settings
 # list.
 Record = dict[str, Any]
 Rule = tuple[Any, str]  # whether it holds (by truth), and what is wrong if it doesn't
+SECRET = re.compile(
+    r"""-----BEGIN[ A-Z]*PRIVATE\ KEY-----[\s\S]*?(?:-----END[ A-Z]*-----|$) | \b(?:sk|pk|rk)[-_][\w-]{16,} | \bgh[pousr]_\w{20,} | \bgithub_pat_\w{20,} | \bglpat-[\w-]{16,} | \bxox[abprs]-[\w-]{10,}
+    | \bAKIA[0-9A-Z]{16}\b | \bAIza[\w-]{30,} | \beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+ | (?<=://)[^\s/:@]+:[^\s/@]+(?=@)
+    | (?i:\b[\w-]*(?:password|passwd|passphrase|secret|token|api[-_ ]?key)\b["']?\s*(?:=|:|\bis\b)\s*["']?)(?=[^\s"',;]*[\d!@$%^&*+/=])[^\s"',;]{6,}""",
+    re.X,
+)
+
+
+def safe(text: str) -> str:
+    return SECRET.sub("[a secret, left out]", text)
+
+
+def check_no_secret(proposed: dict[str, Any]) -> None:
+    if SECRET.search(json.dumps(proposed, ensure_ascii=False)):
+        raise ValueError("this looks like a password or key. Say it without")
+
+
+def secrets(recs: list[Record], old: list[Record]) -> list[str]:
+    """Changed records that look like they hold a password or key."""
+    was = {r["id"]: r for r in old}
+    return [
+        f"{r['id']}: this looks like a password or key. Say it without"
+        for r in recs
+        if r != was.get(r["id"]) and SECRET.search(json.dumps(r, ensure_ascii=False))
+    ]
 
 
 def linked(r: Record, rel: str) -> list[str]:
@@ -194,6 +220,13 @@ def field_rules(r: Record, have: set[str]) -> Iterator[Rule]:
     yield (
         r.get("check") is None or r.get("kind") == "lesson" and isinstance(r["check"], str) and "?" in r["check"],
         "check is a yes/no question, and belongs to a lesson",
+    )
+    yield (
+        r.get("short") is None
+        or r.get("kind") in settings.LESSONS
+        and isinstance(r["short"], str)
+        and 0 < len(r["short"].strip()) < len(r.get("what") or ""),
+        "short is the text of a lesson, idea or rule in fewer letters than what",
     )
 
 

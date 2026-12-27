@@ -191,8 +191,8 @@
             >{#if uses}Lessons helped in <b>{m.helped} of {uses}</b> uses{:else}No lesson has a result yet{/if}</button
           >
           <button onclick={() => open("Choices")}
-            >{#if asked.sessions}<b>{asked.asked} of {asked.sessions}</b> sessions asked first{:else}No session has
-              asked yet{/if}</button
+            >{#if asked.sessions}<b>{asked.recalled} of {asked.sessions}</b> sessions called recall{:else}No session has
+              called recall yet{/if}</button
           >
           <button onclick={() => open("Scores")}
             >{#if m.givenN}<b>{m.given.toFixed(1)}</b> average score{:else}You gave no score yet{/if}</button

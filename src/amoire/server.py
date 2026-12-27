@@ -15,6 +15,7 @@ import os
 import sys
 from typing import Any
 
+import choicelog
 import settings
 import tools
 from reply import Session
@@ -59,6 +60,8 @@ def answer(session: Session, message: dict[str, Any]) -> dict[str, Any] | None:
     elif method == "tools/call":
         if params.get("name") not in TOOLS:
             return failure(message["id"], NO_TOOL, f"no tool {params.get('name')}")
+        if params["name"] in ("feedback", "remember"):
+            choicelog.noted(session, "tool", name=params["name"])
         result = call(session, params)
     else:
         return failure(message["id"], NO_METHOD, f"unknown method {method}")
@@ -69,6 +72,7 @@ def initialize(session: Session, params: dict[str, Any]) -> dict[str, Any]:
     app = settings.clean(str((params.get("clientInfo") or {}).get("name") or ""))
     if app and not session.get("named", True):
         session.update(new_session(app, session["hide"]))
+    choicelog.noted(session, "start")
     asked = params.get("protocolVersion")
     return {
         "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],

@@ -122,6 +122,9 @@ TOOLS = [
                 "check": text(
                     'For a lesson, needed: one yes/no question about the finished work that shows whether it was followed, such as "Does every chart name its source?"'
                 ),
+                "short": text(
+                    f"For a lesson or idea whose what is over {settings.LONG} letters: what to do and why, in at most that many."
+                ),
                 "general": text(
                     "For a lesson or idea that would change a step in a different kind of work: said without this project's words."
                 ),

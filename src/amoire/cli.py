@@ -1,4 +1,4 @@
-"""The `amoire` command of the installed package: `amoire server` (MCP), `amoire map`, `amoire setup`, `amoire migrate`, `amoire repair`, and everything else is memory.py's."""
+"""The `amoire` command of the installed package: `amoire server` (MCP), `amoire map`, `amoire hook` (before-turn recall), `amoire setup`, `amoire migrate`, `amoire repair`, and everything else is memory.py's."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ def main() -> None:
     name = {
         "server": "server",
         "map": "app",
+        "hook": "hook",
         "setup": "installer",
         "uninstall": "installer",
         "migrate": "migrate",
