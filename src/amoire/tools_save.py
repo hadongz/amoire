@@ -193,9 +193,13 @@ def judged_choices(session: Session, args: dict[str, Any], named: list[str], r: 
     """The ids of the choices this verdict judges. Only the agent can tell: a verdict saved right after the next choice was
     asked about went to both, and one saved after a restart to none.
     """
-    if named == ["none"] or not r["chose"]:
-        if named and named != ["none"]:
+    if named == ["none"]:
+        return []
+    if not r["chose"]:
+        if named:
             raise ValueError("not saved: choice needs chose: what was done in the end, instead of what, and why")
+        if not text(args, "chose"):  # "chose: none" has answered already
+            ask_elsewhere(session)
         return []
     known = [choice["id"] for choice in choicelog.read()[0] if choice["project"] == session["project"]]
     unknown = [i for i in named if i not in known]
@@ -209,6 +213,25 @@ def judged_choices(session: Session, args: dict[str, Any], named: list[str], r: 
         return []
     quotes = quoted(session, store.load_all())
     raise lookup.Unsettled("\n".join([settings.WHICH, *(choicelog.line(x, quotes) for x in left)]))
+
+
+def ask_elsewhere(session: Session) -> None:
+    """Asks about a choice that another session left open: the one who asked is often gone when the verdict comes. Once
+    for each choice and session.
+    """
+    asked = session.setdefault("asked_elsewhere", set())
+    mine = session.get("choices") or []
+    left = [
+        choice
+        for choice in choicelog.still_open(session["project"], choicelog.ASK_WITHIN)
+        if choice["id"] not in asked and choice["id"] not in mine
+    ]
+    if not left:
+        return
+    asked.update(choice["id"] for choice in left)
+    quotes = quoted(session, store.load_all())
+    lines = [choicelog.line(choice, quotes) for choice in left]
+    raise lookup.Unsettled("\n".join([settings.WHICH_ELSEWHERE, *lines]))
 
 
 def close_session(session: Session, r: Record, chosen: list[str]) -> None:

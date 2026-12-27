@@ -116,6 +116,10 @@ KEPT = (
 )
 UNSAVED = "Still NOT SAVED: draft {0} ({1}). Answer with remember: kind, draft: {0} and the ids asked for."
 WHICH = "Which of these choices did the user judge here? Give their ids under choice, or choice: none if it was none of them:"
+WHICH_ELSEWHERE = (
+    "A choice asked in another session has no verdict yet. If this verdict judges it, give its id under choice and, under "
+    "chose, what was done in the end. If not: choice: none"
+)
 ENDED = (
     "Does this verdict end what these older facts say? If so, save how it is now, with {0} or {1}. "
     "If they still hold, leave them:"

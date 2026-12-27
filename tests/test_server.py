@@ -37,6 +37,7 @@ import proposals
 import records
 import repair
 import reply
+import scan
 import server
 import settings
 import store
@@ -999,10 +1000,135 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "needs chose"):
             server.remember(c, {**v, "choice": ["c003"]})
         server.recall(old, {"choosing": "Cut the end", "instead": "keep it"})
-        self.assertIn("saved", server.remember(self.cc("a"), v))  # says nothing of a choice: no question
+        other = self.cc("a")  # says nothing of a choice another session left open: asked about, saved on the answer
+        self.assertRegex(server.remember(other, v), "(?s)^NOT SAVED YET.*asked in another session.*c004 .*Cut the end")
+        self.assertIn("saved", server.remember(other, {"kind": "verdict", "draft": "d1", "choice": "none"}))
+        self.assertIn("saved", server.remember(other, v))  # once for each choice is enough
         t = server.remember(fresh, {**v, "chose": "Something else"})
         self.assertIn("saved", server.remember(fresh, {"kind": "verdict", "draft": "d2", "choice": "none"}), t)
         self.assertIsNone(ended()["a:c004"])
+
+    def test_an_old_or_answered_choice_is_not_asked_about(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "The film",
+            "gist": "fine",
+            "said": "good",
+            "felt": 8,
+            "felt_why": "w",
+            "outcome": "liked",
+        }
+        settings.choices().unlink(missing_ok=True)
+        server.recall(self.cc("a"), {"choosing": "Render all scenes", "instead": "one scene"})
+        self.assertIn("saved", server.remember(self.cc("a"), {**v, "chose": "none, only the notes"}))
+        log = settings.choices().read_text().replace('"at": "20', '"at": "19')
+        settings.choices().write_text(log)
+        self.assertIn("saved", server.remember(self.cc("a"), v))
+
+    def test_the_page_links_a_choice_only_to_a_later_verdict(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "The film",
+            "gist": "fine",
+            "said": "good",
+            "felt": 8,
+            "felt_why": "w",
+            "outcome": "liked",
+        }
+        settings.choices().unlink(missing_ok=True)
+        server.remember(self.cc("a"), v)  # e001, before the choice
+        server.recall(self.cc("a"), {"choosing": "Render all scenes", "instead": "one scene"})
+        self.assertEqual([c["verdicts"] for c in scan.scan()["choices"]], [[]])  # listed, so it can be closed
+        time.sleep(1.1)  # times are kept to the second
+        server.remember(self.cc("a"), {**v, "chose": "none, only the notes", "what": "The film again"})  # e002
+        (offer,) = scan.scan()["choices"]
+        self.assertEqual((offer["id"], offer["verdicts"]), ("c001", ["a:e002"]))
+        sessions = len(app.choices()[1])
+        for choice, verdict in (("c009", "e002"), ("c001", "e001"), ("c001", "l001")):
+            with self.assertRaises(ValueError):
+                scan.link("a", choice, verdict)
+        before = store.load("a")
+        scan.link("a", "c001", "e002")
+        self.assertEqual(app.choices()[0][0]["verdict"], "a:e002")
+        self.assertEqual(len(app.choices()[1]), sessions)  # a click is no session of an agent
+        self.assertEqual(store.load("a"), before)  # no record changes
+        self.assertEqual(scan.scan()["choices"], [])
+        with self.assertRaises(ValueError):
+            scan.link("a", "c001", "e002")  # not open any more
+
+        server.recall(self.cc("a"), {"choosing": "Cut the end", "instead": "keep it"})
+        scan.link("a", "c002", "none")  # closed without a verdict
+        self.assertEqual(scan.scan()["choices"], [])
+        self.assertEqual(choicelog.still_open("a"), [])
+        newest = app.choices()[0][0]
+        self.assertEqual((newest["closed"], newest.get("verdict")), (True, None))
+
+    def test_the_scan_asks_for_a_lesson_only_where_work_failed(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "w",
+            "gist": "g",
+            "said": "s",
+            "outcome": "open",
+            "felt_why": "w",
+        }
+        server.remember(self.cc("a"), {**v, "felt": 8, "what": "Thanked and moved on"})
+        server.remember(self.cc("a"), {**v, "felt": 3, "what": "Too flat"})
+        found = [f["keys"] for f in scan.scan()["faults"] if f["kind"] == "untaught"]
+        self.assertEqual(found, [["a:e002"]])
+
+    def test_a_merged_lesson_keeps_what_was_skipped(self):
+        verdict = {"id": "e001", "kind": "event", "type": "verdict", "case": "wrong", "not_followed": ["l001"]}
+        old = {"id": "l001", "kind": "lesson", "retired": "today", "into": "l002"}
+        recs = [old, {"id": "l002", "kind": "lesson"}, verdict]
+        self.assertEqual([i for i, _ in worth.skipped(recs)], ["l002"])
+        self.assertEqual(worth.ignored(recs), {"l002": ["e001"]})
+        later = {"id": "e002", "kind": "event", "type": "verdict", "links": [["helped_by", "l002"]]}
+        self.assertEqual(worth.skipped([*recs, later]), [])
+
+    def test_a_kept_finding_stays_away(self):
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "what": "Too flat",
+            "gist": "g",
+            "said": "s",
+            "felt": 3,
+            "felt_why": "w",
+        }
+        scan.kept_path().unlink(missing_ok=True)
+        server.remember(self.cc("a"), {**v, "outcome": "rejected"})
+        (found,) = [f for f in scan.scan()["faults"] if f["kind"] == "untaught"]
+        with self.assertRaises(ValueError):
+            scan.keep("untaught a:e999")
+        before = store.load("a")
+        scan.keep(found["id"])
+        self.assertEqual([f for f in scan.scan()["faults"] if f["kind"] == "untaught"], [])
+        self.assertEqual(store.load("a"), before)
+
+    def test_only_the_page_itself_may_link(self):
+        web = app.http.server.ThreadingHTTPServer(("127.0.0.1", 0), app.Page)
+        self.addCleanup(web.server_close)
+        self.addCleanup(web.shutdown)
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        host = f"127.0.0.1:{app.PORT}"
+        ours = {"Host": host, "Origin": f"http://{host}", "Content-Type": "application/json"}
+
+        def code(headers, body="{}"):
+            c = http.client.HTTPConnection("127.0.0.1", web.server_address[1])
+            c.request("POST", "/api/link", body=body, headers=headers)
+            status = c.getresponse().status
+            c.close()
+            return status
+
+        self.assertEqual(code({**ours, "Origin": "http://evil.example"}), 403)
+        self.assertEqual(code({**ours, "Content-Type": "text/plain"}), 403)
+        self.assertEqual(code({**ours, "Host": "evil.example"}), 403)
+        self.assertEqual(code(ours), 400)  # ours, but nothing to link
+        self.assertEqual(code(ours, "not json"), 400)
 
     def test_choices_from_before_they_had_ids(self):
         """An older line names no choice and closes what its session had open; a later line puts it right."""

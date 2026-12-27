@@ -18,6 +18,11 @@ Choice = dict[str, Any]
 
 RECENT = 14  # days a choice is still asked about; a guess: the longest wait for a verdict so far was two hours
 MAX_OPEN = 3  # of those, the newest
+# hours a choice of another session is asked about at a verdict; a guess with margin: of 22 linked verdicts the latest came
+# 6.1 hours after its choice (measured)
+ASK_WITHIN = 24
+CLOSED = "none"  # in place of a verdict: the user closed the choice without one
+PAGE = "app"  # the client name of the dashboard
 SIGNALS = ("hook", "correction", "feedback", "remember")
 CUT = 160  # letters of one in a reply: enough to tell it from the others
 
@@ -62,7 +67,8 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             continue  # a line cut off by a kill
         if what in ("hook", "tool", "correction"):
             continue  # telemetry lines are not MCP sessions and must not inflate the denominator
-        sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0, "recall": False})
+        if entry.get("client") != PAGE:  # a link made on the page is no session of an agent
+            sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0, "recall": False})
         mine = [choice for choice in asked if choice["project"] == project]
         if what in ("session", "recall"):
             sessions[session]["recall"] = True
@@ -142,9 +148,9 @@ def signals() -> dict[str, dict[str, int]]:
     return out
 
 
-def still_open(project: str | None) -> list[Choice]:
+def still_open(project: str | None, hours: float = RECENT * 24) -> list[Choice]:
     """The newest choices of a project that no verdict has judged, newest first."""
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=RECENT)).isoformat()
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).isoformat()
     waiting = [
         choice
         for choice in read()[0]
