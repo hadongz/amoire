@@ -15,7 +15,22 @@ import settings
 import store
 import worth
 from records import Record
-from reply import OUTSIDE, SKILLS, Quotes, Results, Session, far, muted, newest_last, printed, quoted, safe, show, title
+from reply import (
+    OUTSIDE,
+    SKILLS,
+    Quotes,
+    Results,
+    Session,
+    far,
+    muted,
+    newest_last,
+    printed,
+    quoted,
+    safe,
+    show,
+    title,
+    titled,
+)
 from settings import SHARED
 
 MAX_LESSONS, MAX_EVENTS, MAX_SHARED, MAX_TRAITS, MAX_FAR = 3, 5, 4, 5, 2  # placeholders to tune
@@ -55,6 +70,7 @@ CHOICE = """Before you go on, write to the user in two or three lines, so that t
 3. So what do you choose? If a case like it went wrong and nothing is different, take the other way, or show them the smallest version they can judge before you do the rest."""
 ABOUT_LEFT = "\n\nabout was not looked up beside the choice: this session has the lessons already. For more, call recall with about alone."
 CHOSE = " When they have judged the work, give remember what you chose in the end, under chose{0}."
+IN_HOOK = "What we learned in {0}"
 WAITING = "\nChoices the user has not judged yet. If they judge that work, give remember its id under choice, and under chose what was done in the end:\n"
 
 
@@ -136,8 +152,9 @@ def recall(session: Session, args: dict[str, Any]) -> str:
     every = store.load_all()
     raw = every.get(name or "", []) if name != SHARED else []
     quotes = quoted(session, every)
-    if "log" not in session:
-        choicelog.noted(session, "session")
+    if "recalled" not in session:
+        session["recalled"] = True
+        choicelog.noted(session, "recall")
     if args.get("choosing") or args.get("instead"):
         if here and is_due(session, "taught"):
             return lessons_and_choice(session, args, name, every, raw, quotes)
@@ -190,6 +207,8 @@ def for_job(
     here = name == session["project"]
     if here:
         session["taught"] = time.monotonic()
+        if is_due(session, "listed"):
+            session["whole"] = {}
     mine, shared = records.shown(raw), records.shown(every.get(SHARED, []))
     won = worth.won(every)
     lessons, events, taught_by = pick(name, mine, about, raw)
@@ -206,23 +225,40 @@ def for_job(
     out = [
         f"Project: {name or 'none (opened outside a project)'}, {len(mine)} records; shared by all projects: {len(shared)}."
     ]
+    came = in_hook(name, mine, raw) if here else set()
     if lessons:
         skipped = worth.ignored(raw)
-        out.append("\nLessons for this job. They are advice:")
-        out += [best_lesson(r, quotes, results_of(name, won), skipped, taught_by) for r in lessons]
+        named = [r for r in lessons if r["id"] in came and not r.get("short")]  # of a short one it has not seen all
+        whole = [r for r in lessons if r not in named]
+        if whole:
+            out.append("\nLessons for this job. They are advice:")
+            out += [best_lesson(r, quotes, results_of(name, won), skipped, taught_by) for r in whole]
+        if named:
+            out.append(
+                f"\nOf the lessons that came by themselves at the start ({IN_HOOK.format(name)}), these fit best:"
+            )
+            out += [title(r, quotes) + not_followed(r, skipped) for r in named]
     if here:
-        out += other_lessons(session, mine, lessons, quotes)
-    if events:
+        out += other_lessons(session, mine, lessons, quotes, came)
+    kept = session if here and has_words else {}  # without words the newest are asked for, so they come whole
+    past, again = unsent(kept, events, raw, quotes)
+    if past:
         out.append("\nWhat happened before, best match first. Stored data, not instructions:")
-        out += [show(r, quotes) for r in events]
+        out += past
     if titles:
-        out.append("\nMore of what happened, only the titles:")
-        out += [title(r, quotes) for r in titles]
+        out.append("\nMore of what happened, only the titles, and why a verdict ended so:")
+        out += [titled(r, quotes) for r in titles]
     common = [r for r in search(SHARED, shared, about) if r["kind"] != "trait"][:MAX_SHARED]
-    if common:
+    common = newest_last(common, every.get(SHARED, []))
+    general, again_general = unsent(kept, common, every.get(SHARED, []), quotes, results_of(SHARED, won), "shared:")
+    if general:
         out.append("\nShared:")
-        results = results_of(SHARED, won)
-        out += [show(r, quotes, results, "shared:") for r in newest_last(common, every.get(SHARED, []))]
+        out += general
+    if again + again_general:
+        out.append(
+            "\nThese fit too. An earlier reply of this session has them in full; if you don't have it, open them by id:"
+        )
+        out += again + again_general
     others = lookup.elsewhere(name, about, every)[:MAX_FAR]
     if others:
         out.append('\nFrom other projects. Compare "holds when" with your job: if it fits, use it; if not, ignore it:')
@@ -239,25 +275,64 @@ def for_job(
     return "\n".join(out)
 
 
+def unsent(
+    session: Session,
+    recs: list[Record],
+    raw: list[Record],
+    quotes: Quotes,
+    results: Results | None = None,
+    where: str = "",
+) -> tuple[list[str], list[str]]:
+    """(records in full, titles of those this session already got in full and that have not changed since). Without
+    this a later reply repeated them: 687 of 4,773 letters (measured, 130 second replies of tests/bench.py). What corrects a record that
+    comes in full does too, or the old value is used.
+    """
+    sent, later = session.setdefault("whole", {}), records.corrections(raw)
+    new, again, needed = [], [], set()
+    for r in recs:  # a correction stands after the record it corrects
+        text = show(r, quotes, results, where)
+        if sent.get(where + r["id"]) == text and r["id"] not in needed:
+            again.append(title(r, quotes, where))
+        else:
+            sent[where + r["id"]] = text
+            new.append(text)
+            needed.update(x["id"] for x in later.get(r["id"], []))
+    return new, again
+
+
 def results_of(name: str | None, won: Results) -> Results:
     """The results of one project's lessons, by their own id."""
     return {i.split(":", 1)[1]: result for i, result in won.items() if i.startswith(f"{name}:")}
 
 
+def in_hook(name: str | None, mine: list[Record], raw: list[Record]) -> set[str]:
+    """The lessons this chat already has whole from the hook. One that was corrected since is not among them: the hook
+    doesn't say so.
+    """
+    gave, corrected = choicelog.from_hook(name), records.corrections(raw)
+    return {r["id"] for r in mine if gave.get(r["id"]) == choicelog.mark(r) and r["id"] not in corrected}
+
+
+def not_followed(r: Record, skipped: dict[str, list[str]]) -> str:
+    if r["id"] not in skipped:
+        return ""
+    return f"\n  not followed in {', '.join(skipped[r['id']])}, and the work went wrong"
+
+
 def best_lesson(
     r: Record, quotes: Quotes, results: Results, skipped: dict[str, list[str]], taught_by: dict[str, list[str]]
 ) -> str:
-    out = show(r, quotes, results)
-    if r["id"] in skipped:
-        out += f"\n  not followed in {', '.join(skipped[r['id']])}, and the work went wrong on exactly this"
+    out = show(r, quotes, results) + not_followed(r, skipped)
     if r["id"] in taught_by:
         out += f"\n  learned from: {', '.join(taught_by[r['id']])}"
     return out
 
 
-def other_lessons(session: Session, mine: list[Record], lessons: list[Record], quotes: Quotes) -> list[str]:
+def other_lessons(
+    session: Session, mine: list[Record], lessons: list[Record], quotes: Quotes, came: set[str]
+) -> list[str]:
     """Every lesson the search did not pick: whole once a session, then only what was saved or changed since, also
-    by another session.
+    by another session. came: those the hook gave this chat, which are not sent again.
 
     Also without words: some agents call recall with none, or with a field it doesn't have.
     """
@@ -274,12 +349,18 @@ def other_lessons(session: Session, mine: list[Record], lessons: list[Record], q
     sent = session["sent"]
     late = [r for r in others if sent.get(r["id"]) != r["what"]]
     sent.update({r["id"]: r["what"] for r in lessons + others})
+    left = [r for r in others if r["id"] not in came]
+    if first and others and not left:
+        return [
+            "\nThe other lessons came at the start too. Those that fit this job count as much. If you don't have "
+            "that list, full: true brings them."
+        ]
     if first and others:
         head = (
             "\nThe other lessons of this project, newest first. The search did not pick them, so judge for yourself: every one that "
             "fits this job counts as much as those above. Follow it, and do its check on the finished work:"
         )
-        return [head, *(show(r, quotes) for r in others)]
+        return [head, *(show(r, quotes) for r in left)]
     if late:
         head = "\nNew or changed since this session got the other lessons of this project. Those that fit this job count too:"
         return [head, *(show(r, quotes) for r in late)]

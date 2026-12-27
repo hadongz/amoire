@@ -5,17 +5,20 @@ verdict often comes in a later one. Lines are only ever added; of two about the 
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 from typing import Any
 
 import settings
+from records import Record
 from reply import Quotes, Session, safe
 
 Choice = dict[str, Any]
 
 RECENT = 14  # days a choice is still asked about; a guess: the longest wait for a verdict so far was two hours
 MAX_OPEN = 3  # of those, the newest
+SIGNALS = ("hook", "correction", "feedback", "remember")
 CUT = 160  # letters of one in a reply: enough to tell it from the others
 
 
@@ -57,8 +60,12 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             session, project, what = entry["session"], entry["project"], entry["what"]
         except (ValueError, KeyError, TypeError):
             continue  # a line cut off by a kill
-        sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0})
+        if what in ("hook", "tool", "correction"):
+            continue  # telemetry lines are not MCP sessions and must not inflate the denominator
+        sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0, "recall": False})
         mine = [choice for choice in asked if choice["project"] == project]
+        if what in ("session", "recall"):
+            sessions[session]["recall"] = True
         if what == "choice":
             sessions[session]["asked"] += 1
             asked.append(
@@ -77,6 +84,62 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
                 if choice["id"] in named if named else choice["session"] == session and not choice["verdict"]:
                     choice["verdict"] = entry.get("verdict")
     return asked, sessions
+
+
+def mark(r: Record) -> str:
+    """Changes when what a lesson says or asks does."""
+    said = "\n".join(str(r.get(field) or "") for field in ("tag", "short", "what", "check", "ask"))
+    return hashlib.sha256(said.encode()).hexdigest()[:8]
+
+
+def given(session: str | None, project: str | None) -> dict[str, Any]:
+    """What a hook last gave this chat of the app within the hour: lessons, {id: mark}, and left, those that did not
+    fit. Later they may be far back or gone.
+    """
+    if not session:
+        return {}
+    try:
+        lines = settings.choices().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(timespec="seconds")
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+            if entry["at"] < since:
+                return {}
+            if (entry["what"], entry["session"], entry["project"]) == ("hook", session, project):
+                return entry if isinstance(entry.get("lessons"), dict) else {}
+        except (ValueError, KeyError, TypeError):
+            continue  # a line cut off by a kill
+    return {}
+
+
+def from_hook(project: str | None) -> dict[str, str]:
+    """{lesson id: mark} that the hook gave the chat this server belongs to. Only Claude Code tells its servers which
+    chat that is; elsewhere it is empty, and recall sends the lessons itself.
+    """
+    return given(os.environ.get("CLAUDE_CODE_SESSION_ID"), project).get("lessons", {})
+
+
+def signals() -> dict[str, dict[str, int]]:
+    """{project: how often a hook added lessons, a prompt looked like a correction, and each saving tool was called}."""
+    out: dict[str, dict[str, int]] = {}
+    try:
+        lines = settings.choices().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            what, project = entry["what"], entry["project"]
+        except (ValueError, KeyError, TypeError):
+            continue  # a line cut off by a kill
+        name = entry.get("name") if what == "tool" else what
+        if name in SIGNALS:
+            counts = out.setdefault(project, dict.fromkeys(SIGNALS, 0))
+            counts[name] += 1
+    return out
 
 
 def still_open(project: str | None) -> list[Choice]:

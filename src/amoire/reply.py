@@ -19,6 +19,7 @@ Quotes = Optional[set[tuple[str, ...]]]  # the user's words in runs of RUN; None
 
 RUN = 5  # this many of the user's words in a row count as a quote
 HIDDEN = "[holds the user's own words, not shown in this app]"
+MAX_REASON = 140  # letters beside a title: 10 to 15% of the reasons are cut; at 100, which saves 50 a reply, up to 58% (measured)
 OUTSIDE = "this session was opened outside a project"
 # general steps that come with a reply: reason before you act
 SKILLS = {path.stem: path.read_text(encoding="utf-8").strip() for path in (settings.HERE / "skills").glob("*.md")}
@@ -70,6 +71,17 @@ def printed(quotes: Quotes, report: Callable[..., None], *args: Any) -> str:
 def title(r: Record, quotes: Quotes, where: str = "") -> str:
     """The first line of a record; alone, it is what an agent chooses by."""
     return f"{where}{r['id']} {r.get('type') or r['kind']} {records.when(r)} [{safe(r['tag'], quotes)}]"
+
+
+def titled(r: Record, quotes: Quotes) -> str:
+    """The title of a past event and, on the same line, why it ended so: a title alone did not tell an agent what it
+    would learn from opening it (29 of 211 were opened, measured). Only verdicts have a reason. The first words of the
+    others were tried: replies 7% longer, and half of them said nothing.
+    """
+    reason = " ".join(str(r.get("gist") or "").split())
+    if len(reason) > MAX_REASON:
+        reason = reason[:MAX_REASON].rpartition(" ")[0] + " ..."
+    return title(r, quotes) + (f" {safe(reason, quotes)}" if reason else "")
 
 
 def show(r: Record, quotes: Quotes, won: Results | None = None, where: str = "") -> str:

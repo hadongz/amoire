@@ -90,6 +90,19 @@ def server_command() -> list[str]:
     return [str(installed), "server"] if installed else [sys.executable, str(settings.HERE / "server.py")]
 
 
+def hook_command() -> list[str]:
+    """How the apps should ask this copy of amoire for before-turn recall."""
+    installed = launcher()
+    return [str(installed), "hook"] if installed else [sys.executable, str(settings.HERE / "hook.py")]
+
+
+def offer_hooks(home: Path, targets: list[str], read: Read, env: Env | None, log: Log) -> None:
+    if ask_yes("Add automatic before-turn recall hooks (backups are made)? ", True, read):
+        appconfig.install_hooks(home, targets, hook_command(), env=env, log=log)
+    else:
+        log("  agents will keep calling recall by themselves")
+
+
 def offer_migration(home: Path, log: Log = print) -> None:
     """Which sessions are worth keeping is a judgement, so an agent reads them and the user chooses. Setup only says
     that they are there. What goes wrong here must not stop a setup that is done.
@@ -137,6 +150,7 @@ def run(
         log("Installing the MCP server: " + " ".join(command))
         appconfig.install_mcp(home, command, targets, env=env, log=log)
         offer_main_memory(home, targets, read, env, log)
+        offer_hooks(home, targets, read, env, log)
     offer_migration(home, log)
     log("Done. Close and reopen your agent apps; open a new session so amoire is loaded.")
     hint = f"{launcher() or 'amoire'} list --all"
@@ -256,7 +270,11 @@ def uninstall(
     """Revert setup, then ask about imported memories, the app folder and the memory folder."""
     state = appconfig.load_state()
     log("Reverting agent app configuration...")
-    changed = appconfig.revert_mcp(home, env, state, log=log) + appconfig.revert_main_memory(home, env, state, log=log)
+    changed = (
+        appconfig.revert_mcp(home, env, state, log=log)
+        + appconfig.revert_main_memory(home, env, state, log=log)
+        + appconfig.revert_hooks(home, env, state, log=log)
+    )
     if not changed:
         log("  nothing to revert")
     _, entries = imported()

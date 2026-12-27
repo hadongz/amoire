@@ -8,6 +8,7 @@ import re
 import sys
 from collections.abc import Iterable
 
+import choicelog
 import lookup
 import records
 import settings
@@ -16,7 +17,7 @@ from records import Record, linked
 
 DETAILS = (  # the fields show() prints, in this order
     "date at what chose gist ask said lesson source test where score felt felt_why seen check not_followed did_not_fit unused titles "
-    "opened corrects core general when only_here fails changes used sample decided guess retired into"
+    "opened corrects core general when only_here fails changes used sample decided guess retired into short"
 ).split()
 
 
@@ -166,7 +167,7 @@ def show(r: Record, recs: list[Record]) -> None:
         print("    results: helped {}, misled {}".format(*result))
     skipped = worth.ignored(recs).get(i)
     if skipped:
-        print(f"    not followed in {', '.join(skipped)}, and the work went wrong on exactly this")
+        print(f"    not followed in {', '.join(skipped)}, and the work went wrong")
     by = {x["id"]: x for x in recs}
     for rel, to in r.get("links", []):
         print(f"    {rel} -> {to}" + (f"  {by[to]['tag']}" if to in by else ""))
@@ -206,10 +207,28 @@ def brief(recs: list[Record], options: argparse.Namespace) -> None:
 # ---- the numbers ----
 
 
-def stats(recs: list[Record]) -> None:
+def stats(recs: list[Record], project: str | None = None) -> None:
     part_stats(recs)
     rule_stats(recs)
     lesson_stats(recs)
+    compliance(project)
+
+
+def compliance(project: str | None = None) -> None:
+    """How many MCP sessions called recall. Sessions before start lines were logged appear only if they called it."""
+    _, sessions = choicelog.read()
+    mine = [s for s in sessions.values() if not project or s["project"] == project]
+    if mine:
+        print(f"\ncompliance: {sum(s['recall'] for s in mine)} of {len(mine)} sessions called recall")
+    every = [counts for name, counts in choicelog.signals().items() if not project or name == project]
+    counts = {name: sum(one[name] for one in every) for name in choicelog.SIGNALS}
+    if counts["hook"]:
+        print(f"  a before-turn hook supplied recall context {counts['hook']} time(s)")
+    if counts["feedback"] or counts["remember"] or counts["correction"]:
+        print(
+            f"  feedback {counts['feedback']}, remember {counts['remember']}, "
+            f"possible corrections seen by the hook {counts['correction']}"
+        )
 
 
 def part_stats(recs: list[Record]) -> None:
@@ -285,7 +304,7 @@ def lesson_stats(recs: list[Record]) -> None:
         )
     by = {r["id"]: r for r in recs}
     ignored = "; ".join(f"{i} {by[i]['tag']} ({', '.join(why)})" for i, why in worth.ignored(recs).items() if i in by)
-    print("  shown, not followed, and the work went wrong on exactly that: " + (ignored or "none"))
+    print("  shown, not followed, and the work went wrong: " + (ignored or "none"))
 
 
 def check_stats(recs: list[Record]) -> None:

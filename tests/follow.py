@@ -5,6 +5,7 @@
   follow.py score [OLD NEW]        compares what was run
   follow.py house [WAY ...] [--jobs N] [--tried]    is amoire worth more than a notes file? The same N jobs (60) in one house with 29 lessons among 100 records, where 8 or 9 fit each job. WAY: none (no lessons), notes (all lessons
                                    in CLAUDE.md), or a version of amoire; no WAY: none, notes and the code as it is now. Compares each way with the last one. --tried: 8 other jobs, as a pilot
+                                   Of the code as it is now also: hook (the before-turn hook besides), setup (the hook, and the instructions that setup writes: what a user gets). setup@COMMIT: the same with older code
 
 Each job has a memory of its own with three lessons the user taught by turning work down, among records about other things. The agent gets the job and the line most users give it, to call recall before a task; the rest is up to it.
 Everything is invented, nothing of your memory is read. It costs two agent runs a job, on your account: --model NAME takes another model than haiku.
@@ -32,6 +33,7 @@ sys.path[:0] = [str(SRC), str(ROOT / "tests")]
 import bench
 import trial
 
+import appconfig
 import settings
 
 AGENT = [
@@ -43,8 +45,6 @@ AGENT = [
     "--strict-mcp-config",
     "--setting-sources",
     "project",
-    "--settings",
-    '{"autoMemoryEnabled": false}',
     "--permission-mode",
     "acceptEdits",
     "--no-session-persistence",
@@ -52,6 +52,7 @@ AGENT = [
     "mcp__amoire__recall,mcp__amoire__feedback,mcp__amoire__guess",
 ]
 ASKED = "amoire is the memory of this project. Call its `recall` before starting a task.\n"  # CLAUDE.md of the invented project
+HOOKED = ("hook", "setup")
 AT_ONCE, LIMIT = 6, 300  # runs side by side; seconds for one
 
 
@@ -610,14 +611,29 @@ def housed(js):
     return [{**j, "rules": list(TEXT if j["file"].endswith(".md") else CODE)} for j in js]
 
 
+def claude_settings(how, code, data):
+    """What the agent's app is told, with the hook as setup registers it."""
+    out = {"autoMemoryEnabled": False}
+    if how in HOOKED:
+        command = ["/usr/bin/env", f"AMOIRE_DATA={data}", sys.executable, str(code / "hook.py")]
+        out |= json.loads(appconfig.hook_text("claude", command))
+    return json.dumps(out)
+
+
 class Way:
     """How the agent gets the lessons of the house. Results are kept apart from those of the small memories."""
 
     def __init__(self, what):
-        self.how = what if what in ("none", "notes") else "amoire"
-        v = None if self.how != "amoire" else bench.Version(None if what == "now" else what)
-        self.name, self.files = (v.name, v.files) if v else (what, {})
-        self.code = "house-" + (v.code if v else what)
+        kind, _, at = what.partition("@")  # setup@HEAD: as setup installs it, with the code of the last commit
+        self.how = kind if kind in ("none", "notes", *HOOKED) else "amoire"
+        hooked = self.how in HOOKED
+        v = (
+            None
+            if self.how in ("none", "notes")
+            else bench.Version((at if hooked else what.replace("now", "")) or None)
+        )
+        self.name, self.files = (what if hooked else v.name, v.files) if v else (what, {})
+        self.code = "house-" + (v.code if v else what) + (f"-{kind}" if hooked else "")
 
 
 def broken(job, folder):
@@ -643,7 +659,9 @@ def once(job, v, model):
         code, data, work = d / "code", d / "memory", d / "house"
         work.mkdir()
         (data / "projects").mkdir(parents=True)
-        (work / "CLAUDE.md").write_text({"none": "", "notes": notes(job)}.get(how, ASKED))
+        (work / "CLAUDE.md").write_text(
+            {"none": "", "notes": notes(job), "setup": appconfig.MEMORY_TEXT}.get(how, ASKED)
+        )
         trial.git(work, "init", "-q")
         for k, b in v.files.items():
             (code / k).parent.mkdir(parents=True, exist_ok=True)
@@ -681,7 +699,17 @@ def once(job, v, model):
         t = time.time()
         try:
             r = subprocess.run(
-                [*AGENT, "--model", model, "--mcp-config", str(d / "mcp.json"), "--", job["job"]],
+                [
+                    *AGENT,
+                    "--settings",
+                    claude_settings(how, code, data),
+                    "--model",
+                    model,
+                    "--mcp-config",
+                    str(d / "mcp.json"),
+                    "--",
+                    job["job"],
+                ],
                 cwd=work,
                 env=env,
                 capture_output=True,
@@ -695,6 +723,10 @@ def once(job, v, model):
         end = next((x for x in log if x.get("type") == "result"), {})
         if r.returncode or end.get("is_error") or not end:
             return {"failed": (r.stderr or str(end.get("result")) or "no result")[-300:]}
+        noted = data / "choices.jsonl"
+        hooked = sum(json.loads(l)["what"] == "hook" for l in noted.read_text().splitlines()) if noted.exists() else 0
+        if how in HOOKED and not hooked:
+            return {"failed": "the hook gave nothing"}  # else this would count as a run with the hook
         parts = [
             c
             for x in log
@@ -722,6 +754,7 @@ def once(job, v, model):
             "broken": broken(job, work),
             "shown": len(shown & fit),
             "recall": sum(k == "recall" for k, _ in got),
+            "hook": hooked,
             "guess": sum(k == "guess" and ("is sealed" in s or "is saved" in s) for k, s in got),
             "refused": sum(k == "guess" and "not saved" in s for k, s in got),
             "turns": end.get("num_turns"),
@@ -782,7 +815,7 @@ def summary(name, rs):
 
     if ok:
         print(
-            f"{name}: {len(ok)} jobs, lessons broken {sum(sum(r['broken'].values()) for r in ok)} of {sum(len(r['broken']) for r in ok)} ({statistics.mean(share(r) for r in ok):.0%}); fitting lessons recall showed {mean('shown'):.1f} a job, guess saved in {sum(r['guess'] > 0 for r in ok)}, refused first in {sum(r['refused'] > 0 for r in ok)}; {mean('turns'):.1f} turns, {mean('seconds'):.0f} s, ${mean('cost'):.3f} a job"
+            f"{name}: {len(ok)} jobs, lessons broken {sum(sum(r['broken'].values()) for r in ok)} of {sum(len(r['broken']) for r in ok)} ({statistics.mean(share(r) for r in ok):.0%}); fitting lessons recall showed {mean('shown'):.1f} a job, guess saved in {sum(r['guess'] > 0 for r in ok)}, refused first in {sum(r['refused'] > 0 for r in ok)}; no recall in {sum(not r['recall'] for r in ok)}; {mean('turns'):.1f} turns, {mean('seconds'):.0f} s, ${mean('cost'):.3f} a job"
             + (f"; without a file or failed {len(rs) - len(ok)}" if len(rs) > len(ok) else "")
         )
     return ok
@@ -900,7 +933,7 @@ def main(a):
         return
     if a[0] == "house":
         tried = "--tried" in a
-        js = housed(jobs(8, True) if tried else jobs(n))
+        js = housed(jobs(8, True)[:n] if tried else jobs(n))
         ways = [Way(x) for x in what or ["none", "notes", "now"]]
         go([(j, w) for j in random.Random(1).sample(js, len(js)) for w in ways], model)
         if tried:

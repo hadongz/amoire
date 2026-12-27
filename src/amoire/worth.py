@@ -86,16 +86,37 @@ def cases(recs: list[Record]) -> int:
 def ignored(recs: list[Record]) -> dict[str, list[str]]:
     """{lesson id: the verdicts that say it was not followed although the work went wrong on it}: it was shown, it
     was right, and nobody followed it. 'Did not fit' counts too: the verdict shows that it did. unused: records
-    from before the two were told apart.
+    from before the two were told apart. not_followed counts on any work that went wrong: only the agent links a verdict to
+    a lesson, and of 17 such admissions 13 had no link and were never shown again (measured).
     """
     bad = wrong(recs)
     out: dict[str, list[str]] = {}
     for r in recs:
         for field in ("unused", "not_followed", "did_not_fit"):
             for i in r.get(field, []):
-                if (r["id"], i) in bad:
+                if (r["id"], i) in bad or field == "not_followed" and ended(r) == "wrong":
                     out.setdefault(i, []).append(r["id"])
     return out
+
+
+def skipped(recs: list[Record]) -> list[tuple[str, Record]]:
+    """[(lesson id, verdict)] where a lesson was not followed the last time it fitted, and the work went wrong. The
+    newest first, of one verdict the lesson skipped most often. Followed since, it is off the list, so old faults don't pile up.
+    """
+    last: dict[str, tuple[int, Record]] = {}
+    times: collections.Counter[str] = collections.Counter()
+    for place, r in enumerate(recs):
+        if r.get("type") != "verdict" or r.get("retired"):
+            continue
+        for rel in ("helped_by", "misled_by"):
+            for i in linked(r, rel):
+                last.pop(i, None)
+        if ended(r) == "wrong":
+            for i in r.get("not_followed", []):
+                last[i] = (place, r)
+                times[i] += 1
+    order = sorted(last, key=lambda i: (last[i][0], times[i]), reverse=True)
+    return [(i, last[i][1]) for i in order]
 
 
 def won(every: dict[str, list[Record]]) -> dict[str, tuple[int, int]]:
