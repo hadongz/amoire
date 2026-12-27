@@ -531,7 +531,8 @@ def main() -> None:
         print(f"{store.adopt(name)} records in {name}")
         return
     if command == "mirror":
-        store.change(name, lambda recs: None, adopt=True)
+        for path in store.mirror(name):
+            print(f"what was there before: {path}")
         print("\n".join(map(str, store.copies(name))))
         return
     check_area(parser, options, name)

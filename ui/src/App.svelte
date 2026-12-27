@@ -213,6 +213,8 @@
       {fresh}
       {now}
       {message}
+      {project}
+      {by}
       onpick={pick}
     />
   </main>

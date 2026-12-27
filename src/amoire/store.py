@@ -460,6 +460,21 @@ def adopt(name: str) -> int:
     return change(name, replace, adopt=True)
 
 
+def mirror(name: str) -> list[Path]:
+    """Writes our records over every copy. A copy that says something else is put into the backup folder first.
+    Returns those saved ones.
+    """
+    ours = plain(load(name), name)
+    now = f"{datetime.datetime.now():%Y%m%d-%H%M%S}"
+    saved = []
+    for n, path in enumerate(copies(name), 1):
+        if path.exists() and (text := path.read_text(encoding="utf-8")) != ours:
+            saved.append(settings.BACKUP / f"{name}-replaced-{now}-{n}.jsonl")
+            write(saved[-1], text)
+    change(name, lambda recs: None, adopt=True)
+    return saved
+
+
 def rebuild() -> None:
     """Every copy is checked before the graph is touched: stopping half way would leave the projects after the bad
     one out of the new graph.
@@ -475,7 +490,7 @@ def rebuild() -> None:
             continue
         try:
             recs = take(texts[settings.file(name)], name)
-            bad += [f"{name}: {wrong}" for wrong in records.problems(recs, name)]
+            bad += [f"{name}: {wrong}" for wrong in records.problems(recs, name) + records.secrets(recs, [])]
         except Exception as error:  # the file can hold anything: whatever is wrong with it goes on the list
             bad.append(f"{name}: {settings.file(name)} can't be read: {error!r}")
             continue

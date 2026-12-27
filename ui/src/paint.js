@@ -2,7 +2,7 @@
 // A mark is what layout.js keeps: { key, n (its node), r, h (its region), x, y, z, born }
 
 import { projector } from "./camera.js"
-import { FIELDS } from "./galaxy.js"
+import { FIELDS, STAR_FIELDS, stars } from "./galaxy.js"
 import { isToday, tone } from "./memory.js"
 
 const FACE = "'Plus Jakarta Sans', system-ui, sans-serif"
@@ -15,6 +15,9 @@ const CLOSE_UP = 2.2 // from this zoom on, every mark may show its name
 const LEVELS = 5 // of brightness: points of one level are drawn together, which is much faster
 
 const DUST = 0.5 // the brightest dust: always weaker than a memory
+const STAR_AREA = 3000 // one background star for so many pixels of the sky: to be noticed, not counted
+const STAR = [0.3, 0.8] // the faintest and brightest background star
+const SKY = stars(1200) // enough for a sky of 4 million pixels
 
 export function makePainter(dust) {
   const halos = new Map()
@@ -38,6 +41,7 @@ export function makePainter(dust) {
     c.globalAlpha = 1
     c.clearRect(0, 0, width, height)
     c.lineCap = c.lineJoin = "round"
+    paintStars(c, full)
     paintDust(c, full)
     const signals = paintLinks(c, full)
     let moves = signals
@@ -45,6 +49,19 @@ export function makePainter(dust) {
     paintNames(c, full)
     c.globalAlpha = 1
     return moves
+  }
+
+  /** Small and grey, so that no star passes for a memory. They step back like the dust */
+  function paintStars(c, { ink, focus, region, width, height }) {
+    const count = Math.min(SKY.length / STAR_FIELDS, Math.round((width * height) / STAR_AREA))
+    c.fillStyle = ink.ink2
+    for (let i = 0; i < count * STAR_FIELDS; i += STAR_FIELDS) {
+      const bright = SKY[i + 2]
+      c.globalAlpha = (STAR[0] + (STAR[1] - STAR[0]) * bright) * (focus || region ? 0.5 : 1)
+      const size = bright > 0.7 ? 2 : 1.3
+      c.fillRect(SKY[i] * width, SKY[i + 1] * height, size, size)
+    }
+    c.globalAlpha = 1
   }
 
   /** Points of one brightness together. It steps back as soon as something is looked at */

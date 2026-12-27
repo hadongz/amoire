@@ -25,7 +25,7 @@ from tools_save import remember, unsaved
 VERSION = "0.0.0"  # a placeholder, no need to bump it: the release workflow puts the real number in the build, and pyproject.toml reads it from here
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TOOLS = {"recall": recall, "feedback": feedback, "remember": remember}
-NOT_JSON, NOT_A_REQUEST, NO_METHOD, NO_TOOL = -32700, -32600, -32601, -32602  # JSON-RPC 2.0
+NOT_JSON, NOT_A_REQUEST, NO_METHOD, NO_TOOL, BROKE = -32700, -32600, -32601, -32602, -32603  # JSON-RPC 2.0
 
 
 def new_session(client: str | None, hide: bool) -> Session:
@@ -68,6 +68,16 @@ def answer(session: Session, message: dict[str, Any]) -> dict[str, Any] | None:
     return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
 
+def handle(session: Session, message: object) -> dict[str, Any] | None:
+    """answer, but no message may end the server: the ones after it would never be answered."""
+    if not isinstance(message, dict):
+        return failure(None, NOT_A_REQUEST, "not a request")
+    try:
+        return answer(session, message)
+    except (Exception, SystemExit) as error:
+        return failure(message.get("id"), BROKE, str(error) or repr(error))
+
+
 def initialize(session: Session, params: dict[str, Any]) -> dict[str, Any]:
     app = settings.clean(str((params.get("clientInfo") or {}).get("name") or ""))
     if app and not session.get("named", True):
@@ -105,8 +115,7 @@ def main() -> None:
         except ValueError:
             reply = failure(None, NOT_JSON, "not JSON")
         else:
-            is_request = isinstance(message, dict)
-            reply = answer(session, message) if is_request else failure(None, NOT_A_REQUEST, "not a request")
+            reply = handle(session, message)
         if reply:
             print(json.dumps(reply, ensure_ascii=False), flush=True)
 

@@ -83,17 +83,28 @@ def cases(recs: list[Record]) -> int:
     return len({(to, r.get("part") or r["id"]) for r, to, rel in marks(recs) if rel == "helped_by"})
 
 
+def merged(recs: list[Record]) -> dict[str, str]:
+    """{id of a record merged into another: that one}. Its links moved; what verdicts name under a field did not."""
+    into = {r["id"]: r["into"] for r in recs if r.get("retired") and r.get("into")}
+    for i in into:
+        seen = {i}
+        while into[i] in into and into[i] not in seen:
+            seen.add(into[i])
+            into[i] = into[into[i]]
+    return into
+
+
 def ignored(recs: list[Record]) -> dict[str, list[str]]:
     """{lesson id: the verdicts that say it was not followed although the work went wrong on it}: it was shown, it
     was right, and nobody followed it. 'Did not fit' counts too: the verdict shows that it did. unused: records
     from before the two were told apart. not_followed counts on any work that went wrong: only the agent links a verdict to
     a lesson, and of 17 such admissions 13 had no link and were never shown again (measured).
     """
-    bad = wrong(recs)
+    bad, now = wrong(recs), merged(recs)
     out: dict[str, list[str]] = {}
     for r in recs:
         for field in ("unused", "not_followed", "did_not_fit"):
-            for i in r.get(field, []):
+            for i in (now.get(x, x) for x in r.get(field, [])):
                 if (r["id"], i) in bad or field == "not_followed" and ended(r) == "wrong":
                     out.setdefault(i, []).append(r["id"])
     return out
@@ -105,14 +116,15 @@ def skipped(recs: list[Record]) -> list[tuple[str, Record]]:
     """
     last: dict[str, tuple[int, Record]] = {}
     times: collections.Counter[str] = collections.Counter()
+    now = merged(recs)
     for place, r in enumerate(recs):
         if r.get("type") != "verdict" or r.get("retired"):
             continue
         for rel in ("helped_by", "misled_by"):
             for i in linked(r, rel):
-                last.pop(i, None)
+                last.pop(now.get(i, i), None)
         if ended(r) == "wrong":
-            for i in r.get("not_followed", []):
+            for i in (now.get(x, x) for x in r.get("not_followed", [])):
                 last[i] = (place, r)
                 times[i] += 1
     order = sorted(last, key=lambda i: (last[i][0], times[i]), reverse=True)
