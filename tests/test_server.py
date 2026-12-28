@@ -45,10 +45,18 @@ import server
 import settings
 import store
 import tools_read
+import tools_save
 import worth
 
 # uninstall deletes the environment it runs in if install.sh made it, so with the installed Python the tests removed the real app
 installer.remove_app_later = lambda path: None
+
+ASKS = tools_save.open_points
+
+
+def asks(points=ASKS):
+    tools_save.open_points = points
+
 
 SECRET = "please never make the robot walk like that again"
 
@@ -76,6 +84,10 @@ class Memory(unittest.TestCase):
         settings.CALLED = {}
         os.environ["AMOIRE_DATA"] = str(d / "store")
         self.addCleanup(os.environ.__setitem__, "AMOIRE_DATA", SAFE.name)
+        # most tests save in shorthand: a score that is not in said, no title. What is asked about that has its own
+        # tests, which switch it on again with asks()
+        asks(lambda *a: [])
+        self.addCleanup(asks)
         self.cc = lambda p: {"client": "claude-code", "hide": False, "project": p}
         self.oc = lambda p: {"client": "opencode", "hide": True, "project": p}
 
@@ -2697,6 +2709,127 @@ class Memory(unittest.TestCase):
         self.assertEqual((node["unsaid"], "score" in node), (7, False))
         self.assertRegex(self.cmd("a", "stats"), r"film +- +1")
 
+    def test_a_score_must_stand_in_the_users_words(self):
+        """One of nine scores was never given. It is asked, not refused, so the verdict is not lost."""
+        asks()
+        v = {"kind": "verdict", "part": "film", "title": "t", "what": "w", "gist": "g"}
+        for n, (said, score) in enumerate((("7/10, flat", 7), ("6,5 I guess", 6.5), ("a solid Eight", 8), ("7.0", 7))):
+            self.assertIn("saved", server.remember(self.cc("a"), {**v, "part": f"p{n}", "said": said, "score": score}))
+        c = self.cc("a")
+        reply = server.remember(c, {**v, "said": "good! I think we're done, all 17 of them", "score": 7})
+        self.assertRegex(reply, "(?s)^NOT SAVED YET.*The score 7 is not in said")
+        answer = {"kind": "verdict", "draft": "d1", "felt": 8, "felt_why": "done"}
+        self.assertIn("saved e005", server.remember(c, answer))
+        r = store.load("a")[-1]
+        self.assertEqual((r["felt"], "score" in r), (8, False))
+        server.remember(c, {**v, "part": "x", "said": "nice", "score": 9})
+        self.assertIn("saved e006", server.remember(c, {"kind": "verdict", "draft": "d2", "said": "nice, a 9"}))
+        self.assertEqual(store.load("a")[-1]["score"], 9)
+
+    def test_a_help_on_bad_work_needs_the_users_words(self):
+        """Three verdicts of 5 or less credited ten helps."""
+        asks()
+        lesson = {"kind": "lesson", "title": "t", "what": "Paint it", "check": "Is it?", "only_here": "w"}
+        server.remember(self.cc("a"), lesson)
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "title": "t",
+            "what": "w",
+            "gist": "g",
+            "said": "no",
+            "felt": 3,
+            "felt_why": "w",
+        }
+        c = self.cc("a")
+        reply = server.remember(c, {**v, "helped": ["l001"]})
+        self.assertRegex(reply, "(?s)^NOT SAVED YET.*l001 stands under helped. Give why")
+        self.assertIn("saved", server.remember(c, {"kind": "verdict", "draft": "d1", "not_followed": ["l001"]}))
+        r = store.load("a")[-1]
+        self.assertEqual((r["not_followed"], r.get("links", [])), (["l001"], []))
+        server.remember(c, {**v, "part": "x", "helped": ["l001"]})
+        self.assertIn("saved", server.remember(c, {"kind": "verdict", "draft": "d2", "why": "the paint is fine"}))
+        self.assertEqual(worth.results(store.load("a")), {"l001": (1, 0)})
+
+    def test_an_outcome_against_the_mark_is_asked_about(self):
+        """Work that was turned down with a 9 counted as right."""
+        asks()
+        v = {"kind": "verdict", "part": "film", "title": "t", "what": "w", "gist": "g", "said": "no, 9", "score": 9}
+        self.assertIsNone(worth.ended({**v, "outcome": "rejected"}))
+        c = self.cc("a")
+        self.assertRegex(
+            server.remember(c, {**v, "outcome": "rejected"}), "outcome rejected and a mark of 9 contradict"
+        )
+        self.assertIn("saved", server.remember(c, {"kind": "verdict", "draft": "d1", "outcome": "liked"}))
+        low = {**v, "part": "x", "said": "ok, 4", "score": 4, "outcome": "approved"}
+        self.assertRegex(server.remember(c, low), "outcome approved and a mark of 4 contradict")
+        self.assertIn("saved", server.remember(c, {"kind": "verdict", "draft": "d2", "why": "good enough to go on"}))
+
+    def test_all_questions_come_in_one_reply(self):
+        """One after another, each would take a round of its own."""
+        asks()
+        settings.choices().unlink(missing_ok=True)
+        server.recall(self.cc("a"), {"choosing": "Render all scenes", "instead": "one scene"})
+        long = "The user watched the whole film and said that the middle is too long"
+        v = {"kind": "verdict", "part": "film", "what": long, "gist": "g", "said": "no", "score": 3, "outcome": "liked"}
+        c = self.cc("a")
+        reply = server.remember(c, v)
+        for asked in (
+            "title is missing",
+            "score 3 is not in said",
+            "contradict each other",
+            "asked in another session",
+        ):
+            self.assertIn(asked, reply)
+        self.assertEqual(reply.count("NOT SAVED YET"), 1)
+        answer = {"title": "Middle too long", "said": "no, a 3", "outcome": "rejected", "choice": "none"}
+        self.assertIn("saved e001", server.remember(c, {"kind": "verdict", "draft": "d1", **answer}))
+        self.assertEqual(store.load("a")[0]["tag"], "Middle too long")
+
+    def test_the_same_verdict_twice_is_asked_about(self):
+        asks()
+        said = "the middle of it is far too long"
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "title": "t",
+            "what": "w",
+            "gist": "g",
+            "said": said,
+            "felt": 5,
+            "felt_why": "w",
+        }
+        server.remember(self.cc("a"), v)
+        c = self.cc("a")
+        self.assertRegex(
+            server.remember(c, {**v, "what": "said better"}), "e001 holds the same words .*still_true: e001"
+        )
+        self.assertIn("saved e002", server.remember(c, {"kind": "verdict", "draft": "d1", "still_true": ["e001"]}))
+        self.assertIn("saved e003", server.remember(self.cc("a"), {**v, "part": "trailer"}))  # one message, two works
+        for n in (4, 5):  # short words are said again of the next round
+            reply = server.remember(self.cc("a"), {**v, "said": "good", "what": f"round {n}", "felt": 8})
+            self.assertIn(f"saved e00{n}", reply)
+
+    def test_a_lesson_rests_on_what_happened(self):
+        """A lesson that rested only on another lesson never counted as missed."""
+        lesson = {"kind": "lesson", "what": "Paint it", "check": "Is it?", "only_here": "w"}
+        server.remember(self.cc("a"), lesson)
+        with self.assertRaisesRegex(ValueError, "l001 is no case"):
+            server.remember(self.cc("a"), {**lesson, "what": "Oil the door", "links": ["l001"]})
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "g", "said": "s", "felt": 3, "felt_why": "w"}
+        server.remember(self.cc("a"), v)
+        server.remember(self.cc("a"), {**lesson, "what": "Oil the door", "links": ["l001", "e001"]})
+
+    def test_an_approval_is_no_miss_of_its_idea(self):
+        """A verdict without case stood under Missed, though the user had approved the work."""
+        self.film(
+            {"id": "e001", "kind": "event", "type": "verdict", "what": "x", "gist": "all well", "outcome": "approved"},
+            {"id": "e002", "kind": "event", "type": "verdict", "what": "x", "gist": "too long", "outcome": "edited"},
+            {"id": "i001", "kind": "idea", "what": "x", "links": [["proven_by", "e001"], ["proven_by", "e002"]]},
+        )
+        told = self.cmd("film", "brief", "--for", "all")
+        self.assertRegex(told, r"Missed: e002 too long\n +Met: e001 all well")
+
     def test_guess_stays_sealed_in_questions(self):
         self.film(
             {
@@ -2859,7 +2992,7 @@ class Memory(unittest.TestCase):
         ask("initialize", protocolVersion="2025-06-18", clientInfo={"name": "Some New App", "version": "1"})
         self.assertEqual({x["name"] for x in ask("tools/list")["tools"]}, {"recall", "feedback", "remember"})
         self.assertIn("Project: garden", call("recall", about="plan the beds"))
-        V = {"kind": "verdict", "score": 3, "outcome": "rejected"}
+        V = {"kind": "verdict", "felt": 3, "felt_why": "w", "outcome": "rejected"}
         self.assertIn("no general ideas", call("feedback", said="far too crowded"))
         for w in ("beds", "paths"):
             call("remember", **V, what=f"The {w} are crowded", said="far too crowded", part=w, gist=f"too many {w}")

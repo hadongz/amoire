@@ -43,7 +43,7 @@ def ideas(recs: list[Record], area: str | None = None, examples: int = 4, once: 
             continue
         cases = sorted((by[i] for i in records.cases(r, by)), key=lambda case: case["date"], reverse=True)
         near = [case for case in cases if not area or area in case["for"]] or cases
-        right = [case for case in near if case.get("case") == "right"]
+        right = [c for c in near if c.get("case") == "right" or not c.get("case") and worth.ended(c) == "right"]
         wrong = [case for case in near if case not in right]
         print(f"- {r['id']} **{r['tag']}** {r['what']}\n  Ask: {r['ask']}")
         print(f"  Seen {len(cases)}x. Missed: {tell(wrong) or '-'}")

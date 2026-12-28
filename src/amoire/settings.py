@@ -113,10 +113,24 @@ SETTLE = (
 # what remember answers instead of an error: of 154 saves 45 were refused, 34 of them only for this question, and each
 # took the whole record again (measured on the logs of 2026-12-24 to 26)
 KEPT = (
-    "NOT SAVED YET, one question first. The record is kept as draft {0}, in this session only. Answer with remember: "
+    "NOT SAVED YET, first answer what is asked below. The record is kept as draft {0}, in this session only. Answer with remember: "
     "kind, draft: {0} and the ids asked for; send another field again only if it must change.\n"
 )
 UNSAVED = "Still NOT SAVED: draft {0} ({1}). Answer with remember: kind, draft: {0} and the ids asked for."
+# what is asked at a save, all in one reply. An answer is always possible, so that no verdict gets lost
+NOT_IN_SAID = (
+    "The score {0:g} is not in said. Send said again with the message in which the user gave it. If they gave no number: felt and "
+    "felt_why, which take its place"
+)
+HELPED_BAD = (
+    "The user found this work bad, and {0} stands under helped. Give why: their words that show the help. If none do, put it under "
+    "not_followed, did_not_fit or cant_tell"
+)
+CONTRADICTS = (
+    "The outcome {0} and a mark of {1:g} contradict each other. Send the wrong one again, or why: how both are true"
+)
+NO_TITLE = "title is missing: at most 8 words that name this"
+SENT_TWICE = "{0} holds the same words of the user on the same part. Is this that verdict? Then it is saved already: send nothing. If it is another: still_true: {0}"
 WHICH = "Which of these choices did the user judge here? Give their ids under choice, or choice: none if it was none of them:"
 WHICH_ELSEWHERE = (
     "A choice asked in another session has no verdict yet. If this verdict judges it, give its id under choice and, under "

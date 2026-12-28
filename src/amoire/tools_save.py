@@ -5,7 +5,8 @@ from __future__ import annotations
 import copy
 import datetime
 import re
-from collections.abc import Callable, Iterable
+import contextlib
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import choicelog
@@ -23,6 +24,11 @@ from tools_read import ID
 OLDER = ("replaces", "corrects", "still_true")  # what a new record does to older ones
 REACH = ("general", "when", "only_here")
 ONLY_VERDICT = ("score", "felt", "case", "gist", "why", "choice_was")
+
+
+# a number the user may have written out, for a score to be found in their words
+WRITTEN = "zero one two three four five six seven eight nine ten".split()
+SAME_WORDS = 5  # a guess: fewer words, such as "good, go on", can be said again of the next round
 
 
 def text(args: dict[str, Any], field: str) -> str:
@@ -82,22 +88,26 @@ def remember(session: Session, args: dict[str, Any]) -> str:
 
 
 def completed(drafts: dict[str, dict[str, Any]], i: str, args: dict[str, Any]) -> dict[str, Any]:
-    """The draft with the answer in it. A field sent again takes the place of the one kept, and an older record goes
-    where the last answer puts it.
+    """The draft with the answer in it. A field sent again takes the place of the one kept, and an older record or a
+    lesson goes where the last answer puts it.
     """
     if i not in drafts:
         raise ValueError(f"not saved: no draft {i} in this session. Send the whole record, without draft")
     sent = {
         field: value for field, value in args.items() if field not in ("draft", "kind") and value not in (None, [], "")
     }
-    named = {older for field in OLDER for older in older_ids(sent, field)}
-    older = {
-        field: [x for x in older_ids(drafts[i], field) if x not in named] + older_ids(sent, field) for field in OLDER
-    }
-    return {**drafts[i], **sent, **older}
+    draft, moved = dict(drafts[i]), {}
+    if "felt" in sent and "score" not in sent:
+        draft.pop("score", None)  # the answer to a score the user never gave
+    for fields in (OLDER, settings.MARKS):
+        named = {x for field in fields for x in id_list(sent, field)}
+        moved |= {
+            field: [x for x in id_list(draft, field) if x not in named] + id_list(sent, field) for field in fields
+        }
+    return {**draft, **sent, **moved}
 
 
-def older_ids(args: dict[str, Any], field: str) -> list[str]:
+def id_list(args: dict[str, Any], field: str) -> list[str]:
     value = args.get(field) or []
     return [value] if isinstance(value, str) else list(value)
 
@@ -172,16 +182,22 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
     took, r["chose"] = led(r["chose"], choicelog.TOOK)
     judged_as, why = rating(args)
     alone = is_verdict and here and only_choice(args)
-    chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here and not alone else []
-    if chosen and not took:
-        raise lookup.Unsettled(settings.WHICH_WAY.format(", ".join(chosen)))
+    asking = open_points(name, args, r, marks["helped"], older["still_true"])
+    chosen: list[str] = []
+    with asked_too(asking):
+        chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here and not alone else []
+        if chosen and not took:
+            raise lookup.Unsettled(settings.WHICH_WAY.format(", ".join(chosen)))
     rated = ids("choice") if alone else chosen
-    if judged_as:
+    if judged_as and not asking:
         check_rated(session, args, rated)
     if not is_verdict or any(older.values()):
         every = store.load_all()
         quotes = quoted(session, every)
-        lookup.settled(name, r, links, every, older, lambda x: show(x, quotes))
+        with asked_too(asking):
+            lookup.settled(name, r, links, every, older, lambda x: show(x, quotes))
+    if asking:
+        raise lookup.Unsettled("\n".join(asking))
 
     was: list[Record] = []
     taught: list[str] = []
@@ -205,6 +221,56 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
     return "\n".join([out, *warnings, *([untaught] if untaught else [])])
+
+
+@contextlib.contextmanager
+def asked_too(asking: list[str]) -> Iterator[None]:
+    """Adds an open question to the others, so that they come in one reply and not one after another."""
+    try:
+        yield
+    except lookup.Unsettled as question:
+        asking.append(str(question).removeprefix("not saved: "))
+
+
+def open_points(name: str, args: dict[str, Any], r: Record, helped: list[str], still_true: list[str]) -> list[str]:
+    """What has to be asked about a record by itself. The marks are the agent's own report: credit needs something the user said."""
+    out = []
+    if not text(args, "title") and len(r["what"].split()) > 8:  # cut there, titles ended in the middle of a sentence
+        out.append(settings.NO_TITLE)
+    if r["type"] != "verdict":
+        return out
+    if is_number(r["score"]) and not says_number(r["said"], r["score"]):
+        out.append(settings.NOT_IN_SAID.format(r["score"]))
+    value = worth.mark(r)
+    if not r["why"] and is_number(value):
+        contradicts = r["outcome"] == "rejected" and value >= 7 or r["outcome"] in ("approved", "liked") and value <= 5
+        if contradicts:
+            out.append(settings.CONTRADICTS.format(r["outcome"], value))
+        elif helped and worth.ended(r) == "wrong":
+            out.append(settings.HELPED_BAD.format(", ".join(helped)))
+    twin = next((x["id"] for x in store.load(name)[::-1] if is_twin(x, r) and x["id"] not in still_true), None)
+    if twin:
+        out.append(settings.SENT_TWICE.format(twin))
+    return out
+
+
+def is_number(value: object) -> bool:
+    return type(value) in (int, float)
+
+
+def says_number(said: str, score: float) -> bool:
+    """Whether the user's words hold this number, as 7, 7.0, 7,5 or seven."""
+    numbers = [float(found.replace(",", ".")) for found in re.findall(r"\d+(?:[.,]\d+)?", said)]
+    written = [WRITTEN.index(word) for word in re.findall(r"[a-z]+", said.lower()) if word in WRITTEN]
+    return score in numbers + written
+
+
+def is_twin(old: Record, r: Record) -> bool:
+    """Whether an older verdict holds the same message on the same work: an app that heard nothing sends it again."""
+    if old.get("type") != "verdict" or old.get("retired") or old.get("part") != r["part"]:
+        return False
+    same = str(old.get("said")).split() == r["said"].split()
+    return same and (old["what"] == r["what"] or len(r["said"].split()) >= SAME_WORDS)
 
 
 def corrected_marks(name: str, marks: dict[str, list[str]], corrects: list[str]) -> list[list[str]]:
@@ -391,6 +457,11 @@ def check_belongs(args: dict[str, Any], kind: str) -> None:
         raise ValueError("not saved: unused is now two: not_followed, for a lesson that fitted, and did_not_fit")
     if kind == "lesson" and "?" not in text(args, "check"):
         raise ValueError(settings.CHECK.format("check"))
+    rests = id_list(args, "links")
+    if kind == "lesson" and rests and all(re.fullmatch(r"[lir]\d+", i) for i in rests):
+        raise ValueError(
+            f"not saved: {', '.join(rests)} is no case. A lesson rests on what happened: link the verdict or fact it comes from, or leave links out"
+        )
     if kind != "lesson" and given(args, "check"):
         raise ValueError("check belongs to a lesson; an idea has ask")
     if kind not in settings.LESSONS and given(args, "short"):
@@ -441,7 +512,7 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "date": datetime.date.today().isoformat(),
         "part": args.get("part"),
         "for": split(args.get("area")),
-        "tag": " ".join(str(args.get("title") or what).split()[:8]),
+        "tag": " ".join((text(args, "title") or what).split()[:8]),
         "what": what,
         "ask": args.get("ask"),
         "check": args.get("check"),
