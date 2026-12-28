@@ -2434,6 +2434,18 @@ class Memory(unittest.TestCase):
         choicelog.noted(page, "choice", choosing="one\u2028two", instead="y", shown=[])
         self.assertEqual([c["choosing"] for c in choicelog.read()[0]], ["one\u2028two"])
 
+    def test_half_a_letter_does_not_end_the_server(self):
+        calls = [
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/nope \ud83d"},
+            {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        ]
+        sent = "".join(json.dumps(call) + "\n" for call in calls).encode() + b'{"id": 3, "method": "\xff"}\n'
+        sent += json.dumps({**calls[1], "id": 4}).encode() + b"\n"
+        done = subprocess.run([sys.executable, str(SRC / "server.py")], input=sent, capture_output=True, timeout=30)
+        replies = [json.loads(line) for line in done.stdout.decode().splitlines()]
+        self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4], done.stderr)
+        self.assertIn("unknown method", replies[0]["error"]["message"])
+
     def test_an_older_copy_of_ours_does_not_block_a_save(self):
         """Git or a sync put back the copy of three saves ago, and it counted as written by someone else."""
         server.remember(self.cc("film"), {"kind": "fact", "what": "The mill has seven floors"})
@@ -2453,6 +2465,32 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "links it to itself"):
             self.cmd("a", "link", "f001", "replaces", "f001")
         self.assertEqual([r["id"] for r in records.shown(store.load("a"))], ["f001"])
+
+    def test_an_unknown_field_is_refused_and_the_known_ones_named(self):
+        """recall with query answered with the newest records, as if they were what was asked for."""
+
+        def call(tool: str, **args: object) -> tuple[bool, str]:
+            result = server.call(self.cc("a"), {"name": tool, "arguments": args})
+            return bool(result.get("isError")), result["content"][0]["text"]
+
+        for n, what in enumerate(("The mill has seven floors", "The pond is deep")):
+            self.assertFalse(call("remember", kind="fact", what=what, title=f"t{n}", _meta="x")[0])
+        for field in ("about", "query", "q"):
+            failed, text = call("recall", **{field: "mill"})
+            self.assertFalse(failed, text)
+            self.assertIn("seven floors", text)
+            self.assertNotIn("pond", text)
+        failed, text = call("recall", topic="mill")
+        self.assertTrue(failed)
+        self.assertRegex(text, "nothing was looked up: recall has no field topic. Its fields: about, choosing")
+        self.assertRegex(call("recall", about="mill", query="pond")[1], "no field query")
+        self.assertRegex(call("remember", kind="fact", what="x", tags=["a"])[1], "nothing was saved.*no field tags")
+        self.assertRegex(call("remember", kind="fact", what="x", unused=["l001"])[1], "unused is now two")
+        self.assertRegex(
+            server.call(self.cc("a"), {"name": "recall", "arguments": ["mill"]})["content"][0]["text"],
+            "must be an object",
+        )
+        self.assertEqual(len(store.load("a")), 2)
 
     @unittest.skipUnless(shutil.which("node"), "needs Node")
     def test_the_opencode_plugin_asks_for_every_new_message(self):
