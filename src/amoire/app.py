@@ -6,8 +6,8 @@
   python3 app.py --detach   keeps running in the background after the terminal returns
   python3 app.py --restart  stops a map already running on the port, then starts this one
 
-It reads the graph in data/graph, the memory itself, and never writes to it. The one thing it writes is how a choice
-ended, by a verdict or closed without one, in the log of choices, and which findings of the scan you keep as they are, each when you click for it. The page listens on this Mac only.
+It reads the graph in data/graph, the memory itself, and never writes to it. All it writes is, in the log of choices, how a
+choice ended, by a verdict or closed without one, and whether you call it good or bad, and which findings of the scan you keep as they are, each when you click for it. The page listens on this Mac only.
 Your own questions in Cypher: python3 memory.py ask "MATCH ..."
 """
 
@@ -40,7 +40,7 @@ from records import Record
 PORT = 4747
 MOST_POSTED = 10_000  # what the page sends is a few short names
 GROUPS = {**dict.fromkeys(settings.LESSONS, "lesson"), "verdict": "verdict"}  # everything else is "fact"
-DETAILS = "lesson ask check said date at part status score felt felt_why general when only_here via chose".split()
+DETAILS = "lesson ask check said gist date at part status score felt felt_why general when only_here via chose".split()
 HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -71,6 +71,11 @@ def graph() -> tuple[list[Node], list[Link]]:
             if key in won:  # counted here and not in the page, so that the map, recall and stats say the same
                 nodes[key]["helped"], nodes[key]["misled"] = won[key]
             links.append((key, "PART_OF", hub(nodes, links, name, r.get("part"))))
+    for name, recs in every.items():
+        for i, verdicts in worth.ignored(recs).items():  # it fitted, the work missed it, and nobody had followed it
+            key = i if ":" in i else f"{name}:{i}"
+            if key in nodes:
+                nodes[key].setdefault("ignored", []).extend(f"{name}:{x}" for x in verdicts if f"{name}:{x}" in shown)
     links += record_links(every, shown)
     general = [(key, "GENERAL", "general") for key, r in shown.items() if r.get("general")]
     if general:  # drawn, not stored: recall finds these by the job's words
@@ -156,6 +161,8 @@ def ending(project: str, verdict: str | None) -> dict[str, Any]:
 
 def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """What agents asked before a costly step, newest first, and how many sessions asked at all."""
+    if wrong := choicelog.unreadable():
+        raise ValueError(wrong)
     asked, sessions = choicelog.read()
 
     def key(choice: dict[str, Any], i: str) -> str:
@@ -163,7 +170,10 @@ def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
     out = [
         {
-            **{field: choice[field] for field in ("project", "at", "client", "choosing", "instead")},
+            **{
+                field: choice[field] for field in ("project", "id", "at", "client", "choosing", "instead", "was", "why")
+            },
+            "took": choicelog.TOOK.get(choice["took"]),
             "key": key(choice, choice["id"]),
             "shown": [key(choice, i) for i in choice["shown"]],
             **ending(choice["project"], choice["verdict"]),
@@ -227,7 +237,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         if not own or self.headers.get("Content-Type") != "application/json":
             self.send_data(403, {"error": "only this page may do that"})
             return
-        if self.path not in ("/api/link", "/api/keep"):
+        if self.path not in ("/api/link", "/api/keep", "/api/rate"):
             self.send_data(404, {"error": "not found"})
             return
         try:
@@ -235,6 +245,8 @@ class Page(http.server.BaseHTTPRequestHandler):
             sent = json.loads(body)
             if self.path == "/api/keep":
                 scan.keep(str(sent["finding"]))
+            elif self.path == "/api/rate":
+                choicelog.rate(*(str(sent[field]) for field in ("project", "choice", "was")))
             else:
                 scan.link(*(str(sent[field]) for field in ("project", "choice", "verdict")))
         except (KeyError, TypeError, ValueError) as error:

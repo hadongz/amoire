@@ -79,7 +79,7 @@ def context(
     not fit). hide: as --hide-said. before: what this chat got already, see choicelog.given.
     """
     name = settings.project(cwd or os.getcwd())
-    if not name or not settings.STORE.exists():
+    if not name or not store.has_graph():
         return "", {}, {}
     every = store.load_all() if hide else {name: store.load(name)}  # words said in one project can stand in another
     recs = records.shown(every.get(name, []))

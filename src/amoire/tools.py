@@ -27,7 +27,7 @@ INSTRUCTIONS = (
 Call recall before a task whose outcome the user will judge, or when earlier work may matter, and again after a long conversation was shortened; full: true gives the whole starter set for a big job. If a lesson applies, change what you do, and say in a clause what you changed.
 While planning, ask recall with choosing and instead about the step most costly to redo: how similar choices ended.
 When the user comments on work, call feedback with their words before you fix anything. Call remember when they judge work (their exact words), state a lasting fact or preference, or a lesson is proven. Not for what the code or git shows, nor for this conversation only.
-If they give no number and just move on, read their reply and save your reading as felt. When something changed, save how it is now; remember asks about close older records. With a verdict, say what became of every lesson recall showed.
+If they give no number and just move on, read their reply and save your reading as felt. When something changed, save how it is now; remember asks about close older records.
 Rules and tidying up are for the user to decide, with the command: """
     + settings.COMMAND
     + """ --help
@@ -46,12 +46,12 @@ TOOLS = [
                     'What you are about to do, in a few concrete words. Empty: the newest records. Only ids, such as "e012 l003": those records whole, with their links.'
                 ),
                 "choosing": text(
-                    "The step most costly to redo, such as building the whole once a part was liked: what you are about to do. Brings the user's verdicts on similar choices."
+                    "The step most costly to redo, such as building the whole once a part was liked: what you are about to do. Brings similar earlier choices."
                 ),
                 "instead": text("With choosing, needed: the other ways you could take, and why not."),
                 "full": {
                     "type": "boolean",
-                    "description": "True: all general ideas, rules and facts, instead of the best matches.",
+                    "description": "True: all general ideas, rules and facts.",
                 },
                 "area": text(
                     "With full: only this side of the work, such as design or tests. If a project needs one, the reply lists them."
@@ -87,7 +87,7 @@ TOOLS = [
                 "what": text("One or two sentences that make sense without this conversation."),
                 "draft": text("Only to answer NOT SAVED YET: the id it gave, with no more than it asks."),
                 "said": text(
-                    "The user's exact words, never reworded. Required for a verdict, and for any kind if they said it; not quoted in what."
+                    "The user's exact words. Required for a verdict, and for any kind if they said it; not quoted in what."
                 ),
                 "title": text("At most 8 words."),
                 "outcome": {
@@ -119,12 +119,15 @@ TOOLS = [
                     "Required for a verdict: what failed or worked, without naming the part or the object. No reason given: say so."
                 ),
                 "chose": text(
-                    "For a verdict, if recall was asked with choosing: what you did in the end, instead of what, and why."
+                    'For a verdict, if you asked recall with choosing: "planned: ", "instead: " or "mix: ", then what you did and why.'
                 ),
-                "choice": ids("With chose: the choices judged, such as c012."),
+                "choice": ids("The choices this is about (c012)."),
+                "choice_was": text(
+                    'If the user judged the choice itself, not the work: "good: " or "bad: ", and what exactly.'
+                ),
                 "ask": text("For an idea: the question to ask of the whole work."),
                 "check": text(
-                    'For a lesson, needed: one yes/no question about the finished work that shows whether it was followed, such as "Does every chart name its source?"'
+                    'For a lesson, needed: one yes/no question about the finished work that shows whether it was followed, such as "Is every source named?"'
                 ),
                 "short": text(
                     f"For a lesson or idea whose what is over {settings.LONG} letters: what to do and why, in at most that many."
@@ -146,9 +149,7 @@ TOOLS = [
                 "replaces": ids(
                     "Ids of older records this one makes outdated. They are no longer shown, so carry over what still holds."
                 ),
-                "corrects": ids(
-                    "Ids of older records that are wrong only on this point. They stay, shown with this one."
-                ),
+                "corrects": ids("Ids of older records wrong only on this point. They stay, shown with this one."),
                 "still_true": ids("Ids of older records that hold beside this one."),
                 "links": ids(
                     "Ids of records this one rests on: the verdicts a lesson or fact comes from, or the ideas a verdict shows. For a fact or lesson also another project's verdict, as project:id."

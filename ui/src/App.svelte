@@ -1,11 +1,19 @@
 <script>
-  import { onMount } from "svelte"
-  import { SvelteSet } from "svelte/reactivity"
+  import { onMount, tick } from "svelte"
+  import { MediaQuery, SvelteSet } from "svelte/reactivity"
   import Icon from "./Icon.svelte"
   import Map_ from "./Map.svelte"
   import Side from "./Side.svelte"
-  import Table from "./Table.svelte"
-  import { KINDS, choices, metrics, newer, perProject, ranking, trend, watch } from "./memory.js"
+  import Choice from "./Choice.svelte"
+  import Choices from "./Choices.svelte"
+  import Lessons from "./Lessons.svelte"
+  import Memories from "./Memories.svelte"
+  import Page from "./Page.svelte"
+  import Record from "./Record.svelte"
+  import Scan from "./Scan.svelte"
+  import Scores from "./Scores.svelte"
+  import { KINDS, choices, metrics, newer, perProject, watch } from "./memory.js"
+  import { calm, change } from "./motion.js"
 
   let graph = $state.raw({ nodes: [], links: [] })
   let isLoaded = $state(false)
@@ -14,11 +22,24 @@
   let project = $state("")
   let query = $state("")
   let sel = $state(null)
-  let table = $state(false)
-  let tab = $state("Latest")
+  const PAGES = {
+    map: "Map",
+    memories: "Memories",
+    choices: "Choices",
+    lessons: "Lessons",
+    scores: "Scores",
+    scan: "Scan",
+  }
+  let page = $state("map")
+  let trail = $state([]) // what was open before, when one record led to the next
+  let scanned = $state.raw(null) // the last scan, kept while another page is open
   let now = $state(new Date())
   let map = $state()
   let panel = $state()
+  const FOLDED = "amoire.side" // kept in this browser
+  let isFolded = $state(readFolded())
+  const isWide = new MediaQuery("min-width: 901px") // on a phone the side bar stands under the map and stays
+  const isSideOpen = $derived(!isWide.current || !isFolded || !!sel) // what was picked on the map needs a place to be read
   let show = $state({ lesson: true, verdict: true, fact: true })
   const fresh = new SvelteSet()
 
@@ -53,11 +74,22 @@
   const tally = $derived(perProject(graph.nodes, isNarrowed ? hits : null))
   const m = $derived(metrics(scope, now))
   const uses = $derived(m.helped + m.misled)
-  const verdicts = $derived(trend(scope))
   const node = $derived((sel && by.get(sel)) || null)
 
   const asked = $derived(choices(graph, project, by, words))
-  const ranks = $derived(ranking(found))
+  const choice = $derived((sel && asked.all.find((c) => c.key === sel)) || null)
+  const toJudge = $derived(asked.all.filter((c) => c.state === "judge").length)
+  const finding = $derived(
+    {
+      choices: toJudge
+        ? `${toJudge} ${toJudge === 1 ? "choice has" : "choices have"} judged work, but you haven't said whether the choice itself was good.`
+        : "What agents asked before a costly step, what they did, and what you said of it.",
+      lessons: "What your verdicts taught, and whether it helped when agents followed it.",
+      scores: "How good you found the work, and whether later rounds got better.",
+      memories: "Everything amoire remembers.",
+      scan: "Choices no verdict judged, and records with something wrong.",
+    }[page],
+  )
   const traits = $derived(graph.nodes.filter((n) => n.kind === "trait").sort(newer)) // a trait holds in every project
 
   const message = $derived.by(() => {
@@ -71,42 +103,94 @@
     return ""
   })
 
+  /** The page and what is open on it stand in the address, so a reload, the way back and a second window keep them */
+  function read() {
+    const [name, ...rest] = decodeURIComponent(location.hash.slice(1)).split("/")
+    page = name in PAGES ? name : "map"
+    sel = rest.join("/") || null
+    trail = []
+    if (page === "map" && sel) showOnMap(sel)
+  }
+  function follow() {
+    const [name, key] = location.hash.slice(1).split("/")
+    const order = Object.keys(PAGES)
+    const by = order.indexOf(name in PAGES ? name : "map") - order.indexOf(page)
+    change(by > 0 ? "next" : by < 0 ? "before" : beside(key), read)
+  }
+  const beside = (key) => (!key ? "close" : sel ? "swap" : "open")
+  function readFolded() {
+    try {
+      return localStorage.getItem(FOLDED) === "yes"
+    } catch {
+      return false // storage is switched off in this browser
+    }
+  }
+  function fold() {
+    isFolded = isSideOpen
+    if (isFolded && sel) open(null)
+    try {
+      localStorage.setItem(FOLDED, isFolded ? "yes" : "no")
+    } catch {
+      // switched off or full: the next visit starts with the side bar open
+    }
+  }
+  async function showOnMap(key) {
+    await tick() // the map is there again
+    map?.show(key)
+  }
+  /** inside: from a record that is open, so there is a way back to it */
+  function open(key, inside = false) {
+    move(key, () => {
+      trail = key && inside && sel ? [...trail, sel] : []
+      pick(key)
+    })
+  }
+  function back() {
+    move(trail.at(-1), () => {
+      const key = trail.at(-1)
+      trail = trail.slice(0, -1)
+      pick(key)
+    })
+  }
+  /** The map moves by itself: its side bar slides, and it flies to what was picked */
+  const move = (key, update) => (page === "map" || key === sel ? update() : change(beside(key), update))
+  const nameOf = (key) => {
+    const name = by.get(key)?.title || asked.all.find((c) => c.key === key)?.choosing || "Back"
+    return name.length > 40 ? name.slice(0, 40).trimEnd() + " ..." : name
+  }
   function pick(key, go) {
     sel = key
+    history.replaceState(null, "", `#${page}${key ? `/${encodeURIComponent(key)}` : ""}`)
     if (!key) return
     fresh.delete(key)
     if (go) {
       if (project && by.get(key)?.project !== project) project = ""
       map?.show(key)
-    } else reveal()
+    } else if (page === "map") reveal()
   }
   /** Escape goes back one step: from the open memory, then from the chosen project */
   function release() {
-    if (sel) pick(null)
+    if (sel) open(null)
     else project = ""
     map?.release()
   }
   /** On a phone the side bar is under the galaxy: what was picked there must come into sight */
   function reveal() {
     if (panel.getBoundingClientRect().top < innerHeight * 0.4) return
-    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches
     requestAnimationFrame(() => panel.scrollIntoView({ behavior: calm ? "auto" : "smooth" }))
   }
-  function open(name) {
-    sel = null
-    tab = name
-    reveal()
-  }
   onMount(() => {
+    read()
     const stop = watch(
       (next, first) => {
         if (!first) for (const n of next.nodes) if (n.group !== "hub" && !by.has(n.key)) fresh.add(n.key)
-        const keys = new Set(next.nodes.map((n) => n.key))
+        const keys = new Set([...next.nodes, ...(next.choices || [])].map((x) => x.key))
         for (const k of fresh) if (!keys.has(k)) fresh.delete(k)
         graph = next
         isLoaded = true
         now = new Date()
-        if (sel && !keys.has(sel)) sel = null
+        if (sel && !keys.has(sel)) open(null)
+        else if (first && sel && page === "map") showOnMap(sel)
         if (project && !keys.has("project:" + project)) project = ""
       },
       (s, why) => {
@@ -123,6 +207,7 @@
 </script>
 
 <svelte:window
+  onhashchange={follow}
   onkeydown={(e) => {
     if (e.key === "Escape") release()
     if (e.key === "/" && !/INPUT|SELECT/.test(e.target.tagName)) {
@@ -132,295 +217,201 @@
   }}
 />
 
-<div class="page">
-  <header>
-    <h1>amoire</h1>
-    <select bind:value={project} aria-label="Project"
-      ><option value="">All projects</option>{#each projects as p}<option>{p}</option>{/each}</select
+<div class="grid h-full grid-rows-[auto_minmax(0,1fr)] max-md:block max-md:h-auto">
+  <header
+    class="flex items-center gap-x-5 px-6 py-1.5 max-lg:gap-x-3.5 max-md:flex-wrap max-md:gap-x-4 max-md:px-4 max-md:py-1"
+  >
+    <h1 class="text-2xl leading-tight font-medium max-md:-order-2 max-md:text-[21px]">amoire</h1>
+    <!-- as wide as the name in it, so that the arrow stays beside it; older browsers keep the full width -->
+    <select
+      class="select-arrow field-sizing-content h-11 max-w-60 appearance-none pr-5 text-lg max-lg:max-w-40 max-lg:flex-none max-lg:text-ellipsis max-md:-order-2"
+      bind:value={project}
+      aria-label="Project"
     >
-    <span class="state" role="status"
-      >{status === "live" ? "Up to date" : status === "off" ? "Not connected" : "Loading"}</span
+      <option class="bg-raise" value="">All projects</option>{#each projects as p}<option class="bg-raise">
+          {p}
+        </option>{/each}
+    </select>
+    <nav
+      class="flex flex-wrap gap-x-5.5 max-lg:flex-none max-lg:flex-nowrap max-lg:gap-x-3.5 max-md:w-full max-md:flex-wrap max-md:justify-between max-md:gap-x-2.25 max-md:text-sm"
+      aria-label="Pages"
     >
-    <div class="search">
-      <label for="q">Search</label><input id="q" type="search" autocomplete="off" bind:value={query} />
+      {#each Object.entries(PAGES) as [k, name]}<a
+          class="relative flex h-11 items-center gap-1.5 whitespace-nowrap text-ink2 hover:text-ink aria-[current]:text-ink"
+          href="#{k}"
+          aria-current={page === k ? "page" : undefined}
+        >
+          {#if page === k}<i class="absolute inset-x-0 bottom-0 h-0.5 bg-lesson [view-transition-name:mark]"
+            ></i>{/if}{name}{#if k === "choices" && toJudge}<b class="text-xs font-medium text-lesson">
+              {toJudge}<i class="sr-only"> to judge</i>
+            </b>{/if}{#if k === "memories" && fresh.size}<b class="text-xs font-medium text-lesson">
+              {fresh.size}<i class="sr-only"> new</i>
+            </b>{/if}
+        </a>{/each}
+    </nav>
+    <span
+      class={status === "live" ? "sr-only" : "ml-auto text-sm whitespace-nowrap text-ink2 max-md:-order-1"}
+      role="status"
+    >
+      {status === "live" ? "Up to date" : status === "off" ? "Not connected" : "Loading"}
+    </span>
+    <div
+      class={[
+        "flex shrink grow-0 basis-70 items-center gap-3 text-ink2 max-lg:basis-50 max-md:shrink-0 max-md:grow max-md:basis-full",
+        status === "live" && "ml-auto",
+      ]}
+    >
+      <label for="q">Search</label><input
+        class="h-11 flex-1 rounded-none border-b border-field text-md text-ink focus:border-b-2 focus:border-lesson focus:outline-0"
+        id="q"
+        type="search"
+        autocomplete="off"
+        bind:value={query}
+      />
     </div>
-  </header>
-  <main>
-    <div class="left">
-      <div class="bar">
-        <div role="group" aria-label="Kinds that are shown">
-          {#each Object.entries(KINDS) as [k, name]}<button aria-pressed={show[k]} onclick={() => (show[k] = !show[k])}
-              ><Icon node={{ group: k, went: "right" }} />{#if show[k]}<b>{kinds[k]}</b>
-                {kinds[k] === 1 ? name.toLowerCase().slice(0, -1) : name.toLowerCase()}{:else}{name.toLowerCase()} hidden{/if}</button
-            >{/each}
-        </div>
-        <p class="key">
-          <span><Icon node={{ group: "verdict", went: "wrong" }} />went wrong</span>
-          <span><Icon node={{ group: "verdict" }} />in between</span>
-          <span><i></i>saved today</span>
-        </p>
-        <div class="view" role="group" aria-label="View">
-          <button aria-pressed={!table} onclick={() => (table = false)}>Map</button><button
-            aria-pressed={table}
-            onclick={() => (table = true)}>Table</button
-          >
-        </div>
-      </div>
-      <div class="stage">
-        <Map_
-          bind:this={map}
-          nodes={graph.nodes}
-          links={graph.links}
-          {near}
-          {project}
-          {hits}
-          {sel}
-          {fresh}
-          {tally}
-          onpick={(k) => pick(k)}
-          onproject={(name) => (project = name)}
+    <!-- only the map has a side bar; the place is kept, so nothing in the top bar shifts between pages -->
+    <button
+      class={[
+        "-mr-3 grid size-11 flex-none place-items-center text-ink2 hover:text-ink max-md:hidden",
+        page !== "map" && "invisible",
+      ]}
+      aria-expanded={isSideOpen}
+      aria-controls={page === "map" ? "side" : undefined}
+      aria-label="Side bar"
+      title={isSideOpen ? "Hide the side bar" : "Show the side bar"}
+      onclick={fold}
+    >
+      <svg class="w-5 fill-none stroke-current stroke-[1.5]" viewBox="0 0 20 20" aria-hidden="true">
+        <rect x="2.5" y="3.5" width="15" height="13" rx="2" /><path
+          class={["transition-transform", !isSideOpen && "translate-x-[3px]"]}
+          d="M12.5 3.5v13"
         />
-        {#if table && list.length}<Table {list} {near} {sel} onpick={(k) => pick(k)} />{/if}
-        {#if message}<p class="message" role="status">{message}</p>{/if}
+      </svg>
+    </button>
+  </header>
+  {#if page === "map"}<main
+      class={[
+        "grid transition-[grid-template-columns] [--side:404px] [view-transition-name:content] max-lg:[--side:340px] max-md:block",
+        isSideOpen ? "grid-cols-[minmax(0,1fr)_var(--side)]" : "grid-cols-[minmax(0,1fr)_0px]",
+      ]}
+      ontransitionend={(e) => e.target === e.currentTarget && sel && map?.show(sel)}
+    >
+      <!-- on a phone the galaxy comes first; what the marks mean stands under it -->
+      <div class="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] max-md:block max-sm:flex max-sm:flex-col">
+        <div class="flex flex-wrap gap-x-4.5 px-6 text-ink2 max-md:px-4">
+          <div class="flex flex-wrap gap-x-4.5" role="group" aria-label="Kinds that are shown">
+            {#each Object.entries(KINDS) as [k, name]}<button
+                class="flex h-11 min-w-11 items-center gap-1.5 whitespace-nowrap hover:text-ink"
+                aria-pressed={show[k]}
+                onclick={() => (show[k] = !show[k])}
+              >
+                <Icon node={{ group: k, went: "right" }} />{#if show[k]}<b class="font-normal text-ink">{kinds[k]}</b>
+                  {kinds[k] === 1 ? name.toLowerCase().slice(0, -1) : name.toLowerCase()}{:else}{name.toLowerCase()} hidden{/if}
+              </button>{/each}
+          </div>
+          <p class="flex flex-wrap gap-x-4.5 text-sm">
+            <span class="flex h-11 items-center gap-1.5 whitespace-nowrap">
+              <Icon node={{ group: "verdict", went: "wrong" }} />went wrong
+            </span>
+            <span class="flex h-11 items-center gap-1.5 whitespace-nowrap">
+              <Icon node={{ group: "verdict" }} />in between
+            </span>
+            <span class="flex h-11 items-center gap-1.5 whitespace-nowrap">
+              <i
+                class="size-4.5 bg-[radial-gradient(circle,var(--color-ink)_18%,color-mix(in_srgb,var(--color-ink)_35%,transparent)_30%,transparent_70%)]"
+              ></i>saved today
+            </span>
+          </p>
+        </div>
+        <div class="relative max-md:h-[max(400px,58svh)] max-sm:-order-1">
+          <Map_
+            bind:this={map}
+            nodes={graph.nodes}
+            links={graph.links}
+            {near}
+            {project}
+            {hits}
+            {sel}
+            {fresh}
+            {tally}
+            onpick={(k) => pick(k)}
+            onproject={(name) => (project = name)}
+          />
+          {#if message}<p
+              class="absolute top-1/2 left-1/2 w-max max-w-[min(440px,90%)] -translate-1/2 bg-ground px-4 py-2.5 text-center text-lg"
+              role="status"
+            >
+              {message}
+            </p>{/if}
+        </div>
+        {#if all.length}<div
+            class="flex flex-wrap gap-x-8 px-6 pt-1 pb-2.5 text-ink2 max-md:grid max-md:px-4 max-md:py-2"
+          >
+            <a class="leading-11 hover:text-ink" href="#memories">
+              <b class="text-xl font-medium text-ink">{m.total.toLocaleString()}</b>
+              {m.total === 1 ? "memory" : "memories"}
+            </a>
+            <a class="leading-11 hover:text-ink" href="#lessons">
+              {#if uses}Lessons helped in <b class="text-xl font-medium text-ink">{m.helped} of {uses}</b> uses{:else}No
+                lesson has a result yet{/if}
+            </a>
+            <a class="leading-11 hover:text-ink" href="#choices">
+              {#if asked.sessions}<b class="text-xl font-medium text-ink">{asked.recalled} of {asked.sessions}</b> sessions
+                called recall{:else}No session has called recall yet{/if}
+            </a>
+            <a class="leading-11 hover:text-ink" href="#scores">
+              {#if m.givenN}<b class="text-xl font-medium text-ink">{m.given.toFixed(1)}</b> average score{:else}You
+                gave no score yet{/if}
+            </a>
+          </div>{/if}
       </div>
-      {#if all.length}<div class="facts">
-          <button onclick={() => open("Latest")}
-            ><b>{m.total.toLocaleString()}</b> {m.total === 1 ? "memory" : "memories"}</button
-          >
-          <button onclick={() => open("Lessons")}
-            >{#if uses}Lessons helped in <b>{m.helped} of {uses}</b> uses{:else}No lesson has a result yet{/if}</button
-          >
-          <button onclick={() => open("Choices")}
-            >{#if asked.sessions}<b>{asked.recalled} of {asked.sessions}</b> sessions called recall{:else}No session has
-              called recall yet{/if}</button
-          >
-          <button onclick={() => open("Scores")}
-            >{#if m.givenN}<b>{m.given.toFixed(1)}</b> average score{:else}You gave no score yet{/if}</button
-          >
-        </div>{/if}
-    </div>
-    <Side
-      bind:tab
-      bind:pane={panel}
-      {list}
-      {m}
-      {asked}
-      {ranks}
-      {traits}
-      {verdicts}
-      {node}
-      {near}
-      {fresh}
-      {now}
-      {message}
-      {project}
-      {by}
-      onpick={pick}
-    />
-  </main>
+      <!-- only the opening moves: what stands in it keeps its width, so no line breaks anew on the way -->
+      <div
+        class={[
+          "min-h-0 overflow-hidden border-l border-line transition-[visibility] max-md:overflow-visible max-md:border-0",
+          !isSideOpen && "invisible",
+        ]}
+        id="side"
+        inert={!isSideOpen}
+      >
+        <Side
+          bind:pane={panel}
+          {list}
+          {m}
+          {node}
+          {near}
+          {fresh}
+          {now}
+          {message}
+          {by}
+          isLive={status === "live"}
+          onpick={pick}
+        />
+      </div>
+    </main>
+  {:else if !isLoaded}<p class="p-6 text-ink2" role="status">{message}</p>
+  {:else}{#key page}<Page
+        title={PAGES[page]}
+        {finding}
+        sel={node || choice ? sel : null}
+        onclose={() => open(null)}
+        back={trail.length ? nameOf(trail.at(-1)) : ""}
+        onback={back}
+      >
+        {#if page === "choices"}<Choices {asked} {sel} {now} onpick={open} />
+        {:else if page === "lessons"}<Lessons {scope} {found} {m} {traits} {near} {sel} onpick={open} />
+        {:else if page === "scores"}<Scores {scope} {found} {m} {sel} onpick={open} />
+        {:else if page === "scan"}<Scan bind:found={scanned} {project} {by} onpick={open} />
+        {:else}<Memories {scope} {found} {m} {near} {sel} {now} onpick={open} />{/if}
+        {#snippet detail()}
+          {#if choice}{#key sel}<Choice {choice} {now} onpick={(key) => open(key, true)} />{/key}
+          {:else if node}<Record
+              {node}
+              {near}
+              {by}
+              onpick={(key) => open(key, true)}
+              onmap={(key) => (location.hash = `map/${encodeURIComponent(key)}`)}
+            />{/if}
+        {/snippet}
+      </Page>{/key}{/if}
 </div>
-
-<style>
-  .page {
-    height: 100%;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 0 20px;
-    padding: 6px 24px;
-  }
-  h1 {
-    font-size: 24px;
-    line-height: 1.2;
-    font-weight: 500;
-  }
-  select {
-    appearance: none;
-    border: 0;
-    height: 44px;
-    padding: 0 20px 0 0;
-    max-width: 240px;
-    field-sizing: content; /* the arrow stays beside the name; older browsers keep the full width */
-    font-size: 17px;
-    background:
-      linear-gradient(45deg, transparent 50%, var(--ink2) 50%) right 5px top 55% / 5px 5px no-repeat,
-      linear-gradient(-45deg, transparent 50%, var(--ink2) 50%) right 0 top 55% / 5px 5px no-repeat;
-  }
-  option {
-    background: var(--raise);
-  }
-  .state {
-    font-size: 14px;
-    color: var(--ink2);
-  }
-  .search {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 356px;
-    color: var(--ink2);
-  }
-  input {
-    flex: 1;
-    height: 44px;
-    padding: 0;
-    font-size: 16px;
-    color: var(--ink);
-    border: 0;
-    border-bottom: 1px solid var(--field);
-    border-radius: 0;
-    background: none;
-  }
-  input:focus {
-    outline: 0;
-    border-bottom: 2px solid var(--lesson);
-  }
-  main {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(min-content, 404px);
-  }
-  main > :global(*) {
-    min-height: 0;
-  }
-  .left {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-  }
-  .stage {
-    position: relative;
-  }
-  .bar,
-  .bar div,
-  .key {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 18px;
-  }
-  .bar {
-    padding: 0 24px;
-    color: var(--ink2);
-  }
-  .bar button,
-  .key span {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 44px;
-    white-space: nowrap;
-  }
-  .bar button {
-    min-width: 44px;
-  }
-  .bar b {
-    font-weight: 400;
-    color: var(--ink);
-  }
-  .bar button:hover {
-    color: var(--ink);
-  }
-  .key {
-    font-size: 14px;
-  }
-  .key i {
-    width: 18px;
-    height: 18px;
-    background: radial-gradient(
-      circle,
-      var(--ink) 18%,
-      color-mix(in srgb, var(--ink) 35%, transparent) 30%,
-      transparent 70%
-    );
-  }
-  .view {
-    margin-left: auto;
-  }
-  .view button {
-    justify-content: center;
-  }
-  .view button[aria-pressed="true"] {
-    color: var(--ink);
-    box-shadow: inset 0 -2px var(--lesson);
-  }
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 32px;
-    padding: 4px 24px 10px;
-    color: var(--ink2);
-  }
-  .facts button {
-    min-height: 44px;
-  }
-  .facts button:hover {
-    color: var(--ink);
-  }
-  .facts b {
-    font-size: 20px;
-    font-weight: 500;
-    color: var(--ink);
-  }
-  .message {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: max-content;
-    max-width: min(440px, 90%);
-    padding: 10px 16px;
-    transform: translate(-50%, -50%);
-    text-align: center;
-    font-size: 17px;
-    background: var(--ground);
-  }
-  @media (max-width: 1180px) {
-    main {
-      grid-template-columns: minmax(0, 1fr) minmax(min-content, 340px);
-    }
-  }
-  @media (max-width: 900px) {
-    .page,
-    main,
-    .left {
-      height: auto;
-      display: block;
-    }
-    header {
-      flex-wrap: wrap;
-      gap: 0 16px;
-      padding: 4px 16px;
-    }
-    h1 {
-      font-size: 21px;
-    }
-    .state {
-      margin-left: auto;
-    }
-    .search {
-      width: 100%;
-    }
-    .stage {
-      height: max(400px, 58svh);
-    }
-    .bar,
-    .facts {
-      padding-inline: 16px;
-    }
-    .facts {
-      display: grid;
-      padding-block: 8px;
-    }
-  }
-  @media (max-width: 600px) {
-    /* the galaxy comes first; what the marks mean stands under it */
-    .left {
-      display: flex;
-      flex-direction: column;
-    }
-    .stage {
-      order: -1;
-    }
-  }
-</style>

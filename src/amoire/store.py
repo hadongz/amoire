@@ -144,6 +144,24 @@ def mend(held: bool) -> None:
         pass  # connect() tries once more, and then says what does help
 
 
+def not_lost() -> str:
+    return (
+        f"Nothing is lost: the copies in {settings.DATA} hold every record. Tell the user; `memory.py rebuild` builds "
+        "the graph again from them"
+    )
+
+
+def has_graph() -> bool:
+    """False for a new memory. Copies that hold records without a graph mean that it is gone, and that must not read
+    as an empty memory: the agent would believe that nothing was ever learned.
+    """
+    if settings.STORE.exists():
+        return True
+    if any(path.stat().st_size for path in settings.DATA.glob("*.jsonl")):
+        sys.exit(f"the graph {settings.STORE} is missing. {not_lost()}")
+    return False
+
+
 def connect(read: bool = True, store: str | None = None) -> relate.Connection:
     """Opens the graph, or store instead of it. Only change() opens for writing, and it holds the lock."""
     import relate
@@ -157,10 +175,7 @@ def connect(read: bool = True, store: str | None = None) -> relate.Connection:
             if "locked" not in str(error):
                 failed += 1
                 if store or failed > 2:
-                    sys.exit(
-                        f"Relate can't open {settings.STORE}: {error}\nNothing is lost: the copies in {settings.DATA} hold "
-                        "every record. Tell the user; `memory.py rebuild` builds the graph again from them"
-                    )
+                    sys.exit(f"Relate can't open {settings.STORE}: {error}\n{not_lost()}")
                 mend(held=not read)
                 continue
             if attempt == TRIES - 1:
@@ -286,14 +301,14 @@ def put(graph: relate.Connection, name: str, old: list[Record], recs: list[Recor
 
 
 def names() -> list[str]:
-    if not settings.STORE.exists():
+    if not has_graph():
         return []
     with closing(connect()) as graph:
         return [row["n"] for row in rows(graph, PROJECTS)]
 
 
 def load(name: str) -> list[Record]:
-    if not settings.STORE.exists():
+    if not has_graph():
         return []
     with closing(connect()) as graph:
         return get(graph, name)
@@ -301,7 +316,7 @@ def load(name: str) -> list[Record]:
 
 def load_all() -> dict[str, list[Record]]:
     """{name: records} of every project, in one opening."""
-    if not settings.STORE.exists():
+    if not has_graph():
         return {}
     with closing(connect()) as graph:
         return {row["n"]: get(graph, row["n"]) for row in rows(graph, PROJECTS)}
@@ -349,7 +364,7 @@ def foreign(graph: relate.Connection, name: str, old: list[Record]) -> list[tupl
 
 
 def differs(name: str, recs: list[Record]) -> list[str]:
-    if not settings.STORE.exists():
+    if not has_graph():
         return []
     with closing(connect()) as graph:
         return [f"{path} differs in {', '.join(odd[:MOST_ODD])}" for path, odd in foreign(graph, name, recs)]
@@ -381,6 +396,8 @@ def change(name: str, fn: Callable[[list[Record]], Any], adopt: bool = False) ->
     times it has.
     """
     check_schema()
+    if not adopt:
+        has_graph()  # opening for writing would make an empty one in place of the lost one
     settings.STORE.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(settings.STORE.parent, 0o700)
     with open(lock_path(), "w") as lock:

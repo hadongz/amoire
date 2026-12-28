@@ -1,4 +1,5 @@
 import { defineConfig } from "vite"
+import tailwindcss from "@tailwindcss/vite"
 import { svelte } from "@sveltejs/vite-plugin-svelte"
 
 // One file with everything in it: app.py serves it as it is, and the page's security policy stays "nothing from outside"
@@ -22,7 +23,7 @@ const oneFile = () => ({
 })
 
 export default defineConfig({
-  plugins: [svelte(), oneFile()],
+  plugins: [tailwindcss(), svelte(), oneFile()],
   build: {
     outDir: "../src/amoire/web",
     emptyOutDir: false,

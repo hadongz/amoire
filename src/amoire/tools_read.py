@@ -1,4 +1,30 @@
-"""The tools that look something up: recall and feedback."""
+"""The tools that look something up: recall and feedback.
+
+How recall ranks. Names in capitals are the limits below or in settings.py; places count from 1.
+
+    text(q, r) = sum over the words w of q and the fields f of r of   idf(w, f) * n / (n + 1.2 * (0.25 + 0.75 * len / avg))
+    idf(w, f)  = ln(1 + (N - d + 0.5) / (d + 0.5))
+
+  BM25, as the graph's full-text index computes it (checked against this formula). n: how often w stands in f, len: words in
+  f, avg: their average, N: records that have f, d: those with w in it. N, d and avg count the records of all projects.
+
+  Before a job (pick), q = about:
+    score(lesson)  = sum of 1 / (place(e) + 1) over the events e linked to it, among the LOOK best by text
+                   + OWN_MATCH / place(lesson), if it is one of the MAX_LESSONS best lessons by text
+    of two equal   the higher strength(v) of a verdict v it is linked to
+    strength(v)    = |mark - 5| / 5 * |mark - average of the EXPECT marks before it| / 10, from the fourth mark on
+    shown          the MAX_LESSONS best lessons, and once a session up to MAX_OTHERS more, unranked. Of the MAX_FULL +
+                   MAX_TITLES best events those that share a telling word with q: MAX_FULL whole, the others as titles
+    telling        a word that at most max(3, COMMON * records) of the project's records have
+    not in it      how often a lesson helped or misled, and what the user said of a choice
+
+  Before a costly step (choice), q = choosing + instead:
+    closest        the CHOICE_LOOK best verdicts by text that share a telling word with q, and that went right or wrong,
+                   had a miss, or whose choice the user judged
+    order          1. choices the user judged   2. up to MAX_WARNINGS where the work went wrong   3. where it went right
+    shown          the first MAX_CHOICE. If none of them is a warning, the closest warning takes the last place
+    warning        the user called the choice bad, or did not judge it and the work went wrong
+"""
 
 from __future__ import annotations
 
@@ -53,8 +79,8 @@ MAX_CASES = 2
 # Past choices shown before a costly step, and the letters of each field: with the text around them under 4,000, about
 # 1,000 tokens (a limit set beforehand, tests/test_server.py)
 MAX_CHOICE = 3
-CHOICE_CUT = {"what": 240, "chose": 240, "gist": 190, "said": 170}
-CHOICE_LOOK = 8  # guess: from this many of the closest, up to two that went wrong and then the best that went right
+CHOICE_CUT = {"what": 240, "chose": 240, "gist": 190, "said": 170, "why": 200}
+CHOICE_LOOK = 8  # guess: from this many of the closest, first the choices the user judged, then up to two whose work went wrong and the best that went right
 MAX_WARNINGS = 2
 LOOK = 8  # lessons are found through this many of the best matching events (tests/recall_check.py)
 OWN_MATCH = 0.15  # guess: the vote of a lesson that matches by its own words, against 1/2 for the best event
@@ -67,7 +93,8 @@ STEPS = "Reason before you act: the steps from the first reply of this session s
 CHOICE = """Before you go on, write to the user in two or three lines, so that they can stop you:
 1. Which case is most like this choice? If none is, say why.
 2. What is different this time? Name something they can check. A rule may bend for a reason, not for hope.
-3. So what do you choose? If a case like it went wrong and nothing is different, take the other way, or show them the smallest version they can judge before you do the rest."""
+3. So what do you choose? If the user called a choice like it bad and nothing is different, take the other way. A low mark alone does not make a choice bad.
+If it is costly to redo, first show them the smallest version that holds the riskiest part, not just the first. If you skip that, tell them."""
 ABOUT_LEFT = "\n\nabout was not looked up beside the choice: this session has the lessons already. For more, call recall with about alone."
 CHOSE = " When they have judged the work, give remember what you chose in the end, under chose{0}."
 IN_HOOK = "What we learned in {0}"
@@ -459,7 +486,7 @@ def full(name: str | None, args: dict[str, Any], quotes: Quotes, every: dict[str
 
 
 def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[Record], quotes: Quotes) -> str:
-    """Before a costly step: how the most similar earlier choices ended, by the user's own verdicts. A lesson read
+    """Before a costly step: the most similar earlier choices, what the user said of them, and how the work went. A lesson read
     at the start is not recognised when its moment comes: of 12 complaints nobody had foreseen, 7 were in a
     lesson the agent had been shown, and none in one that search had missed. So this comes at the choice, brings
     cases and not rules, and asks what is different, out loud, where the user can object. The other ways count in
@@ -472,7 +499,13 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
             f"{'instead' if choosing else 'choosing'} is empty: give both, what you are about to do and at least one other way you "
             "could take. Without another way it is no choice"
         )
-    past = {r["id"]: r for r in mine if r.get("type") == "verdict" and (worth.ended(r) or worth.missed(r))}
+    asked = choicelog.by_verdict(name)
+    rated = {i for i, choices in asked.items() if any(x["was"] for x in choices)}
+    past = {
+        r["id"]: r
+        for r in mine
+        if r.get("type") == "verdict" and (worth.ended(r) or worth.missed(r) or r["id"] in rated)
+    }
     hits = [hit for hit in lookup.search(name, f"{choosing} {instead}", past) if not hit["weak"]]
     closest = [past[hit["id"]] for hit in hits[:CHOICE_LOOK]]
     # work that went wrong, and then what was in between and had a miss
@@ -480,9 +513,20 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
         (r for r in closest if worth.missed(r) and worth.ended(r) != "right"), key=lambda r: not worth.ended(r)
     )
     right = [r for r in closest if worth.ended(r) == "right"]
-    # warnings first: by rank alone, two approvals stood above the one that mattered
+    # work that failed is not left out for work that was liked: by rank alone, two approvals stood above the one that mattered
     warnings = wrong[:MAX_WARNINGS]
-    best = (warnings + right[: MAX_CHOICE - len(warnings)] + wrong[MAX_WARNINGS:])[:MAX_CHOICE]
+    mixed = warnings + right[: MAX_CHOICE - len(warnings)] + wrong[MAX_WARNINGS:]
+    # what the user said of a choice comes first. The others stand by how close they are: failed work first read as a
+    # warning against the small tests that found the faults
+    judged = [r for r in closest if r["id"] in rated]
+    best = (judged + [r for r in mixed if r["id"] not in rated])[:MAX_CHOICE]
+    # with most choices judged, good ones took every place: in 7 of 14 past choices no warning was left (measured). Failed
+    # work after a choice the user called good is none
+    called_bad = {i for i, choices in asked.items() if any(x["was"] == "bad" for x in choices)}
+    warns = [r for r in closest if r["id"] in called_bad or r["id"] not in rated and worth.ended(r) == "wrong"]
+    if warns and not any(r in warns for r in best):
+        best[-1] = warns[0]
+    best.sort(key=lambda r: (r["id"] not in rated, closest.index(r)))
     if name == session["project"]:
         choicelog.noted(session, "choice", choosing=choosing, instead=instead, shown=[r["id"] for r in best])
         i = next((x["id"] for x in choicelog.read()[0][::-1] if x["session"] == session["log"]), "")
@@ -490,30 +534,48 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
         chose = CHOSE.format(f", and choice: {i}" if i else "")
     else:
         chose = CHOSE.format("")
+    if wrong := choicelog.unreadable():
+        chose += f"\n\nNote: {wrong}."
     if not best:
         return (
             "No verdict here on a similar choice. That means nothing is known, not that it is safe: if it is costly to redo, let the "
-            "user judge the smallest version of it first." + chose
+            "user judge the smallest version that holds the riskiest part first." + chose
         )
-    head = "How the closest earlier choices of this project ended. Words found them, so compare the kind of choice, not the object:"
-    return "\n".join([head, *(past_choice(r, quotes) for r in best)]) + "\n\n" + CHOICE + chose
+    head = (
+        "The closest earlier cases of this project, found by words: compare the kind of choice, not the object. A mark is for the "
+        "work; whether the choice was good or bad, only the user says:"
+    )
+    return "\n".join([head, *(past_choice(r, asked.get(r["id"], []), quotes) for r in best)]) + "\n\n" + CHOICE + chose
 
 
-def past_choice(r: Record, quotes: Quotes) -> str:
-    def cut(field: str) -> str:
-        text, most = " ".join(str(r[field]).split()), CHOICE_CUT[field]
+def past_choice(r: Record, asked: list[choicelog.Choice], quotes: Quotes) -> str:
+    """One case: what was done, what the user said of that choice, and apart from it how the work went."""
+
+    def cut(field: str, value: object) -> str:
+        text, most = " ".join(str(value).split()), CHOICE_CUT[field]
         return safe(text if len(text) <= most else text[:most].rsplit(" ", 1)[0] + " ...", quotes)
 
-    ended = worth.ended(r)
-    head = f"{title(r, quotes)}: {f'went {ended}' if ended else 'needed improvement'}"
+    lines = [title(r, quotes)]
+    if r.get("chose"):
+        took = {choicelog.TOOK[x["took"]] for x in asked if x["took"] in choicelog.TOOK}
+        lines.append(f"  done{f' ({took.pop()})' if len(took) == 1 else ''}: {cut('chose', r['chose'])}")
+    for x in asked:
+        if x["was"]:
+            why = f": {cut('why', x['why'])}" if x["why"] else ""
+            lines.append(f"  the choice {x['id']}: the user called it {x['was']}{why}")
+    if r.get("chose") and not any(x["was"] for x in asked):
+        lines.append("  the choice: not judged")
     if worth.mark(r) is not None:
-        head += f", {'' if r.get('score') is not None else 'about '}{worth.mark(r):g}/10"
-    lines = [head]
-    for field, label in (("chose", "chosen"), ("what", "what happened"), ("gist", "why it ended so")):
-        if r.get(field):
-            lines.append(f"  {label}: {cut(field)}")
+        lines.append(f"  the work: {'' if r.get('score') is not None else 'about '}{worth.mark(r):g}/10")
+    elif r.get("outcome") not in (None, "open"):
+        lines.append(f"  the work: {r['outcome']}")
+    # the user's reason says more about the choice than the story of the work, and the reply has to stay short
+    explained = any(x["why"] for x in asked)
+    for field, label in (("what", "what happened"), ("gist", "why it ended so")):
+        if r.get(field) and not (field == "what" and explained):
+            lines.append(f"  {label}: {cut(field, r[field])}")
     if r.get("said"):
-        lines.append(f"  the user said: {cut('said') if quotes is None else '[not shown in this app]'}")
+        lines.append(f"  the user said: {cut('said', r['said']) if quotes is None else '[not shown in this app]'}")
     if r.get("later"):
         lines.append("  corrected since by: " + safe(r["later"], quotes))
     return "\n".join(lines)
