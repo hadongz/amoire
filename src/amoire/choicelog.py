@@ -132,6 +132,8 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
                     "session": session,
                     "project": project,
                     "verdict": None,
+                    "verdicts": [],  # all of them: work is judged in rounds, and the first says most about the choice
+                    "guessed": False,  # whether the last one came from an older line that names no choice
                     **dict.fromkeys(("took", "was", "why", "by")),
                     **{field: entry.get(field) for field in ("at", "client", "choosing", "instead")},
                     "shown": entry.get("shown") or [],
@@ -142,6 +144,11 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             for choice in mine:
                 if choice["id"] in named if named else choice["session"] == session and not choice["verdict"]:
                     choice["verdict"] = entry.get("verdict")
+                    if named and choice["guessed"]:
+                        choice["verdicts"].clear()
+                    choice["guessed"] = not named
+                    if choice["verdict"] not in (None, CLOSED, *choice["verdicts"]):
+                        choice["verdicts"].append(choice["verdict"])
                     choice["took"] = entry.get("took") or choice["took"]
         elif what == "rated":
             for choice in mine:
@@ -258,9 +265,9 @@ def by_verdict(project: str | None) -> dict[str, list[Choice]]:
     """
     out: dict[str, list[Choice]] = {}
     for choice in read()[0]:
-        verdict = choice["by"] if choice["verdict"] in (None, CLOSED) else choice["verdict"]
-        if choice["project"] == project and verdict:
-            out.setdefault(verdict, []).append(choice)
+        for verdict in choice["verdicts"] or [choice["by"]]:
+            if choice["project"] == project and verdict:
+                out.setdefault(verdict, []).append(choice)
     return out
 
 

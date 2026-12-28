@@ -193,7 +193,11 @@ amoire has no model of its own. The agent does the thinking; amoire gives it the
 
 **Following.** Reading a lesson is not following it; papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, a yes/no question about the finished work. The agent is told to answer it before it shows you the work, and after your verdict it has to say what became of each lesson: it helped, misled, was not followed or did not fit. amoire can't tell whether a check was really done. A tool that had agents report their checks first was removed: they nearly always reported success, and invented jobs went as well without it.
 
-**Judging.** Your verdict outranks the agent's word: a lesson the work missed did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down.
+**Judging.** Your verdict outranks the agent's word: a lesson the work missed did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down. A score that is not in your words, or a help on work you found bad, is asked about before it is saved; "can't tell" is an answer too.
+
+A verdict is never rewritten. If it says something wrong of a lesson, a correction counts instead: `amoire mark e002 l001 did_not_fit --said "..."`. For a score you never gave: `amoire mark e002 score not_said --why "..."`. When a fault comes back after its lesson was saved, the agent is told how often and asked to propose a check that can fail.
+
+A phase of a larger work is written `film/animation`. Asking for `film` finds it, and as proof that a lesson works the film counts once, whatever its phases and rounds.
 
 **Tidying.** When a new record is close to an older one, the agent has to say whether the older one is replaced, corrected or still true. Until then the new record waits as a draft in that session, and the reply says it is not saved yet. A replaced record is no longer shown, but nothing is deleted and nothing fades because it is old. Your own words give way only to something you said. An idea needs two cases or your word, and only you approve or reject a rule.
 

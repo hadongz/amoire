@@ -137,7 +137,7 @@ def pick(recs: list[Record], options: argparse.Namespace) -> list[Record]:
             (not area or area in r["for"] or "all" in r["for"])
             and (not kind or r["kind"] == kind)
             and (not type_ or r.get("type") == type_)
-            and (not part or r.get("part") == part)
+            and (not part or records.is_in(r, part))
             and all(any(cue in text for text in places) for cue in cues)
         )
 

@@ -507,7 +507,7 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
         if r.get("type") == "verdict" and (worth.ended(r) or worth.missed(r) or r["id"] in rated)
     }
     hits = [hit for hit in lookup.search(name, f"{choosing} {instead}", past) if not hit["weak"]]
-    closest = [past[hit["id"]] for hit in hits[:CHOICE_LOOK]]
+    closest = one_a_choice([past[hit["id"]] for hit in hits[:CHOICE_LOOK]], asked)
     # work that went wrong, and then what was in between and had a miss
     wrong = sorted(
         (r for r in closest if worth.missed(r) and worth.ended(r) != "right"), key=lambda r: not worth.ended(r)
@@ -545,10 +545,34 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
         "The closest earlier cases of this project, found by words: compare the kind of choice, not the object. A mark is for the "
         "work; whether the choice was good or bad, only the user says:"
     )
-    return "\n".join([head, *(past_choice(r, asked.get(r["id"], []), quotes) for r in best)]) + "\n\n" + CHOICE + chose
+    return (
+        "\n".join([head, *(past_choice(r, asked.get(r["id"], []), quotes, past) for r in best)])
+        + "\n\n"
+        + CHOICE
+        + chose
+    )
 
 
-def past_choice(r: Record, asked: list[choicelog.Choice], quotes: Quotes) -> str:
+def one_a_choice(recs: list[Record], asked: dict[str, list[choicelog.Choice]]) -> list[Record]:
+    """The closest round of each choice: past_choice names the others, and three rounds of one would fill the reply."""
+    seen: set[str] = set()
+    out = []
+    for r in recs:
+        choices = {x["id"] for x in asked.get(r["id"], [])}
+        if not choices or not choices <= seen:
+            out.append(r)
+        seen |= choices
+    return out
+
+
+def graded(r: Record) -> str:
+    value = worth.mark(r)
+    if value is None:
+        return str(r.get("outcome"))
+    return f"{'' if r.get('score') is not None else 'about '}{value:g}/10"
+
+
+def past_choice(r: Record, asked: list[choicelog.Choice], quotes: Quotes, past: dict[str, Record]) -> str:
     """One case: what was done, what the user said of that choice, and apart from it how the work went."""
 
     def cut(field: str, value: object) -> str:
@@ -565,10 +589,12 @@ def past_choice(r: Record, asked: list[choicelog.Choice], quotes: Quotes) -> str
             lines.append(f"  the choice {x['id']}: the user called it {x['was']}{why}")
     if r.get("chose") and not any(x["was"] for x in asked):
         lines.append("  the choice: not judged")
-    if worth.mark(r) is not None:
-        lines.append(f"  the work: {'' if r.get('score') is not None else 'about '}{worth.mark(r):g}/10")
-    elif r.get("outcome") not in (None, "open"):
-        lines.append(f"  the work: {r['outcome']}")
+    if worth.mark(r) is not None or r.get("outcome") not in (None, "open"):
+        lines.append(f"  the work: {graded(r)}")
+    for x in asked:
+        rounds = [f"{i} {graded(past[i])}" for i in x["verdicts"] if i in past]
+        if len(rounds) > 1:
+            lines.append(f"  judged in rounds: {', '.join(rounds)}")
     # the user's reason says more about the choice than the story of the work, and the reply has to stay short
     explained = any(x["why"] for x in asked)
     for field, label in (("what", "what happened"), ("gist", "why it ended so")):

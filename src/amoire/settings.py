@@ -130,6 +130,14 @@ CONTRADICTS = (
     "The outcome {0} and a mark of {1:g} contradict each other. Send the wrong one again, or why: how both are true"
 )
 NO_TITLE = "title is missing: at most 8 words that name this"
+NEW_PART = (
+    'part "{0}" is new here. Known: {1}. Send part again: one of these, a phase of one as film/animation, or the same if it is '
+    "new work. Asked once a session"
+)
+CAME_BACK = (
+    "{0} came back, {1} time since it was saved ({2}). Reading it did not prevent the fault: if it can be measured, propose to the user a "
+    "check that can fail, not a better sentence"
+)
 SENT_TWICE = "{0} holds the same words of the user on the same part. Is this that verdict? Then it is saved already: send nothing. If it is another: still_true: {0}"
 WHICH = "Which of these choices did the user judge here? Give their ids under choice, or choice: none if it was none of them:"
 WHICH_ELSEWHERE = (
@@ -181,6 +189,7 @@ CLOSE = 0.15
 LINKED = 0.05
 # guess: more is a reading list, not a question
 MAX_CLOSE = 3
+MAX_PARTS = 12  # guess: names of known pieces of work in one question, the newest
 # guess: from this strength on, the agent is asked for the lesson behind a verdict. 16 of 73 past verdicts reached 0.15
 STRONG = 0.2
 # Letters up to which a correction is shown whole beside the record it corrects. Of 11 corrections 6 had 99 to 345

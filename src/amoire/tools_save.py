@@ -182,7 +182,7 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
     took, r["chose"] = led(r["chose"], choicelog.TOOK)
     judged_as, why = rating(args)
     alone = is_verdict and here and only_choice(args)
-    asking = open_points(name, args, r, marks["helped"], older["still_true"])
+    asking = open_points(session, name, args, r, marks["helped"], older["still_true"])
     chosen: list[str] = []
     with asked_too(asking):
         chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here and not alone else []
@@ -207,20 +207,23 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         taught.extend(add(recs, name, r, links, marks, older["replaces"]))
 
     warnings = saved(name, save)
+    if is_verdict:
+        warnings += came_back(name, r["id"])
+    unlogged: list[str] = []
     if here:
         close_session(session, r, chosen, took)
         if judged_as:
             choicelog.noted(session, "rated", choices=rated, was=judged_as, why=why, by=r["id"])
-        warnings += not_logged(name, r["id"], chosen, rated, judged_as)
+        unlogged = not_logged(name, r["id"], chosen, rated, judged_as)
     now = records.live(store.load(name))
     out = saved_line(r, name, older, taught, now)
     if is_verdict:
         out += judged(session, r, marks, taught, now)
-        out += about_choice(chosen, rated, "" if warnings else judged_as)
+        out += about_choice(chosen, rated, "" if unlogged else judged_as)
     if r["short"]:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
-    return "\n".join([out, *warnings, *([untaught] if untaught else [])])
+    return "\n".join([out, *warnings, *unlogged, *([untaught] if untaught else [])])
 
 
 @contextlib.contextmanager
@@ -232,7 +235,9 @@ def asked_too(asking: list[str]) -> Iterator[None]:
         asking.append(str(question).removeprefix("not saved: "))
 
 
-def open_points(name: str, args: dict[str, Any], r: Record, helped: list[str], still_true: list[str]) -> list[str]:
+def open_points(
+    session: Session, name: str, args: dict[str, Any], r: Record, helped: list[str], still_true: list[str]
+) -> list[str]:
     """What has to be asked about a record by itself. The marks are the agent's own report: credit needs something the user said."""
     out = []
     if not text(args, "title") and len(r["what"].split()) > 8:  # cut there, titles ended in the middle of a sentence
@@ -248,7 +253,16 @@ def open_points(name: str, args: dict[str, Any], r: Record, helped: list[str], s
             out.append(settings.CONTRADICTS.format(r["outcome"], value))
         elif helped and worth.ended(r) == "wrong":
             out.append(settings.HELPED_BAD.format(", ".join(helped)))
-    twin = next((x["id"] for x in store.load(name)[::-1] if is_twin(x, r) and x["id"] not in still_true), None)
+    recs = store.load(name)
+    known = list(dict.fromkeys(x["part"] for x in recs[::-1] if x.get("part") and x.get("type") == "verdict"))
+    if (
+        known
+        and worth.work(r) not in {worth.work({"part": part, "id": ""}) for part in known}
+        and "parts" not in session
+    ):
+        session["parts"] = True  # 27 names for the rounds of one film hid its verdicts from each other
+        out.append(settings.NEW_PART.format(r["part"], "; ".join(known[: settings.MAX_PARTS])))
+    twin = next((x["id"] for x in recs[::-1] if is_twin(x, r) and x["id"] not in still_true), None)
     if twin:
         out.append(settings.SENT_TWICE.format(twin))
     return out
@@ -342,6 +356,17 @@ def not_logged(name: str, i: str, chosen: list[str], rated: list[str], was: str)
     if not lost:
         return []
     return [f"NOT KEPT: {' and '.join(lost)}, for {settings.choices()} could not be written. Tell the user"]
+
+
+def came_back(name: str, i: str) -> list[str]:
+    """The lessons whose fault this verdict shows again: the memory had answered each time with the same reminder."""
+    out = []
+    for lesson, verdicts in worth.returns(store.load(name)).items():
+        if i in verdicts:
+            times = len(verdicts)
+            nth = f"{times}{'th' if times % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(times % 10, 'th')}"
+            out.append(settings.CAME_BACK.format(lesson, nth, ", ".join(verdicts)))
+    return out
 
 
 def about_choice(chosen: list[str], rated: list[str], was: str) -> str:

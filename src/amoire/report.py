@@ -198,7 +198,7 @@ def brief(recs: list[Record], options: argparse.Namespace) -> None:
         if r["kind"] == "fact" and not r.get("remarks") and not any(to.startswith("i") for to in linked(r, "about")):
             later = f" Corrected since by: {r['later']}" if r.get("later") else ""
             print(f"- {r['id']} {r['what']} ({r['source']}){later}")
-    said = [r for r in mine if part and r.get("type") in ("verdict", "test") and r.get("part") == part]
+    said = [r for r in mine if part and r.get("type") in ("verdict", "test") and records.is_in(r, part)]
     if said:
         print("\n## Said about this part")
     for r in said:
@@ -306,6 +306,8 @@ def lesson_stats(recs: list[Record], raw: list[Record]) -> None:
     by = {r["id"]: r for r in recs}
     ignored = "; ".join(f"{i} {by[i]['tag']} ({', '.join(why)})" for i, why in worth.ignored(raw).items() if i in by)
     print("  shown, not followed, and the work missed it: " + (ignored or "none"))
+    back = "; ".join(f"{i} {len(why)}x ({', '.join(why)})" for i, why in worth.returns(raw).items() if i in by)
+    print("  came back after the lesson was saved: " + (back or "none"))
 
 
 def check_stats(recs: list[Record]) -> None:

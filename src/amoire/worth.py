@@ -192,6 +192,25 @@ def skipped(recs: list[Record]) -> list[tuple[str, Record]]:
     return [(i, last[i]) for i in order]
 
 
+def returns(recs: list[Record]) -> dict[str, list[str]]:
+    """{lesson id: the verdicts, first to last, where its fault came back}: they are newer than the lesson, and the work missed
+    it. A lesson said better counts from when it was first said. How often says nothing about why.
+    """
+    now, place = merged(recs), {r["id"]: (r.get("date", ""), r.get("at", ""), n) for n, r in enumerate(recs)}
+    since: dict[str, tuple[str, str, int]] = {}
+    for r in recs:
+        if r["kind"] in settings.LESSONS:
+            i = now.get(r["id"], r["id"])
+            since[i] = min(since.get(i, place[r["id"]]), place[r["id"]])
+    again = wrong(recs) | {(r["id"], i) for r, i, became in placed(recs) if became == "not_followed" and missed(r)}
+    awake = {r["id"] for r in recs if not r.get("retired")}
+    out: dict[str, list[str]] = {}
+    for verdict, i in sorted(again, key=lambda pair: (place.get(pair[0], ("", "", 0)), pair[1])):
+        if verdict in awake and i in since and place[verdict] > since[i]:
+            out.setdefault(i, []).append(verdict)
+    return out
+
+
 def won(every: dict[str, list[Record]]) -> dict[str, tuple[int, int]]:
     """results() over all projects ({name: records}), by project:id: a lesson can prove itself anywhere."""
     out: dict[str, list[int]] = collections.defaultdict(lambda: [0, 0])

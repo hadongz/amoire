@@ -2713,8 +2713,8 @@ class Memory(unittest.TestCase):
         """One of nine scores was never given. It is asked, not refused, so the verdict is not lost."""
         asks()
         v = {"kind": "verdict", "part": "film", "title": "t", "what": "w", "gist": "g"}
-        for n, (said, score) in enumerate((("7/10, flat", 7), ("6,5 I guess", 6.5), ("a solid Eight", 8), ("7.0", 7))):
-            self.assertIn("saved", server.remember(self.cc("a"), {**v, "part": f"p{n}", "said": said, "score": score}))
+        for said, score in (("7/10, flat", 7), ("6,5 I guess", 6.5), ("a solid Eight", 8), ("7.0", 7)):
+            self.assertIn("saved", server.remember(self.cc("a"), {**v, "said": said, "score": score}))
         c = self.cc("a")
         reply = server.remember(c, {**v, "said": "good! I think we're done, all 17 of them", "score": 7})
         self.assertRegex(reply, "(?s)^NOT SAVED YET.*The score 7 is not in said")
@@ -2722,7 +2722,7 @@ class Memory(unittest.TestCase):
         self.assertIn("saved e005", server.remember(c, answer))
         r = store.load("a")[-1]
         self.assertEqual((r["felt"], "score" in r), (8, False))
-        server.remember(c, {**v, "part": "x", "said": "nice", "score": 9})
+        server.remember(c, {**v, "said": "nice", "score": 9})
         self.assertIn("saved e006", server.remember(c, {"kind": "verdict", "draft": "d2", "said": "nice, a 9"}))
         self.assertEqual(store.load("a")[-1]["score"], 9)
 
@@ -2805,7 +2805,9 @@ class Memory(unittest.TestCase):
             server.remember(c, {**v, "what": "said better"}), "e001 holds the same words .*still_true: e001"
         )
         self.assertIn("saved e002", server.remember(c, {"kind": "verdict", "draft": "d1", "still_true": ["e001"]}))
-        self.assertIn("saved e003", server.remember(self.cc("a"), {**v, "part": "trailer"}))  # one message, two works
+        self.assertIn(
+            "saved e003", server.remember(self.cc("a"), {**v, "part": "film/trailer"})
+        )  # one message, two things
         for n in (4, 5):  # short words are said again of the next round
             reply = server.remember(self.cc("a"), {**v, "said": "good", "what": f"round {n}", "felt": 8})
             self.assertIn(f"saved e00{n}", reply)
@@ -2829,6 +2831,105 @@ class Memory(unittest.TestCase):
         )
         told = self.cmd("film", "brief", "--for", "all")
         self.assertRegex(told, r"Missed: e002 too long\n +Met: e001 all well")
+
+    def test_a_fault_that_comes_back_is_counted(self):
+        """Text outside its box came back three times after its lesson, and each time the answer was the same reminder."""
+        lesson = {"kind": "lesson", "what": "Look at the text", "check": "Is it?", "only_here": "w"}
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "gist": "g",
+            "said": "s",
+            "outcome": "edited",
+            "felt": 3,
+            "felt_why": "w",
+        }
+        server.remember(self.cc("a"), {**v, "what": "w1", "case": "wrong"})
+        server.remember(self.cc("a"), {**lesson, "links": ["e001"]})  # learned from it: that is no return
+        self.assertEqual(worth.returns(store.load("a")), {})
+        reply = server.remember(self.cc("a"), {**v, "what": "w2", "not_followed": ["l001"]})
+        self.assertIn("l001 came back, 1st time since it was saved (e002)", reply)
+        liked = {**v, "felt": 8, "outcome": "liked", "what": "w3"}
+        self.assertNotIn("came back", server.remember(self.cc("a"), {**liked, "not_followed": ["l001"]}))
+        reply = server.remember(self.cc("a"), {**v, "what": "w4", "case": "wrong", "links": ["l001"]})
+        self.assertIn("2nd time since it was saved (e002, e004)", reply)
+        better = {**lesson, "what": "Look at the text full size", "replaces": ["l001"]}
+        server.remember(self.cc("a"), better)
+        reply = server.remember(self.cc("a"), {**v, "what": "w5", "not_followed": ["l002"]})
+        self.assertRegex(
+            reply, r"l002 came back, 3rd time since it was saved \(e002, e004, e005\).* a check that can fail"
+        )
+        self.assertIn("came back after the lesson was saved: l002 3x", self.cmd("a", "stats"))
+        self.cmd("a", "mark", "e005", "l002", "cant_tell", "--why", "no part was named")
+        self.assertEqual(worth.returns(store.load("a")), {"l002": ["e002", "e004"]})
+
+    def test_a_lesson_said_better_keeps_what_became_of_it(self):
+        lesson = {"kind": "lesson", "what": "Paint it", "check": "Is it?", "only_here": "w"}
+        server.remember(self.cc("a"), lesson)
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "g", "said": "s", "felt": 8, "felt_why": "w"}
+        server.remember(self.cc("a"), {**v, "helped": ["l001"]})
+        server.remember(self.cc("a"), {**lesson, "what": "Paint it twice", "replaces": ["l001"]})
+        recs = store.load("a")
+        self.assertEqual((worth.results(recs), worth.proven(recs)), ({"l002": (1, 0)}, {"l002": 1}))
+        self.assertIn("results so far: helped 1", server.recall(self.cc("a"), {"about": "paint"}))
+
+    def test_a_film_is_one_work_with_its_phases_and_rounds(self):
+        """27 names for the rounds of one film counted as 27 cases, and asking for the film found none of them."""
+        server.remember(self.cc("a"), {"kind": "lesson", "what": "Paint it", "check": "Is it?", "only_here": "w"})
+        v = {"kind": "verdict", "gist": "g", "said": "s", "felt": 8, "felt_why": "w", "helped": ["l001"]}
+        for part in ("film", "film/storyboard", "film/animation v2", "film v4/v5", "filmstrip"):
+            server.remember(self.cc("a"), {**v, "part": part, "what": f"about {part}"})
+        recs = store.load("a")
+        self.assertEqual((worth.cases(recs), worth.proven(recs)["l001"]), (2, 2))
+        found = re.findall(r"^e\d+", self.cmd("a", "tags", "--part", "film"), re.M)
+        self.assertEqual(found, ["e001", "e002", "e003"])
+        self.assertIn(
+            "e003", server.recall(self.cc("a"), {"full": True, "part": "film"}).split("Said about this part")[1]
+        )
+        self.assertIn("film/storyboard", self.cmd("a", "stats"))  # the phases stay visible
+
+    def test_a_new_name_for_a_work_is_asked_about_once(self):
+        asks()
+        v = {"kind": "verdict", "title": "t", "gist": "g", "said": "s", "felt": 8, "felt_why": "w"}
+        self.assertIn("saved", server.remember(self.cc("a"), {**v, "part": "film", "what": "a"}))  # nothing known yet
+        c = self.cc("a")
+        self.assertIn("saved", server.remember(c, {**v, "part": "film/sound", "what": "b"}))
+        self.assertIn("saved", server.remember(c, {**v, "part": "film v2", "what": "c"}))
+        reply = server.remember(c, {**v, "part": "the clip's end", "what": "d"})
+        self.assertRegex(reply, "(?s)^NOT SAVED YET.*is new here. Known: film v2; film/sound; film. Send part again")
+        self.assertIn("saved", server.remember(c, {"kind": "verdict", "draft": "d1", "part": "film/end"}))
+        self.assertEqual(store.load("a")[-1]["part"], "film/end")
+        self.assertIn("saved", server.remember(c, {**v, "part": "poster", "what": "e"}))  # once a session
+
+    def test_every_round_of_a_choice_is_kept(self):
+        """Only the last verdict stayed with a choice, so a bad first round was gone."""
+        settings.choices().unlink(missing_ok=True)
+        c = self.cc("a")
+        server.recall(c, {"choosing": "Render all scenes", "instead": "one scene"})
+        v = {
+            "kind": "verdict",
+            "part": "film",
+            "gist": "g",
+            "said": "s",
+            "felt_why": "w",
+            "chose": "planned: Rendered all scenes",
+        }
+        server.remember(c, {**v, "what": "Render of all scenes, first round", "felt": 3})
+        server.remember(
+            c,
+            {
+                **v,
+                "what": "Render of all scenes, second round",
+                "felt": 8,
+                "choice": ["c001"],
+                "choice_was": "bad: slow",
+            },
+        )
+        self.assertEqual(choicelog.read()[0][0]["verdicts"], ["e001", "e002"])
+        reply = server.recall(self.cc("a"), {"choosing": "Render all scenes again", "instead": "one scene"})
+        cases = reply.split("closest earlier cases")[1]
+        self.assertIn("judged in rounds: e001 about 3/10, e002 about 8/10", cases)
+        self.assertEqual(cases.count("the user called it bad"), 1)  # one choice, told once
 
     def test_guess_stays_sealed_in_questions(self):
         self.film(
@@ -2995,7 +3096,14 @@ class Memory(unittest.TestCase):
         V = {"kind": "verdict", "felt": 3, "felt_why": "w", "outcome": "rejected"}
         self.assertIn("no general ideas", call("feedback", said="far too crowded"))
         for w in ("beds", "paths"):
-            call("remember", **V, what=f"The {w} are crowded", said="far too crowded", part=w, gist=f"too many {w}")
+            call(
+                "remember",
+                **V,
+                what=f"The {w} are crowded",
+                said="far too crowded",
+                part=f"garden/{w}",
+                gist=f"too many {w}",
+            )
         self.assertIn(
             "two cases",
             call(
@@ -3041,7 +3149,7 @@ class Memory(unittest.TestCase):
             "gist": "too much in too little room",
             "what": "Reeds too dense",
             "said": "crowded again",
-            "part": "pond",
+            "part": "garden/pond",
             "links": ["i001"],
             "area": "design, code",
         }
