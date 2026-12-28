@@ -449,7 +449,8 @@ class Memory(unittest.TestCase):
         c = self.cc("a")
         server.recall(c, {"about": "x"})  # it has the lessons
         t = server.recall(c, q)
-        self.assertEqual((t.count("went wrong, about"), t.count("went right, about 9/10")), (2, 1))
+        self.assertEqual((len(re.findall("the work: about [23]/10", t)), t.count("the work: about 9/10")), (2, 1))
+        self.assertNotRegex(t, "went (wrong|right)")  # a mark is no judgement of the choice
         self.assertIn("why it ended so: everything built at once", t)
         self.assertIn("What is different this time?", t)
         self.assertNotIn("colour", t)
@@ -462,7 +463,7 @@ class Memory(unittest.TestCase):
         self.assertIn("[not shown in this app]", hidden)
         none = server.recall(self.cc("empty"), q)
         self.assertIn("not that it is safe", none)
-        self.assertNotIn("went", none)
+        self.assertNotIn("the work:", none)
 
     def test_a_mark_outranks_the_case(self):
         """A 7 with one fault was listed as work that went wrong, against the user's own number."""
@@ -500,7 +501,17 @@ class Memory(unittest.TestCase):
             t = server.recall(
                 c, {"choosing": "built at once", "instead": "wait"}
             )  # five records alike: every word is common
-        self.assertEqual(t.count(": went wrong"), 3)
+        self.assertEqual(t.count("the work: about 2/10"), 3)
+        self.assertLess(len(t), 4000)
+        page = {"project": "a", "client": "x"}
+        for n in range(1, 6):  # and with a long reason of the user's for every one of them
+            choicelog.noted(page, "choice", choosing="x", instead="y", shown=[])
+            newest = choicelog.read()[0][-1]["id"]
+            choicelog.noted(page, "judged", verdict=f"e00{n}", choices=[newest], took="instead")
+            choicelog.noted(page, "rated", choices=[newest], was="good", why=long, by=f"e00{n}")
+        with mock.patch.object(settings, "COMMON", 1):
+            t = server.recall(c, {"choosing": "built at once", "instead": "wait"})
+        self.assertEqual(t.count("the user called it good: built at once"), 3)
         self.assertLess(len(t), 4000)
 
     def test_the_verdict_keeps_the_choice(self):
@@ -524,12 +535,15 @@ class Memory(unittest.TestCase):
         self.assertNotIn("chose", store.load("a")[-1])  # other work: the question stays open
         with self.assertRaisesRegex(ValueError, "Give chose"):
             server.remember(c, v)
-        server.remember(c, {**v, "chose": "Rendered one marmalade scene instead of all"})
+        chose = "Rendered one marmalade scene instead of all"
+        t = server.remember(c, {**v, "chose": chose})
+        self.assertRegex(t, "(?s)^NOT SAVED YET.*which way did c001 go")  # one short question, the record is kept
+        server.remember(c, {"kind": "verdict", "draft": "d1", "chose": "instead: " + chose})
         self.assertEqual(store.load("a")[-1]["chose"], "Rendered one marmalade scene instead of all")
         self.assertNotIn("cues", store.load("a")[-1])
         server.remember(c, v)
         self.assertIn(
-            "chosen: Rendered one marmalade",
+            "done (the other way): Rendered one marmalade",
             server.recall(self.cc("a"), {"choosing": "marmalade", "instead": "none other"}),
         )  # found by the words of the choice
         with self.assertRaisesRegex(ValueError, "belongs to a verdict"):
@@ -562,8 +576,9 @@ class Memory(unittest.TestCase):
         }
         server.remember(a, {**v, "chose": "none"})
         self.assertNotIn("verdict", app.choices()[0][0])
-        server.remember(a, {**v, "chose": "One scene"})
-        self.assertEqual(app.choices()[0][0]["verdict"], "a:e003")
+        server.remember(a, {**v, "chose": "instead: One scene"})
+        c = app.choices()[0][0]
+        self.assertEqual((c["verdict"], c["took"], c["was"]), ("a:e003", "the other way", None))
         n = {x["key"]: x for x in app.graph()[0]}
         self.assertEqual(
             (n["a:e003"]["chose"], n["a:e003"]["went"], n["a:e001"]["went"]), ("One scene", "right", "wrong")
@@ -1052,7 +1067,7 @@ class Memory(unittest.TestCase):
         self.assertIn("c001 ", server.recall(self.cc("a"), {"full": True}))
         self.assertNotIn("c001 ", server.recall(self.cc("b"), {"about": "film"}))  # another project
         fresh = self.cc("a")
-        t = server.remember(fresh, {**v, "chose": "One scene, then all"})
+        t = server.remember(fresh, {**v, "chose": "mix: One scene, then all"})
         self.assertRegex(t, "(?s)^NOT SAVED YET.*Which of these choices.*c001 .*Render all scenes")
         self.assertEqual(store.load("a"), [])
         self.assertIn("saved e001", server.remember(fresh, {"kind": "verdict", "draft": "d1", "choice": ["c001"]}))
@@ -1063,7 +1078,7 @@ class Memory(unittest.TestCase):
         c = self.cc("a")  # the next choice is asked about before the verdict on the last one is saved
         server.recall(c, {"choosing": "Paint the wall", "instead": "paper it"})
         server.recall(c, {"choosing": "Tile the floor", "instead": "carpet"})
-        self.assertIn("NOT SAVED YET", server.remember(c, {**v, "chose": "Painted it"}))
+        self.assertIn("NOT SAVED YET", server.remember(c, {**v, "chose": "planned: Painted it"}))
         self.assertIn("saved e002", server.remember(c, {"kind": "verdict", "draft": "d1", "choice": "c002"}))
         self.assertIsNone(ended()["a:c003"])
         with self.assertRaisesRegex(ValueError, "Give chose"):
@@ -1072,7 +1087,7 @@ class Memory(unittest.TestCase):
         server.remember(c, {**v, "chose": why})
         self.assertNotIn("chose", store.load("a")[-1])
         self.assertIsNone(ended()["a:c003"])
-        server.remember(c, {**v, "chose": "Tiled it"})
+        server.remember(c, {**v, "chose": "Planned: Tiled it"})
         self.assertEqual(ended()["a:c003"], "a:e004")
         server.remember(c, v)  # nothing open any more
         with self.assertRaisesRegex(ValueError, "no choice c009"):
@@ -1209,6 +1224,112 @@ class Memory(unittest.TestCase):
         self.assertEqual(code({**ours, "Host": "evil.example"}), 403)
         self.assertEqual(code(ours), 400)  # ours, but nothing to link
         self.assertEqual(code(ours, "not json"), 400)
+
+    def test_a_choice_is_judged_apart_from_the_work(self):
+        """The user praised how the work was split up, and turned the work down. It was listed as a choice that went wrong,
+        and a small test that found the faults as a warning against small tests."""
+        settings.choices().unlink(missing_ok=True)
+        v = {"kind": "verdict", "part": "film", "gist": "g", "outcome": "edited", "felt_why": "w"}
+        ask = {"choosing": "Build every scene at once", "instead": "build one scene as a test"}
+
+        def closest():
+            c = self.cc("a")
+            server.recall(c, {"about": "x"})
+            return server.recall(c, ask)
+
+        server.remember(self.cc("a"), {**v, "what": "A test of one scene", "said": "stiff", "felt": 2})  # e001
+        c = self.cc("a")
+        server.recall(c, ask)
+        done = {**v, "chose": "planned: Built every scene, no test, in clips to check one by one"}
+        t = server.remember(c, {**done, "what": "Every scene", "said": "many faults", "felt": 4})  # e002
+        self.assertIn("c001: the choice itself is not judged", t)
+        t = closest()
+        self.assertIn("done (as planned): Built every scene", t)
+        self.assertIn("the choice: not judged\n  the work: about 4/10", t)
+        self.assertNotRegex(t, "went (wrong|right)")
+        self.assertIn("riskiest part", t)
+
+        # the user judges the choice later, and nothing else: the verdict on the work stays as it was
+        why = "skipping the test and not saying so. Splitting it into clips was good"
+        only = {**v, "what": "The user judged the choice", "said": "skipping it was bad, the clips were good"}
+        del only["outcome"]
+        judged = {**only, "choice": ["c001"], "choice_was": f"bad: {why}"}
+        for wrong, reply in (
+            ({**judged, "choice_was": "bad"}, "then what exactly"),
+            ({**judged, "choice": ["c009"]}, "no choice c009"),
+            ({**judged, "choice": []}, "about one choice"),
+            ({**judged, "outcome": "rejected"}, "outcome is about the work"),
+            ({"kind": "fact", "what": "x", "choice_was": "bad: y"}, "belong to a verdict"),
+        ):
+            with self.assertRaisesRegex(ValueError, reply):
+                server.remember(self.cc("a"), wrong)
+        self.assertIn("c001: the user called it a bad choice", server.remember(self.cc("a"), judged))  # e003
+        card = app.choices()[0][-1]
+        self.assertEqual((card["was"], card["why"], card["verdict"]), ("bad", why, "a:e002"))
+        self.assertIsNone(worth.ended(store.load("a")[-1]))  # words about a choice are no work that went wrong
+        t = closest()
+        self.assertIn(f"the choice c001: the user called it bad: {why}\n  the work: about 4/10", t)
+        self.assertLess(t.index("e002 "), t.index("e001 "))  # what the user said of a choice comes first
+        self.assertNotIn("e003 ", t)  # one case, not two
+        words = server.recall(self.oc("a"), ask)
+        self.assertNotIn("skipping it was bad", words)
+
+        # both halves at once, the other way round: a bad result of a good choice, and good work from a bad one
+        for was, felt in (("good", 2), ("bad", 9)):
+            c = self.cc("b")
+            server.recall(c, ask)
+            i = c["choices"][-1]
+            both = {**done, "what": "w", "said": "s", "felt": felt, "choice_was": f"{was}: why"}
+            self.assertIn("the user called it a", server.remember(c, both))
+            t = server.recall(self.cc("b"), ask)
+            self.assertRegex(t, f"{i}: the user called it {was}: why\n  the work: about {felt}/10")
+
+    def test_the_page_knows_which_lessons_were_not_followed(self):
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "it dragged", "said": "s", "felt_why": "w"}
+        server.remember(self.cc("a"), {**v, "felt": 3, "outcome": "rejected"})
+        lesson = {"kind": "lesson", "what": "Cut it", "check": "Short?", "only_here": "w", "links": ["e001"]}
+        server.remember(self.cc("a"), lesson)
+        server.remember(self.cc("a"), {**v, "felt": 9, "outcome": "liked", "not_followed": ["l001"]})  # no miss
+        nodes = {n["key"]: n for n in app.graph()[0]}
+        self.assertNotIn("ignored", nodes["a:l001"])
+        server.remember(self.cc("a"), {**v, "felt": 2, "outcome": "rejected", "not_followed": ["l001"]})
+        nodes = {n["key"]: n for n in app.graph()[0]}
+        self.assertEqual((nodes["a:l001"]["ignored"], nodes["a:e001"]["gist"]), (["a:e003"], "it dragged"))
+
+    def test_words_about_a_choice_alone_leave_the_work_open(self):
+        """The user may praise a choice before seeing the work. That is no verdict on the work, which is still to come."""
+        settings.choices().unlink(missing_ok=True)
+        c = self.cc("a")
+        server.recall(c, {"choosing": "Paint the wall", "instead": "paper it"})
+        v = {
+            "kind": "verdict",
+            "part": "wall",
+            "what": "Paint for the wall, before any of it was done",
+            "gist": "g",
+            "said": "good call",
+            "felt_why": "no work yet",
+        }
+        self.assertIn("saved e001", server.remember(c, {**v, "choice": "c001", "choice_was": "good: paint dries fast"}))
+        (card,) = app.choices()[0]
+        self.assertEqual((card["was"], card.get("verdict")), ("good", None))
+        self.assertEqual([x["id"] for x in choicelog.still_open("a")], ["c001"])
+        self.assertIn(
+            "the user called it good", server.recall(self.cc("a"), {"choosing": "Paint the wall", "instead": "tiles"})
+        )
+        with self.assertRaisesRegex(ValueError, "Give chose"):
+            server.remember(c, {**v, "felt": 8})  # now it is about the work
+
+    def test_the_page_judges_a_choice_and_takes_it_back(self):
+        settings.choices().unlink(missing_ok=True)
+        server.recall(self.cc("a"), {"choosing": "Paint the wall", "instead": "paper it"})
+        before, sessions = store.load("a"), len(app.choices()[1])
+        for was in ("good", "bad", ""):
+            choicelog.rate("a", "c001", was)
+            self.assertEqual(app.choices()[0][0]["was"], was or None)
+        for project, i, was in (("a", "c009", "good"), ("b", "c001", "good"), ("a", "c001", "fine")):
+            with self.assertRaises(ValueError):
+                choicelog.rate(project, i, was)
+        self.assertEqual((store.load("a"), len(app.choices()[1])), (before, sessions))
 
     def test_choices_from_before_they_had_ids(self):
         """An older line names no choice and closes what its session had open; a later line puts it right."""

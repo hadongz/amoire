@@ -1,5 +1,10 @@
 <script>
-  let { found = $bindable(), project, by, past, item } = $props()
+  import { onMount } from "svelte"
+  import Item from "./Item.svelte"
+  let { found = $bindable(), project, by, onpick } = $props()
+  onMount(scan)
+  const BUTTON = "min-h-11 border border-line px-4 hover:bg-raise disabled:opacity-50"
+  const HINT = "pt-3.5 text-sm text-ink2"
   let busy = $state(false)
   let trouble = $state("")
   let sure = $state(false) // "Close all" asks once more
@@ -55,110 +60,71 @@
   }
 </script>
 
-<p class="hint">Looks for choices that no verdict judged, and for records with something wrong.</p>
-<button class="run" disabled={busy} onclick={scan}>{found ? "Scan again" : "Scan now"}</button>
-{#if trouble}<p class="hint" role="alert">That did not work: {trouble}</p>{/if}
-{#if found}
-  <h2>Open choices ({choices.length})</h2>
-  <p class="hint">
-    Link the verdict that judged a choice, the next in time first. If none did, close it: it leaves this list and the
-    agents' open list, and stays in Choices.
-  </p>
-  {#if choices.length > 1}<button
-      class="run"
-      disabled={busy}
-      onclick={() => (sure ? closeAll() : (sure = true))}
-      onblur={() => (sure = false)}
-      >{sure ? `Yes, close all ${choices.length}. There is no undo` : `Close all ${choices.length}`}</button
-    >{/if}
-  {#each choices as c (c.project + c.id)}
-    <div class="choice">
-      <small>{c.project}, {c.id}</small>
-      <p>{c.choosing}</p>
-      <ul>
-        {#each records(c.verdicts) as n (n.key)}<li>
-            <div class="offer">{@render past(n)}</div>
-            <button class="link" disabled={busy} onclick={() => link(c, n.key.slice(n.key.indexOf(":") + 1))} aria-label="Link {c.id} to {n.title}">
-              Link
-            </button>
-          </li>{:else}<li><small>No later verdict yet.</small></li>{/each}
-      </ul>
-      <button class="link" disabled={busy} onclick={() => link(c, "none")} aria-label="Close {c.id} without a verdict"
-        >Close without a verdict</button
-      >
-    </div>
-  {/each}
-  <h2>Records to look at ({groups.reduce((sum, [, faults]) => sum + faults.length, 0)})</h2>
-  {#each groups as [[name, todo], faults] (name)}
-    <details>
-      <summary>{name} <b>{faults.length}</b></summary>
-      <p class="hint">{todo}</p>
-      {#each faults as f (f.id + f.note)}
-        <div class="fault">
-          {#if f.note}<small>{f.project}: {f.note}</small>{/if}
-          {#each records(f.keys) as n (n.key)}{@render item(n)}{/each}
-          {#if f.kind !== "broken"}<button class="link" disabled={busy} onclick={() => keep(f)}>Keep as is</button>{/if}
+<button class={[BUTTON, "mt-3"]} disabled={busy} onclick={scan}>{busy ? "Scanning" : "Scan again"}</button>
+{#if trouble}<p class={HINT} role="alert">That did not work: {trouble}</p>{/if}
+{#if found}<div class="grid grid-cols-2 gap-x-14 @max-md:grid-cols-1">
+    <section>
+      <h2 class="mt-7 text-lg font-medium">Open choices ({choices.length})</h2>
+      <p class={HINT}>
+        Link the verdict that judged a choice, the next in time first. If none did, close it: it leaves this list and
+        the agents' open list, and stays in Choices.
+      </p>
+      {#if choices.length > 1}<button
+          class={[BUTTON, "mt-3"]}
+          disabled={busy}
+          onclick={() => (sure ? closeAll() : (sure = true))}
+          onblur={() => (sure = false)}
+        >
+          {sure ? `Yes, close all ${choices.length}. There is no undo` : `Close all ${choices.length}`}
+        </button>{/if}
+      {#each choices as c (c.project + c.id)}
+        <div class="mt-5 border-t border-line pt-4">
+          <small class="text-xs text-ink2">{c.project}, {c.id}</small>
+          <p>{c.choosing}</p>
+          <ul>
+            {#each records(c.verdicts) as n (n.key)}<li class="flex items-center gap-4">
+                <div class="flex-1 pl-3"><Item node={n} {onpick} /></div>
+                <button
+                  class={BUTTON}
+                  disabled={busy}
+                  onclick={() => link(c, n.key.slice(n.key.indexOf(":") + 1))}
+                  aria-label="Link {c.id} to {n.title}"
+                >
+                  Link
+                </button>
+              </li>{:else}<li class="flex items-center gap-4">
+                <small class="text-xs text-ink2">No later verdict yet.</small>
+              </li>{/each}
+          </ul>
+          <button
+            class={BUTTON}
+            disabled={busy}
+            onclick={() => link(c, "none")}
+            aria-label="Close {c.id} without a verdict"
+          >
+            Close without a verdict
+          </button>
         </div>
-      {/each}
-    </details>
-  {:else}<p class="hint">Nothing found.</p>{/each}
-{/if}
-
-<style>
-  .hint {
-    padding-top: 14px;
-    color: var(--ink2);
-    font-size: 14px;
-  }
-  .run,
-  .link {
-    min-height: 44px;
-    border: 1px solid var(--line);
-    padding: 0 16px;
-  }
-  .run {
-    margin-top: 12px;
-  }
-  .run:hover,
-  .link:hover {
-    background: var(--raise);
-  }
-  button:disabled {
-    opacity: 0.5;
-  }
-  h2 {
-    margin-top: 28px;
-    font-size: 17px;
-    font-weight: 500;
-  }
-  .choice {
-    margin-top: 20px;
-    padding-top: 16px;
-    border-top: 1px solid var(--line);
-  }
-  small {
-    color: var(--ink2);
-    font-size: 13px;
-  }
-  li {
-    display: flex;
-    gap: 16px;
-    align-items: center;
-  }
-  .offer {
-    flex: 1;
-    min-width: 0;
-    padding-left: 12px;
-  }
-  summary {
-    min-height: 44px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-  }
-  .fault {
-    padding: 8px 0;
-    border-top: 1px solid var(--line);
-  }
-</style>
+      {:else}<p class={HINT}>None: every choice was judged or closed.</p>{/each}
+    </section>
+    <section>
+      <h2 class="mt-7 text-lg font-medium">
+        Records to look at ({groups.reduce((sum, [, faults]) => sum + faults.length, 0)})
+      </h2>
+      {#each groups as [[name, todo], faults] (name)}
+        <details open>
+          <summary class="flex min-h-11 cursor-pointer items-center gap-2">{name} <b>{faults.length}</b></summary>
+          <p class={HINT}>{todo}</p>
+          {#each faults as f (f.id + f.note)}
+            <div class="border-t border-line py-2">
+              {#if f.note}<small class="text-xs text-ink2">{f.project}: {f.note}</small>{/if}
+              {#each records(f.keys) as n (n.key)}<Item node={n} {onpick} />{/each}
+              {#if f.kind !== "broken"}<button class={BUTTON} disabled={busy} onclick={() => keep(f)}>
+                  Keep as is
+                </button>{/if}
+            </div>
+          {/each}
+        </details>
+      {:else}<p class={HINT}>Nothing found.</p>{/each}
+    </section>
+  </div>{/if}

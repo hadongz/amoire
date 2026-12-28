@@ -19,7 +19,7 @@ from pathlib import Path
 
 HOME = Path(tempfile.gettempdir()) / f"amoire-demo-{os.getuid()}"
 os.environ["AMOIRE_DATA"] = str(HOME)  # before the imports: they look for the memory there
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "amoire"))
 import settings
 
 settings.own_python()
@@ -209,7 +209,10 @@ def asked(rnd):
             def judge(rs):
                 r = make(rnd, rs, rnd.choice(PLACES[name]), at[:10], "e")
                 rs.append({**r, "chose": end})
-                lines.append({"at": at, "session": f"demo{n}", "project": name, "what": "judged", "verdict": r["id"]})
+                line("judged", verdict=r["id"], took=rnd.choice(("planned", "instead", "mix")))
+                if n % 2:  # every other one the user judged itself, apart from the work
+                    i = f"c{sum(x['project'] == name and x['what'] == 'choice' for x in lines):03d}"
+                    line("rated", choices=[i], was=rnd.choice(("good", "bad")), why="the smaller step showed enough")
 
             store.change(name, judge)
     settings.choices().write_text("".join(json.dumps(x) + "\n" for x in lines))

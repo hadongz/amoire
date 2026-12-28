@@ -28,10 +28,15 @@
   }
 </script>
 
-<div class="trend">
-  <div class="head">
-    {#if v}<span class="now"><b>{v.mark}</b> {v.given ? "your score" : "read from your reply"}: {v.node.title}</span>
-    {:else}<h3>{verdicts.length ? `Your last ${verdicts.length} verdicts` : "No scores yet"}</h3>
+<div class="flex flex-col gap-2.5">
+  <div class="flex justify-between gap-3.5 text-sm whitespace-nowrap text-ink2">
+    {#if v}<span class="truncate">
+        <b class="text-ink">{v.mark}</b>
+        {v.given ? "your score" : "read from your reply"}: {v.node.title}
+      </span>
+    {:else}<h3 class="text-sm font-medium text-ink">
+        {verdicts.length ? `Your last ${verdicts.length} verdicts` : "No scores yet"}
+      </h3>
       {#if average != null}<span>last five: {average.toFixed(1)}</span>{/if}{/if}
   </div>
   <div bind:clientWidth={W}>
@@ -39,6 +44,7 @@
       {#if W}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions, a11y_no_interactive_element_to_noninteractive_role -->
         <svg
+          class="w-full cursor-pointer touch-pan-y"
           viewBox="0 0 {W} {H}"
           height={H}
           role="application"
@@ -50,95 +56,41 @@
           onkeydown={key}
           onblur={() => (at = null)}
         >
-          <text x="0" y="11">10</text><text x="0" y={MIDDLE + 4}>5</text><text x="0" y={H - 2}>0</text>
-          <line x1={L} x2={W} y1={MIDDLE} y2={MIDDLE} />
+          <text class="fill-ink2 text-xs tabular-nums" x="0" y="11">10</text><text
+            class="fill-ink2 text-xs tabular-nums"
+            x="0"
+            y={MIDDLE + 4}
+          >
+            5
+          </text><text class="fill-ink2 text-xs tabular-nums" x="0" y={H - 2}>0</text>
+          <line class="stroke-field" x1={L} x2={W} y1={MIDDLE} y2={MIDDLE} />
           {#each verdicts as d, i (d.node.key)}<rect
               x={x(i) - wide / 2}
               width={wide}
               {...bar(d)}
-              style="--tone:var(--{tone(d.node)})"
-              class={{ read: !d.given, dim: at != null && i !== at, sel: d.node.key === sel }}
+              style="--tone:var(--color-{tone(d.node)})"
+              class={[
+                "stroke-(color:--tone)",
+                d.given ? "fill-(--tone)" : "fill-ground",
+                d.node.key === sel ? "stroke-3" : ["stroke-[1.5]", at != null && i !== at && "opacity-35"],
+              ]}
             />{/each}
         </svg>
       {/if}
-      <p>
-        Up is above 5. Solid: you gave the number, outlined: read from your reply. Red went wrong, white went right,
-        grey was in between.
+      <p class="mt-1.25 text-xs text-ink2">
+        Up is above 5. Solid: you gave the number, outlined: read from your reply. Red went wrong.
       </p>
-    {:else}<p>Scores appear here once you judge some work.</p>{/if}
+    {:else}<p class="mt-1.25 text-xs text-ink2">Scores appear here once you judge some work.</p>{/if}
   </div>
 </div>
-<div class="sr">
+<div class="sr-only">
   <table>
-    <caption>Verdicts, oldest first</caption><tbody
-      >{#each verdicts as d (d.node.key)}<tr
-          ><td>{d.node.date}</td><td>{d.node.title}</td><td>{d.mark}</td><td
-            >{d.given ? "your score" : "read by the agent"}</td
-          ></tr
-        >{/each}</tbody
-    >
+    <caption>Verdicts, oldest first</caption><tbody>
+      {#each verdicts as d (d.node.key)}<tr>
+          <td>{d.node.date}</td><td>{d.node.title}</td><td>{d.mark}</td><td>
+            {d.given ? "your score" : "read by the agent"}
+          </td>
+        </tr>{/each}
+    </tbody>
   </table>
 </div>
-
-<style>
-  .trend {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding-top: 16px;
-  }
-  .head {
-    display: flex;
-    justify-content: space-between;
-    gap: 14px;
-    font-size: 14px;
-    color: var(--ink2);
-    white-space: nowrap;
-  }
-  h3 {
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--ink);
-  }
-  .now {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .now b {
-    color: var(--ink);
-  }
-  svg {
-    display: block;
-    width: 100%;
-    cursor: pointer;
-    touch-action: pan-y;
-  }
-  line {
-    stroke: var(--field);
-  }
-  text {
-    fill: var(--ink2);
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-  }
-  rect {
-    fill: var(--tone);
-    stroke: var(--tone);
-    stroke-width: 1.5;
-  }
-  .read {
-    fill: var(--ground);
-  }
-  .dim {
-    opacity: 0.35;
-  }
-  .sel {
-    opacity: 1;
-    stroke-width: 3;
-  }
-  p {
-    margin-top: 5px;
-    color: var(--ink2);
-    font-size: 13px;
-  }
-</style>

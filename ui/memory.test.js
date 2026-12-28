@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { ago, choices, metrics, ranking, trend } from "./src/memory.js"
+import { ago, choices, marked, metrics, perDay, pieces, results, ranking, trend } from "./src/memory.js"
 
 const now = new Date(2026, 0, 20, 12),
   rec = (key, group, date, more) => ({ key, group, kind: group, date, title: key, ...more })
@@ -55,13 +55,13 @@ test("choices", () => {
     ],
     hooks: { a: 3, b: 2 },
     choices: [
-      { ...c, key: "1", choosing: "Build all", verdict: "a:e2" },
+      { ...c, key: "1", choosing: "Build all", verdict: "a:e2", was: "bad", why: "no test first" },
       { ...c, key: "2", choosing: "Cut it", verdict: "a:e2" },
       { ...c, key: "3", project: "b", choosing: "Go", shown: [] },
     ],
   }
   const x = choices(g, "a", by)
-  assert.deepEqual([x.sessions, x.recalled, x.asked, x.hooks, x.right, x.wrong, x.list.length], [2, 1, 1, 3, 1, 0, 2]) // one verdict that closes two choices counts once
+  assert.deepEqual([x.sessions, x.recalled, x.asked, x.hooks, x.good, x.bad, x.list.length], [2, 1, 1, 3, 0, 1, 2]) // the work went right, yet only what the user called good counts
   assert.equal(choices(g, "", by).hooks, 5)
   assert.deepEqual(
     x.list[0].cases.map((n) => n.key),
@@ -73,7 +73,72 @@ test("choices", () => {
     choices(g, "", by, ["cut"]).list.map((c) => c.key),
     ["2"],
   )
+  assert.deepEqual(
+    choices(g, "", by, ["test"]).list.map((c) => c.key),
+    ["1"],
+  ) // found by the user's reason too
   assert.equal(choices({ nodes: [] }).sessions, 0)
+})
+test("marked", () => {
+  assert.deepEqual([{ score: 0, felt: 9 }, { felt: 4 }, {}].map(marked), ["0 of 10", "~4 of 10", "no mark"])
+})
+test("where a choice stands", () => {
+  const c = { project: "a", shown: [], choosing: "x", instead: "y" }
+  const g = {
+    choices: [
+      { ...c, key: "1", verdict: "a:e1" },
+      { ...c, key: "2", verdict: "a:e1", was: "good", took: "as planned" },
+      { ...c, key: "3", closed: true, took: "the other way" },
+      { ...c, key: "4" },
+      { ...c, key: "5", was: "bad" }, // judged before the work was
+    ],
+  }
+  const x = choices(g)
+  assert.deepEqual(
+    x.all.map((c) => c.state),
+    ["judge", "good", "closed", "open", "bad"],
+  )
+  assert.deepEqual([x.told, x.planned, x.good, x.bad], [2, 1, 1, 1])
+  assert.deepEqual(
+    [choices(g, "", new Map(), ["nothing"]).all.length, choices(g, "", new Map(), ["nothing"]).list.length],
+    [5, 0],
+  ) // a search narrows the list, not the numbers
+})
+test("results", () => {
+  assert.deepEqual(results({ helped: 2, misled: 0, ignored: ["a:e1"] }), ["ignored", "helped"])
+  assert.deepEqual(results({ ignored: [] }), ["none"])
+})
+test("pieces", () => {
+  const v = (n, part, project = "a") => ({
+    key: `${project}:e${n}`,
+    kind: "verdict",
+    date: `2026-01-0${n}`,
+    title: "t",
+    part,
+    project,
+  })
+  const found = pieces([
+    v(3, "poster v4/v5"),
+    v(1, "poster"),
+    v(2, "poster v2"),
+    v(4, "level 2"),
+    v(5),
+    v(6, "poster", "b"),
+    rec("a:l1", "lesson", "2026-01-09"),
+  ])
+  assert.deepEqual(
+    found.map((p) => [p.title, p.project, p.rounds.map((n) => n.key)]),
+    [
+      ["poster", "b", ["b:e6"]],
+      ["t", "a", ["a:e5"]],
+      ["level 2", "a", ["a:e4"]], // a number that is part of the name stays
+      ["poster", "a", ["a:e1", "a:e2", "a:e3"]],
+    ],
+  )
+})
+test("perDay", () => {
+  const days = perDay(nodes, now, 7)
+  assert.deepEqual([days.length, days[0], days.at(-1)], [7, { day: "2026-01-14", n: 1 }, { day: "2026-01-20", n: 2 }])
 })
 test("trend", () => {
   const t = trend(nodes)

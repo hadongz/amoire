@@ -13,7 +13,7 @@ A memory for AI agents that stays on your computer. It keeps what you said about
 Agents forget what you told them last week, and a note they can read is easily ignored. So amoire does more than store notes:
 
 - Before a job, the agent gets the few lessons that fit, with what happened when they were learned.
-- Before a step that would be costly to redo, it sees how your verdicts on similar choices ended, and has to tell you what is different this time.
+- Before a step that would be costly to redo, it sees similar earlier choices, whether you called them good or bad, and how the work went, and has to tell you what is different this time.
 - Before it shows you work, it has to name the place in the work where each lesson was followed.
 - After your verdict, it has to say which lessons helped, which misled and which it ignored. The next agent sees that beside the lesson.
 
@@ -130,9 +130,9 @@ Just work. The agent is told when to call the three tools:
 
 | Tool | When | What happens |
 |---|---|---|
-| `recall` | before a job you will judge | it gets the lessons, past verdicts and facts that fit, and a few steps to think through. Asked about a costly step, it gets up to three of your verdicts on similar choices, those that went wrong first |
+| `recall` | before a job you will judge | it gets the lessons, past verdicts and facts that fit, and a few steps to think through. Asked about a costly step, it gets up to three similar cases, those where you judged the choice itself first. The mark of the work never counts as a judgement of the choice |
 | `feedback` | when you comment, before it fixes anything | it gets the general ideas behind your earlier feedback, each with a question to ask of the whole work |
-| `remember` | when you judge the work | it saves your verdict, a fact, a lesson or an idea. The agent may word the record, but your exact words are kept with it |
+| `remember` | when you judge the work | it saves your verdict, a fact, a lesson or an idea. "Good choice, bad result" is kept as both: the choice was good, the work was not. The agent may word the record, but your exact words are kept with it |
 
 You can also say "remember that ..." or "what do you know about ...".
 
@@ -140,7 +140,18 @@ A project is recognised by the name of its git repository, so two repositories w
 
 ### The dashboard
 
-`~/.amoire-app/bin/amoire map` opens it at http://127.0.0.1:4747. Add `--detach` to keep it running in the background after the terminal returns (it prints the pid; stop it with `kill PID`), `--no-open` to skip opening the browser, and `--restart` to stop a map already running on that port first (combine with `--detach` to replace a background map: `amoire map --restart --detach`). It shows a 3D map of everything amoire knows, the latest memories, how the lessons did, and what agents chose before a costly step. Its Scan tab lists records with something wrong, and choices that no verdict judged: link the verdict, or close the choice without one; a record you want left alone, keep as is. That is all the page writes. Leave it open: a new memory appears within seconds, with a ring until you click it.
+`~/.amoire-app/bin/amoire map` opens it at http://127.0.0.1:4747. Add `--detach` to keep it running in the background after the terminal returns (it prints the pid; stop it with `kill PID`), `--no-open` to skip opening the browser, and `--restart` to stop a map already running on that port first (combine with `--detach` to replace a background map: `amoire map --restart --detach`). Leave it open: a new memory appears within seconds, with a ring on the map until you click it.
+
+| Page | What it answers |
+|---|---|
+| Map | what is there, and what belongs together; the newest memories stand beside it |
+| Memories | everything in one table: sort it, or keep one kind |
+| Choices | what agents asked before a costly step, which way they went, and how the work ended. Whether the choice itself was good or bad is yours to say, with a click here or in your own words to an agent |
+| Lessons | which lessons helped, which misled, and which fitted but were not followed |
+| Scores | how good you found the work, and whether later rounds of one piece got better |
+| Scan | choices that no verdict judged: link the verdict, or close the choice without one. Records with something wrong: a record you want left alone, keep as is |
+
+The project and the search at the top hold on every page. A click on a row opens it beside the list. The side bar of the map can be put away with the button to the right of the search, and stays so in this browser. The address keeps the page and what is open. Judging a choice, linking or closing one, and keeping a record as is are all the page writes.
 
 On the map every project is a cluster. Lessons are blue circles, verdicts orange squares, facts green triangles, and a red cross is work that went wrong: you scored it 5 or lower, or turned it down. Work you only asked to improve is not. General lessons, which other projects can recall when the job fits, are joined to the ring in the middle. Drag to turn the map and scroll to zoom. Click a memory to see what it is linked to, and press Esc to go back.
 
@@ -226,7 +237,7 @@ Three tools answer different questions about a change:
 
 The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`. `EVAL.md` collects the measured results, the commands that produced them, and what is still unproven.
 
-The dashboard's source is in `ui/` (Svelte). The built page, `web/index.html`, is committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.
+The dashboard's source is in `ui/` (Svelte and Tailwind CSS). The built page, `web/index.html`, is committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.
 
 ## Licence
 
