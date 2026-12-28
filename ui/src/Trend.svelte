@@ -29,15 +29,18 @@
 </script>
 
 <div class="flex flex-col gap-2.5">
-  <div class="flex justify-between gap-3.5 text-sm whitespace-nowrap text-ink2">
-    {#if v}<span class="truncate">
-        <b class="text-ink">{v.mark}</b>
-        {v.given ? "your score" : "read from your reply"}: {v.node.title}
-      </span>
-    {:else}<h3 class="text-sm font-medium text-ink">
+  <div class="relative text-sm whitespace-nowrap text-ink2">
+    <!-- stays under the text of a verdict, so that a long title can't change the width of anything -->
+    <div class="flex justify-between gap-3.5" aria-hidden={v ? "true" : undefined}>
+      <h3 class="text-sm font-medium text-ink">
         {verdicts.length ? `Your last ${verdicts.length} verdicts` : "No scores yet"}
       </h3>
-      {#if average != null}<span>last five: {average.toFixed(1)}</span>{/if}{/if}
+      {#if average != null}<span>last five: {average.toFixed(1)}</span>{/if}
+    </div>
+    {#if v}<span class="absolute inset-0 truncate bg-ground">
+        <b class="text-ink">{v.mark}</b>
+        {v.given ? "your score" : "read from your reply"}: {v.node.title}
+      </span>{/if}
   </div>
   <div bind:clientWidth={W}>
     {#if verdicts.length}
