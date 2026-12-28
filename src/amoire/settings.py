@@ -77,6 +77,8 @@ RELS = {
     "against": "pulls against",
     "misled_by": "misled",
 }
+# what became of a lesson in the work a verdict judged
+MARKS = ("helped", "misled", "not_followed", "did_not_fit", "cant_tell")
 EVIDENCE = {"proven_by", "about"}  # what a fact or lesson rests on; it may be a verdict of another project
 FAR = re.compile(r"[\w.-]+:[eifrl]\d+")  # a record of another project, as project:id
 PROOF = (

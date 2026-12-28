@@ -23,6 +23,11 @@ test("metrics", () => {
   assert.equal(none.given, null)
   assert.equal(none.total, 0)
 })
+test("a score that is not the user's counts for nothing", () => {
+  const n = rec("a:e9", "verdict", "2026-01-20", { unsaid: 7 })
+  assert.equal(marked(n), "7 of 10, but not your words")
+  assert.equal(metrics([n], new Date(2026, 0, 20)).givenN, 0)
+})
 test("choices", () => {
   const by = new Map([
       ["a:e1", { key: "a:e1", went: "wrong" }],

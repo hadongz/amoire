@@ -2596,6 +2596,107 @@ class Memory(unittest.TestCase):
         self.assertEqual([prompt for prompt, _ in calls], asked)
         self.assertEqual({tuple(args) for _, args in calls}, {("--json",)})  # a prompt in the arguments shows in ps
 
+    def test_a_correction_counts(self):
+        """A fact said that three lessons were wrongly blamed, and the next chat still opened with one of them."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        lesson = {"kind": "lesson", "check": "Is it?", "only_here": "w"}
+        things = ("lamp glows", "door creaks", "river floods")
+        for what in things:
+            server.remember(self.cc("a"), {**lesson, "what": what})
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "g", "said": "s"}
+        bad = {**v, "felt": 3, "felt_why": "w", "outcome": "rejected"}
+        server.remember(self.cc("a"), {**bad, "not_followed": ["l001", "l002"], "misled": ["l003"]})
+        recs = store.load("a")
+        self.assertEqual([i for i, _ in worth.skipped(recs)], ["l001", "l002"])
+        self.assertIn("Skipped last time", hook.context(str(folder))[0])
+
+        self.assertEqual(
+            self.cmd("a", "mark", "e001", "l001", "did_not_fit", "--said", "no lamp in there").strip(), "f001"
+        )
+        fact = {"kind": "fact", "corrects": ["e001"], "what": "The door was not judged", "title": "Marks of e001"}
+        self.assertIn("saved f002", server.remember(self.cc("a"), {**fact, "cant_tell": ["l002"], "helped": ["l003"]}))
+        recs = store.load("a")
+        self.assertEqual((worth.skipped(recs), worth.ignored(recs)), ([], {}))
+        self.assertEqual(worth.results(recs), {"l003": (1, 0)})
+        self.assertNotIn("Skipped last time", hook.context(str(folder))[0])
+        self.assertEqual(recs[3]["not_followed"], ["l001", "l002"])  # the verdict stays as it was
+        told = self.cmd("a", "stats")
+        self.assertIn(
+            "helped 1, misled 0, fitted but not followed 0, did not fit 1, can't tell 1 (33%), in 1 of 1", told
+        )
+        self.assertNotIn("f001", self.cmd("a", "brief"))
+
+        self.cmd("a", "mark", "e001", "l001", "not_followed", "--why", "there was one after all")  # the newest counts
+        self.assertEqual(list(worth.ignored(store.load("a"))), ["l001"])
+        self.cmd("a", "retire", "f003", "--said", "undo that")
+        self.assertEqual(worth.ignored(store.load("a")), {})
+
+        for a in (
+            ["e001", "l009", "helped"],
+            ["f001", "l001", "helped"],
+            ["e001", "l001", "not_said"],
+            ["e001", "score", "not_said"],
+        ):
+            with self.assertRaises(SystemExit):
+                self.cmd("a", "mark", *a, "--why", "w")
+        with self.assertRaisesRegex(SystemExit, "give --said"):
+            self.cmd("a", "mark", "e001", "l001", "helped")
+        with self.assertRaisesRegex(ValueError, "belong to a verdict, or to a fact that corrects one"):
+            server.remember(self.cc("a"), {"kind": "fact", "what": "x", "helped": ["l001"]})
+
+    def test_cannot_tell_is_an_answer(self):
+        """A verdict had to put every lesson under one of four, so agents guessed."""
+        lesson = {"kind": "lesson", "what": "Paint it", "check": "Is it?", "only_here": "w"}
+        server.remember(self.cc("a"), lesson)
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "g", "said": "s", "felt": 3, "felt_why": "w"}
+        with self.assertRaisesRegex(ValueError, "cant_tell needs why"):
+            server.remember(self.cc("a"), {**v, "cant_tell": ["l001"]})
+        c = self.cc("a")
+        server.recall(c, {"about": "paint it"})
+        self.assertIn("saved", server.remember(c, {**v, "cant_tell": ["l001"], "why": "they named no part"}))
+        recs = store.load("a")
+        self.assertEqual((worth.results(recs), worth.ignored(recs), worth.skipped(recs)), ({}, {}, []))
+        self.assertIn("why: they named no part", self.cmd("a", "get", "e001"))
+
+    def test_a_correction_reaches_a_lesson_that_rests_on_the_verdict(self):
+        """What the work missed follows from the verdict; only that the lesson did not fit takes it back."""
+        recs = [
+            {"id": "l001", "kind": "lesson", "links": [["proven_by", "e001"]]},
+            {
+                "id": "e001",
+                "kind": "event",
+                "type": "verdict",
+                "case": "wrong",
+                "part": "film",
+                "did_not_fit": ["l001"],
+            },
+        ]
+        self.assertEqual(worth.ignored(recs), {"l001": ["e001"]})
+        fact = {"id": "f001", "kind": "fact", "corrects": ["e001"]}
+        self.assertEqual(worth.ignored([*recs, {**fact, "remarks": [["e001", "l001", "helped"]]}]), {})
+        self.assertEqual(worth.results([*recs, {**fact, "remarks": [["e001", "l001", "helped"]]}]), {})
+        self.assertEqual(worth.ignored([*recs, {**fact, "remarks": [["e001", "l001", "did_not_fit"]]}]), {})
+
+    def test_a_score_the_user_never_gave_counts_for_nothing(self):
+        """One of nine scores of a film was the agent's own."""
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "g", "outcome": "approved"}
+        server.remember(self.cc("a"), {**v, "said": "good, a 7", "score": 7})
+        said = store.load("a")[0]
+        self.assertEqual(
+            self.cmd("a", "mark", "e001", "score", "not_said", "--why", "they wrote no number").strip(), "f001"
+        )
+        recs = store.load("a")
+        self.assertEqual(recs[0], said)
+        (shown,) = [r for r in records.shown(recs) if r["id"] == "e001"]
+        self.assertEqual((worth.mark(shown), worth.ended(shown)), (None, "right"))  # approved all the same
+        reply = server.recall(self.cc("a"), {"about": ""})
+        self.assertIn("a score of 7/10 is noted, but the user never gave it", reply)
+        self.assertNotIn("the user gave it", reply)
+        (node,) = [n for n in app.graph()[0] if n.get("id") == "e001"]
+        self.assertEqual((node["unsaid"], "score" in node), (7, False))
+        self.assertRegex(self.cmd("a", "stats"), r"film +- +1")
+
     def test_guess_stays_sealed_in_questions(self):
         self.film(
             {

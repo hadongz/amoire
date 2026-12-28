@@ -99,7 +99,7 @@ def settled(
                 f"not saved: {i} holds the user's own words, and only something they said replaces those. "
                 f"If it is wrong on this point, use {corrects}"
             )
-    if r["kind"] == "event":
+    if r["kind"] == "event" or r.get("remarks"):  # what corrects a verdict's marks makes no fact outdated
         return
     left = [x for x in close(name, r, links, every) if x["id"] not in named]
     if left:

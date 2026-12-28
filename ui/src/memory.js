@@ -149,6 +149,7 @@ export function choices(g, project = "", nodes = new Map(), words = []) {
 /** The mark of a verdict in words: the user's number, or with ~ what an agent read from their reply */
 export function marked(n) {
   if (n.score != null) return `${n.score} of 10`
+  if (n.unsaid != null) return `${n.unsaid} of 10, but not your words`
   return n.felt != null ? `~${n.felt} of 10` : "no mark"
 }
 

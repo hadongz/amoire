@@ -107,6 +107,8 @@ def record_node(key: str, name: str, r: Record) -> Node:
         value = r.get(field)
         if value not in (None, ""):  # an app can send anything as text, also a list
             node[field] = value if isinstance(value, (str, int, float)) else json.dumps(value, ensure_ascii=False)
+    if r.get("unsaid"):  # under another name, so that no number on the page counts it
+        node["unsaid"] = node.pop("score")
     if kind == "verdict" and worth.ended(r):
         node["went"] = worth.ended(r)
     return node

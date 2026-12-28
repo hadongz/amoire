@@ -20,10 +20,9 @@ from reply import OUTSIDE, Session, printed, quoted, show
 from settings import SHARED
 from tools_read import ID
 
-MARKS = ("helped", "misled", "not_followed", "did_not_fit")  # where a verdict puts the lessons recall showed
 OLDER = ("replaces", "corrects", "still_true")  # what a new record does to older ones
 REACH = ("general", "when", "only_here")
-ONLY_VERDICT = ("score", "felt", *MARKS, "case", "gist", "choice_was")
+ONLY_VERDICT = ("score", "felt", "case", "gist", "why", "choice_was")
 
 
 def text(args: dict[str, Any], field: str) -> str:
@@ -151,11 +150,14 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         )
 
     links = ids("links")
-    marks = {field: ids(field) for field in MARKS}
+    marks = {field: ids(field) for field in settings.MARKS}
     older = {field: ids(field) for field in OLDER}
     r = new_record(args, kind, session["client"])
     r |= {"seen": seen, "corrects": older["corrects"]}
-    r |= {field: marks[field] for field in ("not_followed", "did_not_fit")}
+    if is_verdict:
+        r |= {field: marks[field] for field in ("not_followed", "did_not_fit", "cant_tell")}
+    else:
+        r["remarks"] = corrected_marks(name, marks, older["corrects"])
     if other_work:
         r["chose"] = None
     if kind in ("lesson", "idea") and name != SHARED:
@@ -164,7 +166,7 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         raise ValueError("general, when and only_here belong to a lesson or idea of a project")
     check_far_links(kind, links)
     if is_verdict:
-        check_accounted(session if here else {}, name, marks)
+        check_accounted(session if here else {}, name, marks, text(args, "why"))
         if here and session.get("titles"):
             r |= {"titles": len(session["titles"]), "opened": len(session.get("opened", ()))}
     took, r["chose"] = led(r["chose"], choicelog.TOOK)
@@ -203,6 +205,22 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
     return "\n".join([out, *warnings, *([untaught] if untaught else [])])
+
+
+def corrected_marks(name: str, marks: dict[str, list[str]], corrects: list[str]) -> list[list[str]]:
+    """The remarks of a fact that corrects what a verdict said became of a lesson; none without marks."""
+    if not any(marks.values()):
+        return []
+    verdict = next((r for r in store.load(name) if corrects == [r["id"]] and r.get("type") == "verdict"), None)
+    if not verdict:
+        raise ValueError(
+            f"not saved: {', '.join(settings.MARKS)} belong to a verdict, or to a fact that corrects one: give that verdict alone under corrects"
+        )
+    named = [i for ids in marks.values() for i in ids]
+    if len(named) != len(set(named)):
+        raise ValueError(f"not saved: a lesson stands under more than one of {', '.join(settings.MARKS)}")
+    check_ids(name, named)
+    return [[verdict["id"], i, field] for field, ids in marks.items() for i in ids]
 
 
 def led(value: str | None, words: Iterable[str]) -> tuple[str, str | None]:
@@ -347,6 +365,8 @@ def check_fields(args: dict[str, Any], kind: str) -> None:
     if not text(args, "what"):
         raise ValueError("what is empty")
     if kind != "verdict":
+        if kind != "fact" and given(args, *settings.MARKS):
+            raise ValueError(f"{', '.join(settings.MARKS)} belong to a verdict, or to a fact that corrects one")
         if given(args, *ONLY_VERDICT):
             raise ValueError(f"{', '.join(ONLY_VERDICT)} belong to a verdict")
         if given(args, "chose"):
@@ -390,20 +410,22 @@ def check_far_links(kind: str, links: list[str]) -> None:
         lookup.verdict(i)
 
 
-def check_accounted(session: Session, name: str, marks: dict[str, list[str]]) -> None:
+def check_accounted(session: Session, name: str, marks: dict[str, list[str]], why: str) -> None:
     """Refuses a verdict that leaves out a lesson recall showed. Without this nobody says which lessons work: the
     next agent sees their results, and stats counts them.
     """
     named = [i for ids in marks.values() for i in ids]
     if len(named) != len(set(named)):
-        raise ValueError(f"not saved: a lesson stands under more than one of {', '.join(MARKS)}")
+        raise ValueError(f"not saved: a lesson stands under more than one of {', '.join(settings.MARKS)}")
     check_ids(name, named)
+    if marks["cant_tell"] and not why:
+        raise ValueError("not saved: cant_tell needs why: what is missing to tell")
     left = [i for i in session.get("shown", {}) if i not in named]
     if left:
         raise ValueError(
             f"not saved: recall showed lessons this verdict does not account for: {', '.join(left)}. Send it again with each one under "
             "helped (followed, and the result bears it out), misled (followed, and it made things worse), not_followed (it fitted, but the "
-            "work was done without it) or did_not_fit"
+            "work was done without it), did_not_fit, or cant_tell with why"
         )
 
 
@@ -425,6 +447,7 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "check": args.get("check"),
         "short": text(args, "short") or None,
         "gist": args.get("gist"),
+        "why": text(args, "why") or None,
         "chose": text(args, "chose") or None,
         "case": args.get("case"),
         "said": said or None,
@@ -435,6 +458,7 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "seen": [],
         "not_followed": [],
         "did_not_fit": [],
+        "cant_tell": [],
         "corrects": [],
         "source": "user" if said else "ours",
         "via": client,
@@ -464,8 +488,8 @@ def add(
     r["links"] = [
         *([rests, i] for i in links if i not in taught),
         *(["replaces", i] for i in replaces),
-        *(["helped_by", i] for i in marks["helped"]),
-        *(["misled_by", i] for i in marks["misled"]),
+        *(["helped_by", i] for i in marks["helped"] if is_verdict),
+        *(["misled_by", i] for i in marks["misled"] if is_verdict),
     ]
     recs.append({k: v for k, v in r.items() if v not in (None, [])})
     return taught
