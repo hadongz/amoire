@@ -2319,8 +2319,8 @@ class Memory(unittest.TestCase):
             raise OSError(28, "No space left on device")
 
         store.write = full
-        with self.assertRaisesRegex(ValueError, "SAVED.*don't send it again.*No space left"):
-            server.remember(self.cc("film"), {"kind": "fact", "what": "two"})
+        reply = server.remember(self.cc("film"), {"kind": "fact", "what": "two"})
+        self.assertRegex(reply, "(?s)^saved f002.*SAVED.*don't send it again.*No space left")
         self.assertEqual([r["what"] for r in store.load("film")], ["one", "two"])
         self.assertEqual(self.copy.read_text(), before)
         self.assertEqual(
@@ -2333,6 +2333,126 @@ class Memory(unittest.TestCase):
         self.assertEqual(
             [p.read_text() for p in settings.BACKUP.glob("film-*.jsonl")], [before]
         )  # the day's backup: how it was before
+
+    def test_a_verdict_links_its_choice_though_a_copy_failed(self):
+        """The refusal came after the save, so what follows it was left out: the choice stayed open for good."""
+        settings.choices().unlink(missing_ok=True)
+        c = self.cc("film")
+        server.recall(c, {"choosing": "Render all scenes", "instead": "one scene"})
+        real = store.write_copies
+        self.addCleanup(setattr, store, "write_copies", real)
+
+        def full(name: str, text: str) -> None:
+            raise OSError(28, "No space left on device")
+
+        store.write_copies = full
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "g", "said": "s", "felt": 8, "felt_why": "w"}
+        self.assertIn("No space left", server.remember(c, {**v, "chose": "planned: Rendered them"}))
+        self.assertEqual(choicelog.read()[0][0]["verdict"], "e001")
+        with self.assertRaisesRegex(SystemExit, "No space left"):
+            store.mirror("film")  # it does nothing else, so here it failed
+
+    def test_a_cut_letter_in_the_log_costs_one_line(self):
+        """A kill in the middle of an é stopped recall, feedback, verdicts and the lessons of the hook."""
+        settings.choices().unlink(missing_ok=True)
+        page = {"project": "a", "client": "x", "log": "s"}
+        ask = {"choosing": "x", "instead": "y", "shown": []}
+        for _ in range(2):
+            choicelog.noted(page, "choice", **ask)
+        with open(settings.choices(), "ab") as log:
+            log.write('{"what": "choice", "choosing": "caf\u00e9'.encode()[:-1])
+        self.assertEqual((choicelog.unreadable(), choicelog.given("s", "a")), ("", {}))
+        self.assertEqual(choicelog.noted(page, "choice", **ask)["id"], "c003")  # on a line of its own
+        self.assertEqual([c["id"] for c in choicelog.read()[0]], ["c001", "c002", "c003"])
+        self.assertEqual(choicelog.signals(), {})
+
+    def test_a_lost_line_moves_no_judgement(self):
+        """The id was the place in the log, so with one line gone the user's "bad" went to the next choice."""
+        settings.choices().unlink(missing_ok=True)
+        page = {"project": "a", "client": "x", "log": "s"}
+        for thing in ("wall", "floor", "roof"):
+            choicelog.noted(page, "choice", choosing=thing, instead="y", shown=[])
+        choicelog.noted(page, "rated", choices=["c003"], was="bad")
+        kept = settings.choices().read_text().split("\n")
+        settings.choices().write_text("\n".join(kept[1:]))
+        self.assertEqual([(c["choosing"], c["was"]) for c in choicelog.read()[0]], [("floor", None), ("roof", "bad")])
+        self.assertEqual(choicelog.noted(page, "choice", choosing="door", instead="y", shown=[])["id"], "c004")
+
+    def test_sessions_that_ask_at_once_get_their_own_ids(self):
+        settings.choices().unlink(missing_ok=True)
+        code = (
+            f"import sys; sys.path.insert(0, {str(SRC)!r}); import choicelog\n"
+            "for n in range(8): choicelog.noted({'project': 'a', 'client': 'x', 'log': 's'}, 'choice', choosing='x', instead='y', shown=[])"
+        )
+        running = [subprocess.Popen([sys.executable, "-c", code]) for _ in range(4)]
+        self.assertEqual([p.wait() for p in running], [0] * 4)
+        ids = [json.loads(line)["id"] for line in settings.choices().read_text().splitlines()]
+        self.assertEqual(ids, [f"c{n:03d}" for n in range(1, 33)])
+
+    def test_the_log_of_choices_has_a_copy_a_day(self):
+        """The records had two copies and the user's judgements of choices none."""
+        settings.choices().unlink(missing_ok=True)
+        page = {"project": "a", "client": "x", "log": "s"}
+        choicelog.noted(page, "start")
+        before = settings.choices().read_text()
+        for _ in range(2):
+            choicelog.noted(page, "recall")
+        folder = settings.BACKUP / "choices"
+        self.assertEqual([p.read_text() for p in folder.iterdir()], [before])
+        for n in range(choicelog.COPIES + 5):
+            (folder / f"2020-01-{n:02d}.jsonl").write_text("old")
+        (today,) = [p for p in folder.iterdir() if not p.name.startswith("2020")]
+        today.unlink()
+        choicelog.noted(page, "recall")
+        self.assertEqual(len(list(folder.iterdir())), choicelog.COPIES)
+        self.assertTrue(today.exists())
+
+    def test_a_judgement_the_log_could_not_take_is_said(self):
+        """The reply said that the user called it good, and nothing was written."""
+        settings.choices().unlink(missing_ok=True)
+        c = self.cc("a")
+        server.recall(c, {"choosing": "Paint the wall", "instead": "paper it"})
+        settings.choices().chmod(0o400)
+        self.addCleanup(settings.choices().chmod, 0o600)
+        v = {"kind": "verdict", "part": "wall", "what": "w", "gist": "g", "said": "s", "felt": 8, "felt_why": "w"}
+        reply = server.remember(c, {**v, "chose": "planned: x", "choice_was": "good: quick"})
+        self.assertIn("saved e001", reply)
+        self.assertNotIn("the user called it a good choice", reply)
+        self.assertRegex(reply, "NOT KEPT: that e001 judged the work of c001 and that the user called c001 good")
+
+    def test_a_line_separator_in_a_text_splits_no_record(self):
+        """The copy of a text with U+2028 could not be read, and rebuild refused the whole memory."""
+        for mark in ("\u2028", "\x85", "\u2029"):
+            server.remember(self.cc("a"), {"kind": "fact", "what": f"one{mark}two {ord(mark)}", "title": "t"})
+        kept = store.load("a")
+        self.assertEqual(store.parse(settings.file("a").read_text()), kept)
+        with contextlib.redirect_stdout(io.StringIO()):
+            store.rebuild()
+        self.assertEqual(store.load("a"), kept)
+        settings.choices().unlink(missing_ok=True)
+        page = {"project": "a", "client": "x", "log": "s"}
+        choicelog.noted(page, "choice", choosing="one\u2028two", instead="y", shown=[])
+        self.assertEqual([c["choosing"] for c in choicelog.read()[0]], ["one\u2028two"])
+
+    def test_an_older_copy_of_ours_does_not_block_a_save(self):
+        """Git or a sync put back the copy of three saves ago, and it counted as written by someone else."""
+        server.remember(self.cc("film"), {"kind": "fact", "what": "The mill has seven floors"})
+        old = self.copy.read_text()
+        for n in range(3):
+            store.change("film", lambda rs, n=n: rs[0].update(cues=[f"c{n}"]))
+        self.copy.write_text(old)
+        self.assertIn("saved", server.remember(self.cc("film"), {"kind": "fact", "what": "The pond is deep"}))
+        self.assertEqual(self.copy.read_text(), settings.file("film").read_text())
+        self.copy.write_text(old.replace("seven", "nine"))
+        with self.assertRaisesRegex(ValueError, "something else wrote there"):
+            server.remember(self.cc("film"), {"kind": "fact", "what": "Rain is due"})
+
+    def test_no_record_replaces_itself(self):
+        """The link was taken, and the record was gone from every lookup."""
+        self.cmd("a", "add", "fact", "--tag", "t", "--what", "x", "--source", "ours")
+        with self.assertRaisesRegex(SystemExit, "links it to itself"):
+            self.cmd("a", "link", "f001", "replaces", "f001")
+        self.assertEqual([r["id"] for r in records.shown(store.load("a"))], ["f001"])
 
     @unittest.skipUnless(shutil.which("node"), "needs Node")
     def test_the_opencode_plugin_asks_for_every_new_message(self):

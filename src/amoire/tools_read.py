@@ -528,8 +528,8 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
         best[-1] = warns[0]
     best.sort(key=lambda r: (r["id"] not in rated, closest.index(r)))
     if name == session["project"]:
-        choicelog.noted(session, "choice", choosing=choosing, instead=instead, shown=[r["id"] for r in best])
-        i = next((x["id"] for x in choicelog.read()[0][::-1] if x["session"] == session["log"]), "")
+        line = choicelog.noted(session, "choice", choosing=choosing, instead=instead, shown=[r["id"] for r in best])
+        i = line.get("id", "")  # none if it could not be written
         session.setdefault("choices", []).append(i)
         chose = CHOSE.format(f", and choice: {i}" if i else "")
     else:

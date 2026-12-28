@@ -38,12 +38,16 @@ def split(area: str | None) -> list[str]:
     return [part.strip() for part in str(area or "all").split(",") if part.strip()]
 
 
-def saved(name: str, fn: Callable[[list[Record]], Any]) -> Any:
-    """store.change for an app: a refusal is an answer, not the end of the server."""
+def saved(name: str, fn: Callable[[list[Record]], Any]) -> list[str]:
+    """store.change for an app: a refusal is an answer, not the end of the server. Returns what the user has to know
+    although it was saved.
+    """
+    warnings: list[str] = []
     try:
-        return store.change(name, fn)
+        store.change(name, fn, warn=warnings.append)
     except SystemExit as refusal:
         raise ValueError(str(refusal)) from refusal
+    return warnings
 
 
 def check_ids(name: str, ids: list[str]) -> None:
@@ -184,20 +188,21 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         was.extend(copy.deepcopy(records.live(recs)))
         taught.extend(add(recs, name, r, links, marks, older["replaces"]))
 
-    saved(name, save)
+    warnings = saved(name, save)
     if here:
         close_session(session, r, chosen, took)
         if judged_as:
             choicelog.noted(session, "rated", choices=rated, was=judged_as, why=why, by=r["id"])
+        warnings += not_logged(name, r["id"], chosen, rated, judged_as)
     now = records.live(store.load(name))
     out = saved_line(r, name, older, taught, now)
     if is_verdict:
         out += judged(session, r, marks, taught, now)
-        out += about_choice(chosen, rated, judged_as)
+        out += about_choice(chosen, rated, "" if warnings else judged_as)
     if r["short"]:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
-    return out + ("\n" + untaught if untaught else "")
+    return "\n".join([out, *warnings, *([untaught] if untaught else [])])
 
 
 def led(value: str | None, words: Iterable[str]) -> tuple[str, str | None]:
@@ -241,6 +246,18 @@ def check_known(session: Session, named: list[str]) -> None:
     unknown = [i for i in named if i not in known]
     if unknown:
         raise ValueError(f"not saved: no choice {', '.join(unknown)} in this project")
+
+
+def not_logged(name: str, i: str, chosen: list[str], rated: list[str], was: str) -> list[str]:
+    """What a verdict says of a choice but the log doesn't hold: the log may be full or locked, and the reply must not
+    say that it was kept.
+    """
+    lost = [] if choicelog.holds(name, chosen, verdict=i) else [f"that {i} judged the work of {', '.join(chosen)}"]
+    if was and not choicelog.holds(name, rated, was=was, by=i):
+        lost.append(f"that the user called {rated[0]} {was}")
+    if not lost:
+        return []
+    return [f"NOT KEPT: {' and '.join(lost)}, for {settings.choices()} could not be written. Tell the user"]
 
 
 def about_choice(chosen: list[str], rated: list[str], was: str) -> str:

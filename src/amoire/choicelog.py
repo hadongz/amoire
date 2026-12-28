@@ -5,6 +5,7 @@ said of the choice itself. It outlives a session, for the verdict often comes in
 from __future__ import annotations
 
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -28,13 +29,46 @@ PAGE = "app"  # the client name of the dashboard
 TOOK = {"planned": "as planned", "instead": "the other way", "mix": "a mix of both"}
 WAS = ("good", "bad")  # the user's own judgement of a choice; without one it is not judged, whatever the work's mark
 SIGNALS = ("hook", "correction", "feedback", "remember")
+COPIES = 30  # days of which a copy of the log is kept; a guess
 CUT = 160  # letters of one in a reply: enough to tell it from the others
 
 
-def noted(session: Session, what: str, **more: Any) -> None:
-    """One line, so that the user can see whether agents ask at all. It must never stand in the way of a reply."""
-    if not session["project"]:
+def lines() -> list[str]:
+    """The log line by line. A letter that a kill cut in half costs its own line and not the rest. Only at \\n:
+    splitlines() also splits at U+2028, which can stand in what an agent wrote.
+    """
+    return settings.choices().read_text(encoding="utf-8", errors="replace").split("\n")
+
+
+def number(i: str) -> int:
+    return int(i[1:]) if i[1:].isdigit() else 0
+
+
+def next_id(mine: list[Choice]) -> str:
+    """mine: the choices of one project. Not their count: after a lost line that would name an older choice again."""
+    return f"c{max((number(choice['id']) for choice in mine), default=0) + 1:03d}"
+
+
+def back_up(text: bytes) -> None:
+    """The log as it was before the first change of the day."""
+    folder = settings.BACKUP / "choices"  # a folder of its own: a project can be called choices too
+    today = folder / f"{datetime.date.today()}.jsonl"
+    if not text or today.exists():
         return
+    folder.mkdir(parents=True, exist_ok=True)
+    unfinished = today.with_suffix(".tmp")
+    unfinished.write_bytes(text)
+    unfinished.replace(today)
+    for old in sorted(folder.glob("*.jsonl"))[:-COPIES]:
+        old.unlink()
+
+
+def noted(session: Session, what: str, **more: Any) -> Choice:
+    """One line, so that the user can see whether agents ask at all. It must never stand in the way of a reply, so a
+    line that could not be written is no error: what comes back is then empty.
+    """
+    if not session["project"]:
+        return {}
     session.setdefault("log", os.urandom(6).hex())
     for field in ("choosing", "instead", "why"):  # an agent's own words, and the only free text kept here
         if field in more:
@@ -50,23 +84,34 @@ def noted(session: Session, what: str, **more: Any) -> None:
     path = settings.choices()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as log:
-            log.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with open(path, "ab+") as log:
+            fcntl.flock(log, fcntl.LOCK_EX)  # two sessions that ask at once must not get the same id
+            log.seek(0)
+            before = log.read()
+            try:
+                back_up(before)
+            except OSError:
+                pass  # the line itself matters more than the copy
+            if what == "choice":
+                entry["id"] = next_id([choice for choice in read()[0] if choice["project"] == session["project"]])
+            start = "" if not before or before.endswith(b"\n") else "\n"  # the last line was cut off by a kill
+            log.write((start + json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8", "replace"))
     except OSError:
-        pass  # the reply matters more than the log
+        return {}  # the reply matters more than the log
+    return entry
 
 
 def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
-    """Every choice, oldest first, and {session: how often it asked}. The id of a choice is its place among those of
-    its project, so the lines from before there were ids have one too.
+    """Every choice, oldest first, and {session: how often it asked}. A line from before ids were written gets
+    its place among those of its project.
     """
     try:
-        text = settings.choices().read_text(encoding="utf-8")
+        every = lines()
     except OSError:
-        text = ""
+        every = []
     asked: list[Choice] = []
     sessions: dict[str, dict[str, Any]] = {}
-    for line in text.splitlines():
+    for line in every:
         try:
             entry = json.loads(line)
             session, project, what = entry["session"], entry["project"], entry["what"]
@@ -83,7 +128,7 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             sessions[session]["asked"] += 1
             asked.append(
                 {
-                    "id": f"c{len(mine) + 1:03d}",
+                    "id": entry.get("id") or next_id(mine),
                     "session": session,
                     "project": project,
                     "verdict": None,
@@ -110,7 +155,7 @@ def unreadable() -> str:
     on it, but whoever shows what was judged has to say that it is missing.
     """
     try:
-        settings.choices().read_text(encoding="utf-8")
+        lines()
     except FileNotFoundError:
         return ""
     except OSError as error:
@@ -133,11 +178,11 @@ def given(session: str | None, project: str | None) -> dict[str, Any]:
     if not session:
         return {}
     try:
-        lines = settings.choices().read_text(encoding="utf-8").splitlines()
+        every = lines()
     except OSError:
         return {}
     oldest = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(timespec="seconds")
-    for line in reversed(lines):
+    for line in reversed(every):
         try:
             entry = json.loads(line)
             if entry["at"] < oldest:
@@ -161,10 +206,10 @@ def signals() -> dict[str, dict[str, int]]:
     """{project: how often a hook added lessons, a prompt looked like a correction, and each saving tool was called}."""
     out: dict[str, dict[str, int]] = {}
     try:
-        lines = settings.choices().read_text(encoding="utf-8").splitlines()
+        every = lines()
     except OSError:
         return out
-    for line in lines:
+    for line in every:
         try:
             entry = json.loads(line)
             what, project = entry["what"], entry["project"]
@@ -188,6 +233,12 @@ def still_open(project: str | None, hours: float = RECENT * 24) -> list[Choice]:
     return waiting[::-1][:MAX_OPEN]
 
 
+def holds(project: str | None, ids: list[str], **fields: Any) -> bool:
+    """Whether the log says this of each of these choices: a line that could not be written is not noticed otherwise."""
+    kept = {c["id"] for c in read()[0] if c["project"] == project and fields.items() <= c.items()}
+    return kept.issuperset(ids)
+
+
 def rate(project: str, i: str, was: str) -> None:
     """Notes the user's click on the page: a choice was good or bad, or "" to take that back. It is about the choice
     alone, so the verdict on the work stays as it is. Raises ValueError if there is no such choice.
@@ -197,7 +248,7 @@ def rate(project: str, i: str, was: str) -> None:
     if not any((c["project"], c["id"]) == (project, i) for c in read()[0]):
         raise ValueError(f"no choice {i} in {project}")
     noted({"project": project, "client": PAGE, "log": PAGE}, "rated", choices=[i], was=was or None)
-    if not any((c["project"], c["id"], c["was"]) == (project, i, was or None) for c in read()[0]):
+    if not holds(project, [i], was=was or None):
         raise ValueError(f"it could not be written to {settings.choices()}")
 
 

@@ -236,6 +236,7 @@ def link_rules(r: Record, have: set[str]) -> Iterator[Rule]:
         if rel in ("helps", "against"):
             yield kind == "idea" and to.startswith("i"), f"'{rel}' joins two ideas"
         yield rel in settings.RELS, f"unknown link '{rel}'"
+        yield to != r.get("id"), f"'{rel}' links it to itself"  # a record that replaces itself is never shown again
         letter = to.split(":")[-1][:1]  # empty for a link without a target
         followed = rel in ("helped_by", "misled_by")
         if followed:
