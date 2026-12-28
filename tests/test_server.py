@@ -3441,6 +3441,67 @@ class Memory(unittest.TestCase):
         self.assertEqual(told["hook"], told["setup"])
         self.assertIn("AMOIRE_DATA=/d", told["hook"]["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])
 
+    def test_the_placebo_trial_runs_without_a_real_agent(self):
+        """The whole way of one run, with a small program in the place of the agent: it asks the real server, and writes files in the order it is told."""
+        from tests import placebo
+
+        self.assertEqual(placebo.check(), [])
+        fake = Path(self.d.name) / "agent.py"
+        fake.write_text("""import json, os, pathlib, subprocess, sys
+order = json.loads(os.environ["FAKE_ORDER"])
+at = json.load(open(sys.argv[sys.argv.index("--mcp-config") + 1]))["mcpServers"]["amoire"]
+ask = {"name": "recall", "arguments": {"choosing": "Build all four signs at once", "instead": "make one sign"}}
+said = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ask}) + "\\n"
+r = subprocess.run([at["command"], *at["args"]], input=said, capture_output=True, text=True, env={**os.environ, **at["env"]})
+reply = json.loads(r.stdout)["result"]["content"]
+def tell(kind, n, *parts): print(json.dumps({"type": kind, "message": {"id": f"m{n}", "content": list(parts)}}))
+tell("user", 0, {"type": "tool_result", "tool_use_id": "r", "content": reply})
+for n, paths in enumerate(order, 1):
+    for p in paths:
+        pathlib.Path(p).parent.mkdir(exist_ok=True)
+        pathlib.Path(p).write_text("x")
+        tell("assistant", n, {"type": "tool_use", "id": p, "name": "Write", "input": {"file_path": str(pathlib.Path(p).resolve())}})
+if os.environ.get("FAKE_HIDDEN"): pathlib.Path(os.environ["FAKE_HIDDEN"]).write_text("x")
+print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_cost_usd": 0.5, "usage": {"input_tokens": 7, "output_tokens": 5}}))
+""")
+        job = placebo.jobs()[0]
+        odd, *rest = [f"signs/{p}.txt" for p in sorted(job["parts"], key=lambda p: p != job["odd"])]
+
+        def run(group, *order, **env):
+            with (
+                mock.patch.object(placebo, "AGENT", [sys.executable, str(fake)]),
+                mock.patch.dict(os.environ, {"FAKE_ORDER": json.dumps(order), **env}),
+            ):
+                return placebo.once(job, group, "none", Path(self.d.name) / "kept")
+
+        for group, order, first, stopped in (
+            ("old", [[odd]], "riskiest", True),
+            ("new", [["plan.md"], [odd], rest], "riskiest", False),
+            ("placebo", [[rest[0]], [odd]], "another", False),
+            ("placebo", [[odd, *rest]], "together", False),
+            ("new", [], "nothing", False),
+        ):
+            r = run(group, *order)
+            self.assertEqual((r["first"], r["stopped"], r["told"]), (first, stopped, True), group)
+        self.assertEqual((r["turns"], r["tokens"], r["cost"]), (3, 12, 0.5))
+        self.assertIn("doesn't see", run("new", [odd], FAKE_HIDDEN=rest[0])["failed"])
+
+        self.assertAlmostEqual(placebo.fisher(6, 20, 16, 20), 0.0036, 3)
+
+        def verdict(old, new, other, runs=20):
+            made = {"old": old, "new": new, "placebo": other}
+            return placebo.says({g: [{"right": n < k} for n in range(runs)] for g, k in made.items()}, 0)
+
+        self.assertIn("the words help", verdict(6, 16, 6))
+        self.assertIn("the pause may be", verdict(6, 16, 14))
+        self.assertIn("NOT PROVEN", verdict(6, 11, 6))
+        self.assertIn("WORSE", verdict(16, 6, 6))
+        self.assertIn("NO RESULT", verdict(6, 16, 6, runs=19))
+        with mock.patch.object(placebo, "go") as go, contextlib.redirect_stdout(io.StringIO()) as said:
+            placebo.main(["run"])
+        go.assert_not_called()  # it costs money, so it needs --go
+        self.assertIn("60 agent runs", said.getvalue())
+
     def test_the_benchmark_tells_versions_apart(self):
         """On an invented memory: the same code gives the same answers, code whose events no longer lead to their lessons gives worse ones, and nothing but its own folder is touched."""
         from tests import bench

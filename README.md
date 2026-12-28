@@ -229,11 +229,12 @@ All optional, in `settings.json` in the memory folder, by project name:
 
 The tests use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for the command, the server and the dashboard.
 
-Three tools answer different questions about a change:
+Four tools answer different questions about a change:
 
 - `tests/bench.py`: does `recall` find the right record, and how long are the replies? It compares the code as it is now with the last commit, on a frozen copy of your memory. It calls no model and takes about 40 seconds for a version it has not seen. It can't tell whether an agent then does better work.
 - `tests/trial.py`: does the memory make the work better? An agent does past jobs again, with and without amoire, and you judge the results without knowing which is which. Each job costs two agent runs. With 20 jobs, a fall from 50 to 20% of repeated complaints would show in 90 of 100 tries, one to 35% in only 30 (simulated).
 - `tests/follow.py`: does an agent act on the lessons it is shown? An agent does invented jobs with two versions of amoire, and a program checks each lesson. `follow.py house` compares amoire with a plain notes file. It also costs agent runs, and says nothing about taste or about your real work.
+- `tests/placebo.py`: do the words `recall` adds before a costly step help, or only the pause? The same invented jobs with the old words, the new ones and general questions of the same length. A program checks whether the riskiest part was made first. It costs agent runs, so nothing starts without `--go`.
 
 The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`. `EVAL.md` collects the measured results, the commands that produced them, and what is still unproven.
 
