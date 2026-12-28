@@ -23,7 +23,7 @@ from tools_read import ID
 MARKS = ("helped", "misled", "not_followed", "did_not_fit")  # where a verdict puts the lessons recall showed
 OLDER = ("replaces", "corrects", "still_true")  # what a new record does to older ones
 REACH = ("general", "when", "only_here")
-ONLY_VERDICT = ("score", "felt", *MARKS, "case", "gist")
+ONLY_VERDICT = ("score", "felt", *MARKS, "case", "gist", "choice_was")
 
 
 def text(args: dict[str, Any], field: str) -> str:
@@ -125,12 +125,12 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
     here = name == session["project"]
     is_verdict = kind == "verdict"
     check_fields(args, kind)
-    asked = is_verdict and here and session.get("choices")
+    asked = is_verdict and here and session.get("choices") and not only_choice(args)
     # a verdict on something else than the choice; agents add why: "none, this only checked the notes"
     other_work = bool(re.match(r"none\s*($|[^\w\s])", text(args, "chose"), re.IGNORECASE))
     if asked and not text(args, "chose"):
         raise ValueError(
-            "not saved: you asked recall about a choice in this session. Give chose: what you did in the end, instead of what, and why, "
+            "not saved: you asked recall about a choice in this session. Give chose: planned, instead or mix, a colon, then what you did in the end, instead of what, and why, "
             "so that the next one sees how it ended. If this verdict is about other work: chose: none"
         )
     check_belongs(args, kind)
@@ -163,7 +163,15 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         check_accounted(session if here else {}, name, marks)
         if here and session.get("titles"):
             r |= {"titles": len(session["titles"]), "opened": len(session.get("opened", ()))}
-    chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here else []
+    took, r["chose"] = led(r["chose"], choicelog.TOOK)
+    judged_as, why = rating(args)
+    alone = is_verdict and here and only_choice(args)
+    chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here and not alone else []
+    if chosen and not took:
+        raise lookup.Unsettled(settings.WHICH_WAY.format(", ".join(chosen)))
+    rated = ids("choice") if alone else chosen
+    if judged_as:
+        check_rated(session, args, rated)
     if not is_verdict or any(older.values()):
         every = store.load_all()
         quotes = quoted(session, every)
@@ -178,19 +186,77 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
 
     saved(name, save)
     if here:
-        close_session(session, r, chosen)
+        close_session(session, r, chosen, took)
+        if judged_as:
+            choicelog.noted(session, "rated", choices=rated, was=judged_as, why=why, by=r["id"])
     now = records.live(store.load(name))
     out = saved_line(r, name, older, taught, now)
     if is_verdict:
         out += judged(session, r, marks, taught, now)
+        out += about_choice(chosen, rated, judged_as)
     if r["short"]:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
     return out + ("\n" + untaught if untaught else "")
 
 
+def led(value: str | None, words: Iterable[str]) -> tuple[str, str | None]:
+    """("bad", "no test first") of "bad: no test first". The first is empty if none of the words leads."""
+    found = re.match(rf"({'|'.join(words)})\s*:\s*(\S.*)", value or "", re.IGNORECASE | re.DOTALL)
+    return (found[1].lower(), found[2]) if found else ("", value)
+
+
+def rating(args: dict[str, Any]) -> tuple[str, str | None]:
+    """(good or bad, what exactly), if the user judged a choice itself. The mark of the work says nothing about it."""
+    was, why = led(text(args, "choice_was"), choicelog.WAS)
+    if why and not was:
+        raise ValueError(
+            'not saved: choice_was is "good: " or "bad: ", then what exactly the user called good or bad about the choice, and what '
+            "not. If they judged only the work, leave it out"
+        )
+    return was, why
+
+
+def only_choice(args: dict[str, Any]) -> bool:
+    """Whether the user spoke of a choice and not of the work: then this is no verdict on the work that came of it."""
+    return given(args, "choice_was") and not given(args, "score", "felt")
+
+
+def check_rated(session: Session, args: dict[str, Any], rated: list[str]) -> None:
+    """Raises unless the user's judgement is about one choice there is."""
+    if len(rated) != 1:
+        raise ValueError(
+            "not saved: choice_was is about one choice: give its id under choice. For a second one, send another record"
+        )
+    check_known(session, rated)
+    if only_choice(args) and args.get("outcome") not in (None, "open"):
+        raise ValueError(
+            "not saved: outcome is about the work, and there is no mark for it. If the user judged only the choice, leave outcome out; "
+            "if the work too, give score or felt"
+        )
+
+
+def check_known(session: Session, named: list[str]) -> None:
+    known = [choice["id"] for choice in choicelog.read()[0] if choice["project"] == session["project"]]
+    unknown = [i for i in named if i not in known]
+    if unknown:
+        raise ValueError(f"not saved: no choice {', '.join(unknown)} in this project")
+
+
+def about_choice(chosen: list[str], rated: list[str], was: str) -> str:
+    """What was kept of the choice itself, so that a judgement the agent left out is noticed now."""
+    if was:
+        return f"\n{rated[0]}: the user called it a {was} choice"
+    if chosen:
+        return (
+            f"\n{', '.join(chosen)}: the choice itself is not judged, the mark is for the work. If the user called it good or bad, now or "
+            "later, save that with choice and choice_was"
+        )
+    return ""
+
+
 def judged_choices(session: Session, args: dict[str, Any], named: list[str], r: Record) -> list[str]:
-    """The ids of the choices this verdict judges. Only the agent can tell: a verdict saved right after the next choice was
+    """The ids of the choices whose work this verdict judges. Only the agent can tell: a verdict saved right after the next choice was
     asked about went to both, and one saved after a restart to none.
     """
     if named == ["none"]:
@@ -201,10 +267,7 @@ def judged_choices(session: Session, args: dict[str, Any], named: list[str], r: 
         if not text(args, "chose"):  # "chose: none" has answered already
             ask_elsewhere(session)
         return []
-    known = [choice["id"] for choice in choicelog.read()[0] if choice["project"] == session["project"]]
-    unknown = [i for i in named if i not in known]
-    if unknown:
-        raise ValueError(f"not saved: no choice {', '.join(unknown)} in this project")
+    check_known(session, named)
     own = session.get("choices") or []
     if named or len(own) == 1:
         return named or [i for i in own if i]
@@ -234,10 +297,10 @@ def ask_elsewhere(session: Session) -> None:
     raise lookup.Unsettled("\n".join([settings.WHICH_ELSEWHERE, *lines]))
 
 
-def close_session(session: Session, r: Record, chosen: list[str]) -> None:
+def close_session(session: Session, r: Record, chosen: list[str], took: str) -> None:
     """What this session knows changes with a save in its own project."""
     if chosen:
-        choicelog.noted(session, "judged", verdict=r["id"], choices=chosen)
+        choicelog.noted(session, "judged", verdict=r["id"], choices=chosen, took=took)
     if r["chose"]:
         session["choices"] = [i for i in session.get("choices") or [] if i and i not in chosen]
     if r["type"] == "verdict":  # accounted for: the next verdict starts anew
@@ -268,7 +331,7 @@ def check_fields(args: dict[str, Any], kind: str) -> None:
         raise ValueError("what is empty")
     if kind != "verdict":
         if given(args, *ONLY_VERDICT):
-            raise ValueError(f"score, felt, {', '.join(MARKS)}, case and gist belong to a verdict")
+            raise ValueError(f"{', '.join(ONLY_VERDICT)} belong to a verdict")
         if given(args, "chose"):
             raise ValueError("chose belongs to a verdict")
         return

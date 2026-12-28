@@ -1,5 +1,5 @@
-"""The log of choices: what agents asked before a costly step, and which verdict judged it. It outlives a session, for the
-verdict often comes in a later one. Lines are only ever added; of two about the same choice the last one counts.
+"""The log of choices: what agents asked before a costly step, which verdict judged the work that followed, and what the user
+said of the choice itself. It outlives a session, for the verdict often comes in a later one. Lines are only ever added; of two about the same choice the last one counts.
 """
 
 from __future__ import annotations
@@ -24,6 +24,9 @@ MAX_OPEN = 3  # of those, the newest
 ASK_WITHIN = 24
 CLOSED = "none"  # in place of a verdict: the user closed the choice without one
 PAGE = "app"  # the client name of the dashboard
+# what an agent did after it asked, and how a reply and the page say it
+TOOK = {"planned": "as planned", "instead": "the other way", "mix": "a mix of both"}
+WAS = ("good", "bad")  # the user's own judgement of a choice; without one it is not judged, whatever the work's mark
 SIGNALS = ("hook", "correction", "feedback", "remember")
 CUT = 160  # letters of one in a reply: enough to tell it from the others
 
@@ -33,7 +36,7 @@ def noted(session: Session, what: str, **more: Any) -> None:
     if not session["project"]:
         return
     session.setdefault("log", os.urandom(6).hex())
-    for field in ("choosing", "instead"):  # an agent's own words, and the only free text kept here
+    for field in ("choosing", "instead", "why"):  # an agent's own words, and the only free text kept here
         if field in more:
             more[field] = records.safe(more[field])
     entry = {
@@ -84,6 +87,7 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
                     "session": session,
                     "project": project,
                     "verdict": None,
+                    **dict.fromkeys(("took", "was", "why", "by")),
                     **{field: entry.get(field) for field in ("at", "client", "choosing", "instead")},
                     "shown": entry.get("shown") or [],
                 }
@@ -93,7 +97,27 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             for choice in mine:
                 if choice["id"] in named if named else choice["session"] == session and not choice["verdict"]:
                     choice["verdict"] = entry.get("verdict")
+                    choice["took"] = entry.get("took") or choice["took"]
+        elif what == "rated":
+            for choice in mine:
+                if choice["id"] in (entry.get("choices") or []):
+                    choice.update({field: entry.get(field) for field in ("was", "why", "by")})
     return asked, sessions
+
+
+def unreadable() -> str:
+    """Why the log can't be read, or nothing; no log yet is no fault. read() goes on without it, so that no save fails
+    on it, but whoever shows what was judged has to say that it is missing.
+    """
+    try:
+        settings.choices().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except OSError as error:
+        return (
+            f"the log of choices can't be read, so what the user said of them is missing here: {error}. Tell the user"
+        )
+    return ""
 
 
 def mark(r: Record) -> str:
@@ -104,7 +128,7 @@ def mark(r: Record) -> str:
 
 def given(session: str | None, project: str | None) -> dict[str, Any]:
     """What a hook last gave this chat of the app within the hour: lessons, {id: mark}, and left, those that did not
-    fit. Later they may be far back or gone.
+    fit. Later they may be far back or gone: since is when the first of them came.
     """
     if not session:
         return {}
@@ -112,14 +136,15 @@ def given(session: str | None, project: str | None) -> dict[str, Any]:
         lines = settings.choices().read_text(encoding="utf-8").splitlines()
     except OSError:
         return {}
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(timespec="seconds")
+    oldest = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)).isoformat(timespec="seconds")
     for line in reversed(lines):
         try:
             entry = json.loads(line)
-            if entry["at"] < since:
+            if entry["at"] < oldest:
                 return {}
             if (entry["what"], entry["session"], entry["project"]) == ("hook", session, project):
-                return entry if isinstance(entry.get("lessons"), dict) else {}
+                entry.setdefault("since", entry["at"])
+                return entry if isinstance(entry.get("lessons"), dict) and entry["since"] >= oldest else {}
         except (ValueError, KeyError, TypeError):
             continue  # a line cut off by a kill
     return {}
@@ -161,6 +186,31 @@ def still_open(project: str | None, hours: float = RECENT * 24) -> list[Choice]:
         if choice["project"] == project and not choice["verdict"] and str(choice["at"]) >= since
     ]
     return waiting[::-1][:MAX_OPEN]
+
+
+def rate(project: str, i: str, was: str) -> None:
+    """Notes the user's click on the page: a choice was good or bad, or "" to take that back. It is about the choice
+    alone, so the verdict on the work stays as it is. Raises ValueError if there is no such choice.
+    """
+    if was not in (*WAS, ""):
+        raise ValueError(f"a choice was {' or '.join(WAS)}")
+    if not any((c["project"], c["id"]) == (project, i) for c in read()[0]):
+        raise ValueError(f"no choice {i} in {project}")
+    noted({"project": project, "client": PAGE, "log": PAGE}, "rated", choices=[i], was=was or None)
+    if not any((c["project"], c["id"], c["was"]) == (project, i, was or None) for c in read()[0]):
+        raise ValueError(f"it could not be written to {settings.choices()}")
+
+
+def by_verdict(project: str | None) -> dict[str, list[Choice]]:
+    """{verdict id: the choices whose work it judged}. A choice nobody judged the work of yet stands under the record
+    that holds the user's words about it.
+    """
+    out: dict[str, list[Choice]] = {}
+    for choice in read()[0]:
+        verdict = choice["by"] if choice["verdict"] in (None, CLOSED) else choice["verdict"]
+        if choice["project"] == project and verdict:
+            out.setdefault(verdict, []).append(choice)
+    return out
 
 
 def line(choice: Choice, quotes: Quotes) -> str:

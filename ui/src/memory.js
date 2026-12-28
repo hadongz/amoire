@@ -35,7 +35,7 @@ export function ago(n, now = new Date()) {
   return days <= 0 ? "today" : days === 1 ? "yesterday" : days < 7 ? `${days} days ago` : n.date
 }
 
-const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
+export const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
 
 /** For the name of each project on the map: how many memories it has, how many are found, how many verdicts went wrong */
 export function perProject(nodes, hits) {
@@ -96,27 +96,80 @@ export function ranking(nodes) {
   }
 }
 
+/** Where a choice stands: what the user called it, or else what it still waits for */
+export const STATES = {
+  judge: "Not judged",
+  good: "Good",
+  bad: "Bad",
+  open: "No verdict yet",
+  closed: "Closed",
+}
+function stateOf(c) {
+  return c.was || (c.verdict ? "judge" : c.closed ? "closed" : "open")
+}
+
+/** What became of a lesson, the worst first: it led work wrong, nobody followed it although it fitted, it helped, or nothing yet */
+export const RESULTS = { misled: "Misled", ignored: "Not followed", helped: "Helped", none: "No result yet" }
+export function results(n) {
+  const found = Object.keys(RESULTS).filter((k) => (k === "ignored" ? n.ignored?.length : n[k]))
+  return found.length ? found : ["none"]
+}
+
+export const mark = (n) => n?.score ?? n?.felt
+
+/** The verdicts by piece of work, each with its rounds from the first to the last; the piece judged last comes first */
+export function pieces(nodes) {
+  const found = new Map()
+  for (const n of nodes.filter((n) => n.kind === "verdict").sort((a, b) => newer(b, a))) {
+    const part = n.part?.replace(/\s+v\d+(\s*[/,-]\s*v?\d+)*$/i, "") // agents number the rounds of one job: "poster v2", "poster v4/v5"
+    const key = part ? `${n.project}/${part}` : n.key
+    if (!found.has(key)) found.set(key, { key, title: part || n.title, project: n.project, rounds: [] })
+    found.get(key).rounds.push(n)
+  }
+  return [...found.values()].map((p) => ({ ...p, last: p.rounds.at(-1) })).sort((a, b) => newer(a.last, b.last))
+}
+
+/** How many memories were saved on each of the last days, today last */
+export function perDay(nodes, now = new Date(), days = 30) {
+  const count = new Map()
+  for (const n of nodes) if (n.group !== "hub") count.set(n.date, (count.get(n.date) || 0) + 1)
+  return Array.from({ length: days }, (_, i) => {
+    const d = day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1 - i)))
+    return { day: d, n: count.get(d) || 0 }
+  })
+}
+
 /** Did agents ask before a costly step, in this project or all, and what came of it. nodes: Map by key; words: what is searched for */
 export function choices(g, project = "", nodes = new Map(), words = []) {
   const mine = (x) => !project || x.project === project
   const sessions = (g.sessions || []).filter(mine)
-  const list = (g.choices || [])
+  const all = (g.choices || [])
     .filter(mine)
     .map((c) => ({ ...c, cases: c.shown.map((k) => nodes.get(k)).filter(Boolean), end: nodes.get(c.verdict) }))
-    .filter((c) => {
-      const t = [c.choosing, c.instead, c.end?.chose].join(" ").toLowerCase()
-      return words.every((w) => t.includes(w))
-    })
-  const ends = [...new Map(list.filter((c) => c.end).map((c) => [c.end.key, c.end])).values()] // one verdict can close several choices
+    .map((c) => ({ ...c, state: stateOf(c) }))
+  const list = all.filter((c) => {
+    const t = [c.id, c.choosing, c.instead, c.why, c.end?.chose].join(" ").toLowerCase()
+    return words.every((w) => t.includes(w))
+  })
+  const told = all.filter((c) => c.took)
   return {
+    all,
     list,
+    told: told.length,
+    planned: told.filter((c) => c.took === "as planned").length,
     sessions: sessions.length,
     recalled: sessions.filter((s) => s.recall).length,
     asked: sessions.filter((s) => s.asked).length,
     hooks: Object.entries(g.hooks || {}).reduce((sum, [p, n]) => sum + (mine({ project: p }) ? n : 0), 0),
-    right: ends.filter((n) => n.went === "right").length,
-    wrong: ends.filter((n) => n.went === "wrong").length,
+    good: all.filter((c) => c.was === "good").length, // only what the user said; the work's mark is no judgement of the choice
+    bad: all.filter((c) => c.was === "bad").length,
   }
+}
+
+/** The mark of a verdict in words: the user's number, or with ~ what an agent read from their reply */
+export function marked(n) {
+  if (n.score != null) return `${n.score} of 10`
+  return n.felt != null ? `~${n.felt} of 10` : "no mark"
 }
 
 /** Marked verdicts, oldest first, each with the average of itself and up to 4 before it (same project order as saved) */

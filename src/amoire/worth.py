@@ -88,6 +88,19 @@ def cases(recs: list[Record]) -> int:
     return len({(to, r.get("part") or r["id"]) for r, to, rel in marks(recs) if rel == "helped_by"})
 
 
+def proven(recs: list[Record]) -> dict[str, int]:
+    """{lesson id: on how many pieces of work it rests}: those it was learned from, and those it helped."""
+    by = {r["id"]: r for r in recs if not r.get("retired")}
+    parts: dict[str, set[str]] = collections.defaultdict(set)
+    for r in by.values():
+        for to in linked(r, "proven_by"):
+            parts[r["id"]].add(by.get(to, {}).get("part") or to)
+    for r, to, rel in marks(list(by.values())):
+        if rel == "helped_by":
+            parts[to].add(r.get("part") or r["id"])
+    return {i: len(names) for i, names in parts.items()}
+
+
 def merged(recs: list[Record]) -> dict[str, str]:
     """{id of a record merged into another: that one}. Its links moved; what verdicts name under a field did not."""
     into = {r["id"]: r["into"] for r in recs if r.get("retired") and r.get("into")}

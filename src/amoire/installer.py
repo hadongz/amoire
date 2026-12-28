@@ -350,7 +350,7 @@ def arguments(action: str, argv: list[str]) -> argparse.Namespace:
         prog="amoire uninstall",
         description="Revert everything `amoire setup` changed and optionally remove the app and memory.",
     )
-    parser.add_argument("--home", help="home folder to clean (default: your home; useful for testing)")
+    parser.add_argument("--home", help="home folder to clean (default: your home; useful for testing: the app is kept)")
     parser.add_argument(
         "--yes",
         action="store_true",
@@ -376,7 +376,8 @@ def main(argv: list[str] | None = None) -> None:
             screen.banner()
             run(home, read=lambda prompt: tty_input(screen.prompt(prompt)), log=screen.log, screen=screen)
         else:
-            uninstall(home, yes=options.yes, purge_memory=options.purge_memory, keep_app=options.keep_app)
+            keep_app = options.keep_app or home.resolve() != Path.home().resolve()  # the app belongs to the real home
+            uninstall(home, yes=options.yes, purge_memory=options.purge_memory, keep_app=keep_app)
     except KeyboardInterrupt:
         print("\nStopped; nothing else was changed.")
         sys.exit(2)

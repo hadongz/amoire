@@ -367,16 +367,27 @@
   onMount(() => {
     const styles = getComputedStyle(document.documentElement)
     const names = ["ground", "ink", "ink2", "sky", "lesson", "verdict", "fact", "wrong", "quiet"]
-    ink = Object.fromEntries(names.map((name) => [name, styles.getPropertyValue("--" + name).trim()]))
+    ink = Object.fromEntries(names.map((name) => [name, styles.getPropertyValue("--color-" + name).trim()]))
+    let settled = 0
     const observer = new ResizeObserver(() => {
+      const isFirst = !width
       const ratio = devicePixelRatio || 1
       width = box.clientWidth
       height = box.clientHeight
       canvas.width = width * ratio
       canvas.height = height * ratio
       if (!isMoved) view = fly ? fly.to : project ? view : whole()
-      chooseSides(fly ? fly.to : view)
-      wake()
+      // a new size empties the canvas: draw in this very frame, or the map flickers while the side bar slides
+      last = 0
+      cancelAnimationFrame(request)
+      frame(performance.now())
+      // the names keep their side until the size stands still
+      clearTimeout(settled)
+      if (isFirst) return chooseSides(view), wake()
+      settled = setTimeout(() => {
+        chooseSides(fly ? fly.to : view)
+        wake()
+      }, 80)
     })
     observer.observe(box)
     document.fonts.ready.then(() => {
@@ -391,16 +402,18 @@
     canvas.addEventListener("wheel", wheel, { passive: false })
     return () => {
       observer.disconnect()
+      clearTimeout(settled)
       cancelAnimationFrame(request)
     }
   })
 </script>
 
-<div class="map" bind:this={box}>
+<div class="absolute inset-0 overflow-hidden" bind:this={box}>
   <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+  <!-- a swipe up or down moves the page, one to the side turns the galaxy -->
   <canvas
     bind:this={canvas}
-    class={{ hand: !!tip }}
+    class={["absolute inset-0 size-full touch-pan-y active:cursor-grabbing", tip ? "cursor-pointer" : "cursor-grab"]}
     role="img"
     aria-label="A map with a mark for every memory, one cluster for each project. The list beside it holds the same memories."
     onpointerdown={down}
@@ -413,129 +426,31 @@
   {#each named as { name, count } (name)}
     <button
       bind:this={labels[name]}
-      class={["callout", { quiet: sel }]}
+      class="group absolute top-0 left-0 min-h-11 max-w-60 px-1.5 py-0.5 text-center leading-[1.3] text-shadow-halo"
       aria-pressed={project === name}
       onclick={() => onproject(project === name ? "" : name)}
       onpointerenter={() => (pointed = name)}
       onpointerleave={() => (pointed = "")}
       onfocus={() => (pointed = name)}
       onblur={() => (pointed = "")}
-      ><b>{name}</b><small
+      ><b class="block truncate text-lg font-medium decoration-2 underline-offset-4 group-hover:underline group-aria-pressed:underline max-[721px]:text-sm">{name}</b
+      ><!-- while a memory is open, only the names stay --><small class={["text-xs whitespace-nowrap text-ink2", sel && "invisible"]}
         >{count.found < count.all ? `${count.found} of ${count.all}` : count.all}
-        {count.all === 1 ? "memory" : "memories"}{#if count.wrong}<span>, <i>{count.wrong} went wrong</i></span
+        {count.all === 1 ? "memory" : "memories"}{#if count.wrong}<span class="max-[721px]:hidden">, <i class="text-wrong not-italic">{count.wrong} went wrong</i></span
           >{/if}</small
       ></button
     >{/each}
-  {#if tip && tip.n.key !== sel}<div class="tip" style="left:{tip.x}px;top:{tip.y}px">
-      <b>{tip.n.title}</b><span
+  {#if tip && tip.n.key !== sel}<div class="pointer-events-none absolute max-w-65 bg-ink px-3 py-2 text-sm leading-snug text-ground" style="left:{tip.x}px;top:{tip.y}px">
+      <b class="block font-normal">{tip.n.title}</b><span
         >{tip.n.kind === "general"
-          ? `${near.get("general").length} lessons that hold in every project`
+          ? `${near.get("general").length} that other projects can recall when the job fits`
           : tip.n.kind + (tip.n.part ? `, ${tip.n.part}` : "")}</span
       >
     </div>{/if}
 </div>
-<div class="tools">
+<div class="absolute right-3 bottom-0 flex text-ink2 *:h-11 *:min-w-11 *:px-2.5 *:text-center *:hover:text-ink">
   <button onclick={() => zoom(1.4)} aria-label="Zoom in">+</button>
   <button onclick={() => zoom(1 / 1.4)} aria-label="Zoom out">−</button>
   <button onclick={() => (project ? onproject("") : fit())}>Whole map</button>
   {#if !still}<button onclick={() => (isMoving = !isMoving)}>{isMoving ? "Stop motion" : "Start motion"}</button>{/if}
 </div>
-
-<style>
-  .map {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-  }
-  canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    cursor: grab;
-    touch-action: pan-y; /* a swipe up or down moves the page, one to the side turns the galaxy */
-  }
-  canvas.hand {
-    cursor: pointer;
-  }
-  canvas:active {
-    cursor: grabbing;
-  }
-  .callout {
-    position: absolute;
-    top: 0;
-    left: 0;
-    max-width: 240px;
-    min-height: 44px;
-    padding: 2px 6px;
-    line-height: 1.3;
-    text-align: center;
-    text-shadow:
-      0 0 4px var(--ground),
-      0 0 4px var(--ground);
-  }
-  .callout b {
-    display: block;
-    font-size: 17px;
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .callout small {
-    font-size: 13px;
-    color: var(--ink2);
-    white-space: nowrap;
-  }
-  .callout i {
-    font-style: normal;
-    color: var(--wrong);
-  }
-  .quiet small {
-    visibility: hidden; /* while a memory is open, only the names stay */
-  }
-  @media (max-width: 720px) {
-    .callout b {
-      font-size: 14px;
-    }
-    .callout span {
-      display: none;
-    }
-  }
-  .callout:hover b,
-  .callout[aria-pressed="true"] b {
-    text-decoration: underline;
-    text-decoration-thickness: 2px;
-    text-underline-offset: 4px;
-  }
-  .tip {
-    position: absolute;
-    pointer-events: none;
-    max-width: 260px;
-    padding: 8px 12px;
-    background: var(--ink);
-    color: var(--ground);
-    font-size: 14px;
-    line-height: 1.35;
-  }
-  .tip b {
-    display: block;
-    font-weight: 400;
-  }
-  .tools {
-    position: absolute;
-    right: 12px;
-    bottom: 0;
-    display: flex;
-    color: var(--ink2);
-  }
-  .tools button {
-    min-width: 44px;
-    height: 44px;
-    padding: 0 10px;
-    text-align: center;
-  }
-  .tools button:hover {
-    color: var(--ink);
-  }
-</style>

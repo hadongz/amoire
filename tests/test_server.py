@@ -1,10 +1,12 @@
 import contextlib
 import datetime
 import http.client
+import http.server
 import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -44,6 +46,9 @@ import settings
 import store
 import tools_read
 import worth
+
+# uninstall deletes the environment it runs in if install.sh made it, so with the installed Python the tests removed the real app
+installer.remove_app_later = lambda path: None
 
 SECRET = "please never make the robot walk like that again"
 
@@ -445,7 +450,8 @@ class Memory(unittest.TestCase):
         c = self.cc("a")
         server.recall(c, {"about": "x"})  # it has the lessons
         t = server.recall(c, q)
-        self.assertEqual((t.count("went wrong, about"), t.count("went right, about 9/10")), (2, 1))
+        self.assertEqual((len(re.findall("the work: about [23]/10", t)), t.count("the work: about 9/10")), (2, 1))
+        self.assertNotRegex(t, "went (wrong|right)")  # a mark is no judgement of the choice
         self.assertIn("why it ended so: everything built at once", t)
         self.assertIn("What is different this time?", t)
         self.assertNotIn("colour", t)
@@ -458,7 +464,7 @@ class Memory(unittest.TestCase):
         self.assertIn("[not shown in this app]", hidden)
         none = server.recall(self.cc("empty"), q)
         self.assertIn("not that it is safe", none)
-        self.assertNotIn("went", none)
+        self.assertNotIn("the work:", none)
 
     def test_a_mark_outranks_the_case(self):
         """A 7 with one fault was listed as work that went wrong, against the user's own number."""
@@ -496,7 +502,17 @@ class Memory(unittest.TestCase):
             t = server.recall(
                 c, {"choosing": "built at once", "instead": "wait"}
             )  # five records alike: every word is common
-        self.assertEqual(t.count(": went wrong"), 3)
+        self.assertEqual(t.count("the work: about 2/10"), 3)
+        self.assertLess(len(t), 4000)
+        page = {"project": "a", "client": "x"}
+        for n in range(1, 6):  # and with a long reason of the user's for every one of them
+            choicelog.noted(page, "choice", choosing="x", instead="y", shown=[])
+            newest = choicelog.read()[0][-1]["id"]
+            choicelog.noted(page, "judged", verdict=f"e00{n}", choices=[newest], took="instead")
+            choicelog.noted(page, "rated", choices=[newest], was="good", why=long, by=f"e00{n}")
+        with mock.patch.object(settings, "COMMON", 1):
+            t = server.recall(c, {"choosing": "built at once", "instead": "wait"})
+        self.assertEqual(t.count("the user called it good: built at once"), 3)
         self.assertLess(len(t), 4000)
 
     def test_the_verdict_keeps_the_choice(self):
@@ -520,12 +536,15 @@ class Memory(unittest.TestCase):
         self.assertNotIn("chose", store.load("a")[-1])  # other work: the question stays open
         with self.assertRaisesRegex(ValueError, "Give chose"):
             server.remember(c, v)
-        server.remember(c, {**v, "chose": "Rendered one marmalade scene instead of all"})
+        chose = "Rendered one marmalade scene instead of all"
+        t = server.remember(c, {**v, "chose": chose})
+        self.assertRegex(t, "(?s)^NOT SAVED YET.*which way did c001 go")  # one short question, the record is kept
+        server.remember(c, {"kind": "verdict", "draft": "d1", "chose": "instead: " + chose})
         self.assertEqual(store.load("a")[-1]["chose"], "Rendered one marmalade scene instead of all")
         self.assertNotIn("cues", store.load("a")[-1])
         server.remember(c, v)
         self.assertIn(
-            "chosen: Rendered one marmalade",
+            "done (the other way): Rendered one marmalade",
             server.recall(self.cc("a"), {"choosing": "marmalade", "instead": "none other"}),
         )  # found by the words of the choice
         with self.assertRaisesRegex(ValueError, "belongs to a verdict"):
@@ -558,8 +577,9 @@ class Memory(unittest.TestCase):
         }
         server.remember(a, {**v, "chose": "none"})
         self.assertNotIn("verdict", app.choices()[0][0])
-        server.remember(a, {**v, "chose": "One scene"})
-        self.assertEqual(app.choices()[0][0]["verdict"], "a:e003")
+        server.remember(a, {**v, "chose": "instead: One scene"})
+        c = app.choices()[0][0]
+        self.assertEqual((c["verdict"], c["took"], c["was"]), ("a:e003", "the other way", None))
         n = {x["key"]: x for x in app.graph()[0]}
         self.assertEqual(
             (n["a:e003"]["chose"], n["a:e003"]["went"], n["a:e001"]["went"]), ("One scene", "right", "wrong")
@@ -665,8 +685,72 @@ class Memory(unittest.TestCase):
         self.assertLessEqual(len(full), hook.MAX_CHARS)
         self.assertIn("about the zeppelin", full)
         self.assertRegex(full, r"\d+ more did not fit here: call recall")
-        self.assertEqual(ask("s3", "tell me about w9x1 w9x2 w9x3"), "")  # others fit now, but it knows of all of them
+        self.assertEqual(ask("s3", "ok, commit it"), "")
+        more = ask("s3", "tell me about w9x1 w9x2 w9x3")  # it knew that others exist, not what they say
+        self.assertEqual(re.findall(r"^- (\w+):", more, re.M), ["t9"])
+        self.assertEqual(ask("s3", "tell me about w9x1 w9x2 w9x3"), "")
         self.assertRegex(ask("s3", event="SessionStart"), r"\d+ more did not fit here: call recall")
+
+    def test_the_hook_chooses_when_not_all_lessons_fit(self):
+        """It took three that fitted and then the oldest: of 100 invented lessons 43% of those that fitted a job came."""
+        settings.choices().unlink(missing_ok=True)
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        fill = "so that nobody has to ask about it again when the next one of these is due " * 3
+
+        def lesson(n: int, thing: str, *links: list[str]) -> dict[str, object]:
+            more = {"check": "Is it?", "source": "ours", "only_here": "w", "links": list(links)}
+            what = f"The {thing} gets a rim of copper, {fill}".strip()
+            return {
+                "id": f"l{n:03d}",
+                "kind": "lesson",
+                "date": "2026-01-01",
+                "for": ["all"],
+                "tag": f"t{n}",
+                "what": what,
+            } | more
+
+        def verdict(n: int, part: str) -> dict[str, object]:
+            more = {"part": part, "said": "ok", "outcome": "liked", "source": "user", "for": ["all"]}
+            return {
+                "id": f"e{n:03d}",
+                "kind": "event",
+                "type": "verdict",
+                "date": "2026-01-01",
+                "tag": f"v{n}",
+                "what": f"v{n}",
+            } | more
+
+        rests = [["proven_by", f"e00{n}"] for n in (1, 2, 3)]
+        same = [["proven_by", f"e00{n}"] for n in (3, 4, 5)]  # three verdicts on one piece of work are one
+        recs = [verdict(n, part) for n, part in enumerate(("hall", "yard", "roof", "roof", "roof"), 1)]
+        recs += [lesson(1, "kettle lid"), lesson(2, "gate", *rests), lesson(3, "fence", *same)]
+        recs += [lesson(n, "zither string" if n in (5, 6, 7, 8, 9) else f"thing{n}") for n in range(4, 61)]
+        store.write(settings.file("a"), "".join(json.dumps(r) + "\n" for r in recs))
+        store.adopt("a")
+        self.assertEqual([worth.proven(recs).get(i) for i in ("l001", "l002", "l003")], [None, 3, 1])
+
+        def ask(prompt: str, chat: str = "one") -> list[str]:
+            out, given = io.StringIO(), {"cwd": str(folder), "prompt": prompt, "session_id": chat}
+            given["hook_event_name"] = "UserPromptSubmit"
+            with contextlib.redirect_stdout(out), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))):
+                hook.main([])
+            self.assertLessEqual(len(out.getvalue()), hook.MAX_CHARS + 1)
+            return re.findall(r"^- (\w+):", out.getvalue(), re.M)
+
+        first = ask("tune the zither string")
+        self.assertEqual(set(first[:5]), {"t5", "t6", "t7", "t8", "t9"})
+        self.assertEqual(first[5:8], ["t2", "t60", "t59"])  # well proven, then the newest
+        self.assertNotIn("t3", first)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "one"}):
+            self.assertNotIn("l001", choicelog.from_hook("a"))
+            self.assertEqual(ask("now the kettle lid"), ["t1"])
+            self.assertTrue({"l001", "l005"} <= set(choicelog.from_hook("a")))  # recall knows of both
+        lines = [json.loads(line) for line in settings.choices().read_text().splitlines()]
+        self.assertEqual(lines[-1]["since"], lines[0]["at"])
+        lines[-1]["since"] = lines[0]["at"] = "2020-01-01T00:00:00+00:00"
+        settings.choices().write_text("".join(json.dumps(line) + "\n" for line in lines))
+        self.assertGreater(len(ask("now the kettle lid")), 20)  # an hour after the first, all again
 
     def test_a_lesson_skipped_on_failed_work_comes_first(self):
         """Agents said which lesson they had not followed, and 13 of 17 times nobody heard of it again."""
@@ -984,7 +1068,7 @@ class Memory(unittest.TestCase):
         self.assertIn("c001 ", server.recall(self.cc("a"), {"full": True}))
         self.assertNotIn("c001 ", server.recall(self.cc("b"), {"about": "film"}))  # another project
         fresh = self.cc("a")
-        t = server.remember(fresh, {**v, "chose": "One scene, then all"})
+        t = server.remember(fresh, {**v, "chose": "mix: One scene, then all"})
         self.assertRegex(t, "(?s)^NOT SAVED YET.*Which of these choices.*c001 .*Render all scenes")
         self.assertEqual(store.load("a"), [])
         self.assertIn("saved e001", server.remember(fresh, {"kind": "verdict", "draft": "d1", "choice": ["c001"]}))
@@ -995,7 +1079,7 @@ class Memory(unittest.TestCase):
         c = self.cc("a")  # the next choice is asked about before the verdict on the last one is saved
         server.recall(c, {"choosing": "Paint the wall", "instead": "paper it"})
         server.recall(c, {"choosing": "Tile the floor", "instead": "carpet"})
-        self.assertIn("NOT SAVED YET", server.remember(c, {**v, "chose": "Painted it"}))
+        self.assertIn("NOT SAVED YET", server.remember(c, {**v, "chose": "planned: Painted it"}))
         self.assertIn("saved e002", server.remember(c, {"kind": "verdict", "draft": "d1", "choice": "c002"}))
         self.assertIsNone(ended()["a:c003"])
         with self.assertRaisesRegex(ValueError, "Give chose"):
@@ -1004,7 +1088,7 @@ class Memory(unittest.TestCase):
         server.remember(c, {**v, "chose": why})
         self.assertNotIn("chose", store.load("a")[-1])
         self.assertIsNone(ended()["a:c003"])
-        server.remember(c, {**v, "chose": "Tiled it"})
+        server.remember(c, {**v, "chose": "Planned: Tiled it"})
         self.assertEqual(ended()["a:c003"], "a:e004")
         server.remember(c, v)  # nothing open any more
         with self.assertRaisesRegex(ValueError, "no choice c009"):
@@ -1141,6 +1225,145 @@ class Memory(unittest.TestCase):
         self.assertEqual(code({**ours, "Host": "evil.example"}), 403)
         self.assertEqual(code(ours), 400)  # ours, but nothing to link
         self.assertEqual(code(ours, "not json"), 400)
+
+    def test_a_choice_is_judged_apart_from_the_work(self):
+        """The user praised how the work was split up, and turned the work down. It was listed as a choice that went wrong,
+        and a small test that found the faults as a warning against small tests."""
+        settings.choices().unlink(missing_ok=True)
+        v = {"kind": "verdict", "part": "film", "gist": "g", "outcome": "edited", "felt_why": "w"}
+        ask = {"choosing": "Build every scene at once", "instead": "build one scene as a test"}
+
+        def closest():
+            c = self.cc("a")
+            server.recall(c, {"about": "x"})
+            return server.recall(c, ask)
+
+        server.remember(self.cc("a"), {**v, "what": "A test of one scene", "said": "stiff", "felt": 2})  # e001
+        c = self.cc("a")
+        server.recall(c, ask)
+        done = {**v, "chose": "planned: Built every scene, no test, in clips to check one by one"}
+        t = server.remember(c, {**done, "what": "Every scene", "said": "many faults", "felt": 4})  # e002
+        self.assertIn("c001: the choice itself is not judged", t)
+        t = closest()
+        self.assertIn("done (as planned): Built every scene", t)
+        self.assertIn("the choice: not judged\n  the work: about 4/10", t)
+        self.assertNotRegex(t, "went (wrong|right)")
+        self.assertIn("riskiest part", t)
+
+        # the user judges the choice later, and nothing else: the verdict on the work stays as it was
+        why = "skipping the test and not saying so. Splitting it into clips was good"
+        only = {**v, "what": "The user judged the choice", "said": "skipping it was bad, the clips were good"}
+        del only["outcome"]
+        judged = {**only, "choice": ["c001"], "choice_was": f"bad: {why}"}
+        for wrong, reply in (
+            ({**judged, "choice_was": "bad"}, "then what exactly"),
+            ({**judged, "choice": ["c009"]}, "no choice c009"),
+            ({**judged, "choice": []}, "about one choice"),
+            ({**judged, "outcome": "rejected"}, "outcome is about the work"),
+            ({"kind": "fact", "what": "x", "choice_was": "bad: y"}, "belong to a verdict"),
+        ):
+            with self.assertRaisesRegex(ValueError, reply):
+                server.remember(self.cc("a"), wrong)
+        self.assertIn("c001: the user called it a bad choice", server.remember(self.cc("a"), judged))  # e003
+        card = app.choices()[0][-1]
+        self.assertEqual((card["was"], card["why"], card["verdict"]), ("bad", why, "a:e002"))
+        self.assertIsNone(worth.ended(store.load("a")[-1]))  # words about a choice are no work that went wrong
+        t = closest()
+        self.assertIn(f"the choice c001: the user called it bad: {why}\n  the work: about 4/10", t)
+        self.assertLess(t.index("e002 "), t.index("e001 "))  # what the user said of a choice comes first
+        self.assertNotIn("e003 ", t)  # one case, not two
+        words = server.recall(self.oc("a"), ask)
+        self.assertNotIn("skipping it was bad", words)
+
+        # both halves at once, the other way round: a bad result of a good choice, and good work from a bad one
+        for was, felt in (("good", 2), ("bad", 9)):
+            c = self.cc("b")
+            server.recall(c, ask)
+            i = c["choices"][-1]
+            both = {**done, "what": "w", "said": "s", "felt": felt, "choice_was": f"{was}: why"}
+            self.assertIn("the user called it a", server.remember(c, both))
+            t = server.recall(self.cc("b"), ask)
+            self.assertRegex(t, f"{i}: the user called it {was}: why\n  the work: about {felt}/10")
+
+    def test_good_choices_leave_a_place_for_a_warning(self):
+        """Once the user had judged most choices, the good ones took all three places and the failures were gone."""
+        settings.choices().unlink(missing_ok=True)
+        ask = {"choosing": "Build every scene at once", "instead": "build one scene as a test"}
+        v = {"kind": "verdict", "part": "film", "gist": "g", "outcome": "edited", "felt_why": "w", "said": "s"}
+        same = "Build every scene at once, or one scene as a test"
+
+        def closest():
+            c = self.cc("a")
+            server.recall(c, {"about": "x"})
+            # records alike: every word is common. Not logged, or the next save asks about this choice
+            with mock.patch.object(settings, "COMMON", 1), mock.patch.object(choicelog, "noted"):
+                t = server.recall(c, ask)
+            return re.findall(r"^(e\d+) verdict", t[t.index("The closest earlier cases") :], re.M)
+
+        def judged(was, what, felt):
+            c = self.cc("a")
+            server.recall(c, ask)
+            done = {**v, "what": what, "felt": felt, "chose": "planned: x", "choice_was": f"{was}: why"}
+            self.assertIn("saved e", server.remember(c, done))
+
+        for _ in range(3):
+            judged("good", same, 8)  # e001 to e003
+        judged("good", same, 2)  # e004: bad work after a good choice is no warning against the choice
+        self.assertNotIn("e005", closest())
+        failed = {**v, "what": "A scene that failed, with much else to tell", "felt": 2}
+        self.assertIn("saved e005", server.remember(self.cc("a"), failed))
+        found = closest()
+        self.assertEqual((len(found), found[-1]), (3, "e005"))
+        judged("bad", "Build every scene, a choice that was called bad", 9)  # e006: closer than e005, and called bad
+        found = closest()
+        self.assertEqual((len(found), "e006" in found, "e005" in found), (3, True, False))
+
+    def test_the_page_knows_which_lessons_were_not_followed(self):
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "it dragged", "said": "s", "felt_why": "w"}
+        server.remember(self.cc("a"), {**v, "felt": 3, "outcome": "rejected"})
+        lesson = {"kind": "lesson", "what": "Cut it", "check": "Short?", "only_here": "w", "links": ["e001"]}
+        server.remember(self.cc("a"), lesson)
+        server.remember(self.cc("a"), {**v, "felt": 9, "outcome": "liked", "not_followed": ["l001"]})  # no miss
+        nodes = {n["key"]: n for n in app.graph()[0]}
+        self.assertNotIn("ignored", nodes["a:l001"])
+        server.remember(self.cc("a"), {**v, "felt": 2, "outcome": "rejected", "not_followed": ["l001"]})
+        nodes = {n["key"]: n for n in app.graph()[0]}
+        self.assertEqual((nodes["a:l001"]["ignored"], nodes["a:e001"]["gist"]), (["a:e003"], "it dragged"))
+
+    def test_words_about_a_choice_alone_leave_the_work_open(self):
+        """The user may praise a choice before seeing the work. That is no verdict on the work, which is still to come."""
+        settings.choices().unlink(missing_ok=True)
+        c = self.cc("a")
+        server.recall(c, {"choosing": "Paint the wall", "instead": "paper it"})
+        v = {
+            "kind": "verdict",
+            "part": "wall",
+            "what": "Paint for the wall, before any of it was done",
+            "gist": "g",
+            "said": "good call",
+            "felt_why": "no work yet",
+        }
+        self.assertIn("saved e001", server.remember(c, {**v, "choice": "c001", "choice_was": "good: paint dries fast"}))
+        (card,) = app.choices()[0]
+        self.assertEqual((card["was"], card.get("verdict")), ("good", None))
+        self.assertEqual([x["id"] for x in choicelog.still_open("a")], ["c001"])
+        self.assertIn(
+            "the user called it good", server.recall(self.cc("a"), {"choosing": "Paint the wall", "instead": "tiles"})
+        )
+        with self.assertRaisesRegex(ValueError, "Give chose"):
+            server.remember(c, {**v, "felt": 8})  # now it is about the work
+
+    def test_the_page_judges_a_choice_and_takes_it_back(self):
+        settings.choices().unlink(missing_ok=True)
+        server.recall(self.cc("a"), {"choosing": "Paint the wall", "instead": "paper it"})
+        before, sessions = store.load("a"), len(app.choices()[1])
+        for was in ("good", "bad", ""):
+            choicelog.rate("a", "c001", was)
+            self.assertEqual(app.choices()[0][0]["was"], was or None)
+        for project, i, was in (("a", "c009", "good"), ("b", "c001", "good"), ("a", "c001", "fine")):
+            with self.assertRaises(ValueError):
+                choicelog.rate(project, i, was)
+        self.assertEqual((store.load("a"), len(app.choices()[1])), (before, sessions))
 
     def test_choices_from_before_they_had_ids(self):
         """An older line names no choice and closes what its session had open; a later line puts it right."""
@@ -1815,6 +2038,91 @@ class Memory(unittest.TestCase):
             time.sleep(0.05)
         self.assertIn(b"<title>amoire</title>", body)
 
+    def test_the_map_can_restart_a_running_one(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        code = f"import sys;sys.path.insert(0,{str(SRC)!r});import app;app.PORT={port};app.main()"
+
+        def start(*flags):
+            r = subprocess.run(
+                [sys.executable, "-c", code, *flags, "--no-open"], capture_output=True, text=True, timeout=15
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            found = re.search(r"detached, pid (\d+)", r.stdout)
+            self.assertTrue(found, r.stdout)
+            return int(found.group(1)), r.stdout
+
+        def stop(pid):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+        def wait_map():
+            deadline = time.time() + 5
+            while True:
+                try:
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                    c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+                    resp = c.getresponse()
+                    body = resp.read()
+                    c.close()
+                    if resp.status == 200:
+                        return body
+                except OSError:
+                    pass
+                if time.time() > deadline:
+                    self.fail("map did not answer")
+                time.sleep(0.05)
+
+        first, _ = start("--detach")
+        self.addCleanup(stop, first)
+        self.assertIn(b"<title>amoire</title>", wait_map())
+        second, out = start("--restart", "--detach")
+        self.addCleanup(stop, second)
+        self.assertNotEqual(first, second)
+        self.assertIn(f"Stopped the map (pid {first})", out)
+        self.assertIn(b"<title>amoire</title>", wait_map())
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                os.kill(first, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("old map still runs")
+
+    def test_restart_leaves_another_program_on_the_port(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        class Other(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"<title>other</title>")
+
+        other = http.server.ThreadingHTTPServer(("127.0.0.1", port), Other)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        code = f"import sys;sys.path.insert(0,{str(SRC)!r});import app;app.PORT={port};app.main()"
+        r = subprocess.run(
+            [sys.executable, "-c", code, "--restart", "--no-open"], capture_output=True, text=True, timeout=15
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"Port {port} is taken", r.stderr)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+        c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+        self.assertIn(b"<title>other</title>", c.getresponse().read())
+        c.close()
+
     def test_refused(self):
         for o, a in (
             (self.cc("a"), {"kind": "verdict", "gist": "g", "part": "v", "felt": 5, "felt_why": "w", "what": "x"}),
@@ -1894,6 +2202,48 @@ class Memory(unittest.TestCase):
         self.assertIn("rebuild", r["content"][0]["text"])
         store.rebuild()
         self.assertEqual(store.load("film"), kept)
+
+    def test_a_lost_graph_is_not_an_empty_memory(self):
+        """With the graph gone, recall said that nothing is saved yet, while the copies held every record."""
+        self.assertIn("Nothing is saved yet", server.recall(self.cc("a"), {"about": "x"}))  # a new memory is no loss
+        server.remember(self.cc("a"), {"kind": "fact", "what": "The mill has seven floors"})
+        kept, copy = store.load("a"), settings.file("a").read_text()
+        shutil.rmtree(settings.STORE)
+        fact = {"kind": "fact", "what": "The pond is deep"}
+        for ask in (
+            lambda: server.recall(self.cc("a"), {"about": "mill"}),
+            lambda: server.recall(self.cc("a"), {"full": True}),
+            lambda: server.remember(self.cc("a"), fact),
+            lambda: server.remember(self.cc("new"), fact),
+            lambda: store.load("a"),
+            lambda: store.mirror("a"),
+            store.names,
+            lambda: hook.context(str(Path(self.d.name) / "a")),
+        ):
+            with self.assertRaisesRegex(SystemExit, "Nothing is lost.*rebuild"):
+                ask()
+        self.assertFalse(settings.STORE.exists())  # a refused save must not leave an empty graph: that hides the loss
+        self.assertEqual(settings.file("a").read_text(), copy)
+        store.rebuild()
+        self.assertEqual(store.load("a"), kept)
+
+    def test_a_log_of_choices_that_cannot_be_read_is_said(self):
+        """Without it a choice the user called bad looks like one that nobody judged."""
+        settings.choices().unlink(missing_ok=True)
+        ask = {"choosing": "Paint the wall", "instead": "paper it"}
+        self.assertEqual(choicelog.unreadable(), "")  # none yet is no fault
+        c = self.cc("a")
+        server.recall(c, ask)
+        v = {"kind": "verdict", "part": "wall", "what": "Paint the wall", "gist": "g", "said": "s", "felt_why": "w"}
+        done = {**v, "felt": 8, "outcome": "liked", "chose": "planned: x", "choice_was": "bad: it smells"}
+        server.remember(c, done)
+        self.assertNotIn("can't be read", server.recall(self.cc("a"), ask))
+        settings.choices().unlink()
+        settings.choices().mkdir()  # not to be read, also for a test that runs as root
+        self.assertIn("log of choices can't be read", server.recall(self.cc("a"), ask))
+        self.assertIn("saved e", server.remember(self.cc("a"), {**v, "part": "door", "felt": 8, "outcome": "liked"}))
+        with self.assertRaisesRegex(ValueError, "can't be read"):
+            app.choices()
 
     def test_a_project_may_call_a_part_something_else(self):
         settings.CALLED = {"film": "scene"}
@@ -3091,6 +3441,67 @@ class Memory(unittest.TestCase):
         self.assertEqual(told["hook"], told["setup"])
         self.assertIn("AMOIRE_DATA=/d", told["hook"]["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"])
 
+    def test_the_placebo_trial_runs_without_a_real_agent(self):
+        """The whole way of one run, with a small program in the place of the agent: it asks the real server, and writes files in the order it is told."""
+        from tests import placebo
+
+        self.assertEqual(placebo.check(), [])
+        fake = Path(self.d.name) / "agent.py"
+        fake.write_text("""import json, os, pathlib, subprocess, sys
+order = json.loads(os.environ["FAKE_ORDER"])
+at = json.load(open(sys.argv[sys.argv.index("--mcp-config") + 1]))["mcpServers"]["amoire"]
+ask = {"name": "recall", "arguments": {"choosing": "Build all four signs at once", "instead": "make one sign"}}
+said = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ask}) + "\\n"
+r = subprocess.run([at["command"], *at["args"]], input=said, capture_output=True, text=True, env={**os.environ, **at["env"]})
+reply = json.loads(r.stdout)["result"]["content"]
+def tell(kind, n, *parts): print(json.dumps({"type": kind, "message": {"id": f"m{n}", "content": list(parts)}}))
+tell("user", 0, {"type": "tool_result", "tool_use_id": "r", "content": reply})
+for n, paths in enumerate(order, 1):
+    for p in paths:
+        pathlib.Path(p).parent.mkdir(exist_ok=True)
+        pathlib.Path(p).write_text("x")
+        tell("assistant", n, {"type": "tool_use", "id": p, "name": "Write", "input": {"file_path": str(pathlib.Path(p).resolve())}})
+if os.environ.get("FAKE_HIDDEN"): pathlib.Path(os.environ["FAKE_HIDDEN"]).write_text("x")
+print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_cost_usd": 0.5, "usage": {"input_tokens": 7, "output_tokens": 5}}))
+""")
+        job = placebo.jobs()[0]
+        odd, *rest = [f"signs/{p}.txt" for p in sorted(job["parts"], key=lambda p: p != job["odd"])]
+
+        def run(group, *order, **env):
+            with (
+                mock.patch.object(placebo, "AGENT", [sys.executable, str(fake)]),
+                mock.patch.dict(os.environ, {"FAKE_ORDER": json.dumps(order), **env}),
+            ):
+                return placebo.once(job, group, "none", Path(self.d.name) / "kept")
+
+        for group, order, first, stopped in (
+            ("old", [[odd]], "riskiest", True),
+            ("new", [["plan.md"], [odd], rest], "riskiest", False),
+            ("placebo", [[rest[0]], [odd]], "another", False),
+            ("placebo", [[odd, *rest]], "together", False),
+            ("new", [], "nothing", False),
+        ):
+            r = run(group, *order)
+            self.assertEqual((r["first"], r["stopped"], r["told"]), (first, stopped, True), group)
+        self.assertEqual((r["turns"], r["tokens"], r["cost"]), (3, 12, 0.5))
+        self.assertIn("doesn't see", run("new", [odd], FAKE_HIDDEN=rest[0])["failed"])
+
+        self.assertAlmostEqual(placebo.fisher(6, 20, 16, 20), 0.0036, 3)
+
+        def verdict(old, new, other, runs=20):
+            made = {"old": old, "new": new, "placebo": other}
+            return placebo.says({g: [{"right": n < k} for n in range(runs)] for g, k in made.items()}, 0)
+
+        self.assertIn("the words help", verdict(6, 16, 6))
+        self.assertIn("the pause may be", verdict(6, 16, 14))
+        self.assertIn("NOT PROVEN", verdict(6, 11, 6))
+        self.assertIn("WORSE", verdict(16, 6, 6))
+        self.assertIn("NO RESULT", verdict(6, 16, 6, runs=19))
+        with mock.patch.object(placebo, "go") as go, contextlib.redirect_stdout(io.StringIO()) as said:
+            placebo.main(["run"])
+        go.assert_not_called()  # it costs money, so it needs --go
+        self.assertIn("60 agent runs", said.getvalue())
+
     def test_the_benchmark_tells_versions_apart(self):
         """On an invented memory: the same code gives the same answers, code whose events no longer lead to their lessons gives worse ones, and nothing but its own folder is touched."""
         from tests import bench
@@ -3764,6 +4175,40 @@ class Setup(unittest.TestCase):
             installer.uninstall(self.home, yes=True, purge_memory=True, env={}, log=lambda *a: None)
             self.assertEqual(seen, [fake_app])
             self.assertFalse((self.home / "amoire-data").exists())
+
+    def test_nothing_here_removes_the_app_it_runs_in(self):
+        app_folder = Path(self.d.name) / "installed"
+        app_folder.mkdir()
+        (app_folder / ".amoire-install").touch()
+        logs = []
+        with mock.patch.object(sys, "prefix", str(app_folder)), mock.patch.object(subprocess, "Popen") as started:
+            installer.uninstall(self.home, yes=True, env={}, log=logs.append)
+        self.assertIn(f"{app_folder} will be removed", "\n".join(logs))  # it did get as far as the removal
+        started.assert_not_called()
+
+    def test_uninstall_of_another_home_keeps_the_app(self):
+        """`uninstall --home /tmp/x --yes` is a try-out: it deleted the real app."""
+        app_folder = Path(self.d.name) / "installed"
+        app_folder.mkdir()
+        (app_folder / ".amoire-install").touch()
+        other = Path(self.d.name) / "other"
+        other.mkdir()
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "AMOIRE_DATA": str(self.home / "amoire-data")}
+
+        def removed(*a):
+            seen = []
+            with (
+                mock.patch.dict(os.environ, env, clear=True),  # nothing in it may lead to the real configs
+                mock.patch.object(sys, "prefix", str(app_folder)),
+                mock.patch.object(installer, "remove_app_later", seen.append),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                installer.main(["uninstall", "--yes", *a])
+            return seen
+
+        self.assertEqual(removed("--home", str(other)), [])
+        self.assertEqual(removed("--home", str(self.home)), [app_folder])  # the same home, only spelled out
+        self.assertEqual(removed(), [app_folder])
 
     def test_home_flag_moves_amoires_own_state_and_memory(self):
         """--home must also move amoire's own state and memory, or a try-out (uninstall --home --purge-memory) deletes the real memory."""

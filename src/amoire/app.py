@@ -4,9 +4,10 @@
   python3 app.py            opens http://127.0.0.1:4747; Ctrl-C stops it
   python3 app.py --no-open  the same without opening the browser
   python3 app.py --detach   keeps running in the background after the terminal returns
+  python3 app.py --restart  stops a map already running on the port, then starts this one
 
-It reads the graph in data/graph, the memory itself, and never writes to it. The one thing it writes is how a choice
-ended, by a verdict or closed without one, in the log of choices, and which findings of the scan you keep as they are, each when you click for it. The page listens on this Mac only.
+It reads the graph in data/graph, the memory itself, and never writes to it. All it writes is, in the log of choices, how a
+choice ended, by a verdict or closed without one, and whether you call it good or bad, and which findings of the scan you keep as they are, each when you click for it. The page listens on this Mac only.
 Your own questions in Cypher: python3 memory.py ask "MATCH ..."
 """
 
@@ -14,13 +15,18 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import http.server
 import json
 import os
 import re
 import signal
+import socket
+import subprocess
 import sys
+import time
 import webbrowser
+from pathlib import Path
 from typing import Any
 
 import choicelog
@@ -34,7 +40,7 @@ from records import Record
 PORT = 4747
 MOST_POSTED = 10_000  # what the page sends is a few short names
 GROUPS = {**dict.fromkeys(settings.LESSONS, "lesson"), "verdict": "verdict"}  # everything else is "fact"
-DETAILS = "lesson ask check said date at part status score felt felt_why general when only_here via chose".split()
+DETAILS = "lesson ask check said gist date at part status score felt felt_why general when only_here via chose".split()
 HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -65,6 +71,11 @@ def graph() -> tuple[list[Node], list[Link]]:
             if key in won:  # counted here and not in the page, so that the map, recall and stats say the same
                 nodes[key]["helped"], nodes[key]["misled"] = won[key]
             links.append((key, "PART_OF", hub(nodes, links, name, r.get("part"))))
+    for name, recs in every.items():
+        for i, verdicts in worth.ignored(recs).items():  # it fitted, the work missed it, and nobody had followed it
+            key = i if ":" in i else f"{name}:{i}"
+            if key in nodes:
+                nodes[key].setdefault("ignored", []).extend(f"{name}:{x}" for x in verdicts if f"{name}:{x}" in shown)
     links += record_links(every, shown)
     general = [(key, "GENERAL", "general") for key, r in shown.items() if r.get("general")]
     if general:  # drawn, not stored: recall finds these by the job's words
@@ -150,6 +161,8 @@ def ending(project: str, verdict: str | None) -> dict[str, Any]:
 
 def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """What agents asked before a costly step, newest first, and how many sessions asked at all."""
+    if wrong := choicelog.unreadable():
+        raise ValueError(wrong)
     asked, sessions = choicelog.read()
 
     def key(choice: dict[str, Any], i: str) -> str:
@@ -157,7 +170,10 @@ def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
     out = [
         {
-            **{field: choice[field] for field in ("project", "at", "client", "choosing", "instead")},
+            **{
+                field: choice[field] for field in ("project", "id", "at", "client", "choosing", "instead", "was", "why")
+            },
+            "took": choicelog.TOOK.get(choice["took"]),
             "key": key(choice, choice["id"]),
             "shown": [key(choice, i) for i in choice["shown"]],
             **ending(choice["project"], choice["verdict"]),
@@ -221,7 +237,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         if not own or self.headers.get("Content-Type") != "application/json":
             self.send_data(403, {"error": "only this page may do that"})
             return
-        if self.path not in ("/api/link", "/api/keep"):
+        if self.path not in ("/api/link", "/api/keep", "/api/rate"):
             self.send_data(404, {"error": "not found"})
             return
         try:
@@ -229,6 +245,8 @@ class Page(http.server.BaseHTTPRequestHandler):
             sent = json.loads(body)
             if self.path == "/api/keep":
                 scan.keep(str(sent["finding"]))
+            elif self.path == "/api/rate":
+                choicelog.rate(*(str(sent[field]) for field in ("project", "choice", "was")))
             else:
                 scan.link(*(str(sent[field]) for field in ("project", "choice", "verdict")))
         except (KeyError, TypeError, ValueError) as error:
@@ -300,19 +318,104 @@ def detach() -> int | None:
     return None
 
 
+def is_map(port: int) -> bool:
+    """True when an amoire map answers on the local port."""
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        conn.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+        response = conn.getresponse()
+        body = response.read()
+        conn.close()
+        return response.status == 200 and b"<title>amoire</title>" in body
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def listener_pids(port: int) -> list[int]:
+    """Pids listening on the local port: /proc on Linux, lsof on macOS and other Unix."""
+    if Path("/proc/net/tcp").exists():
+        target = f"{port:04X}"
+        inodes: set[str] = set()
+        for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                lines = Path(name).read_text().splitlines()[1:]
+            except OSError:
+                continue
+            for line in lines:
+                parts = line.split()
+                if len(parts) > 9 and parts[3] == "0A" and parts[1].rsplit(":", 1)[-1].upper() == target:
+                    inodes.add(parts[9])
+        found: set[int] = set()
+        for proc in Path("/proc").iterdir():
+            if not proc.name.isdigit():
+                continue
+            try:
+                for fd in (proc / "fd").iterdir():
+                    link = os.readlink(fd)
+                    if link.startswith("socket:[") and link[8:-1] in inodes:
+                        found.add(int(proc.name))
+                        break
+            except OSError:
+                continue
+        return sorted(found)
+    try:
+        out = subprocess.run(
+            ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"], capture_output=True, text=True, timeout=2
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return sorted(int(x) for x in out.split() if x.isdigit())
+
+
+def port_free(port: int) -> bool:
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def stop_running(port: int) -> bool:
+    """Stop the map already running on the port, if there is one."""
+    if not is_map(port):
+        return False
+    pids = listener_pids(port)
+    if not pids:
+        sys.exit(f"The map is running at http://127.0.0.1:{port}, but its process could not be found.")
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            sys.exit(f"The map is running as pid {pid}, which this user cannot stop.")
+    deadline = time.time() + 5
+    while not port_free(port):
+        if time.time() > deadline:
+            sys.exit(f"The map (pid {', '.join(map(str, pids))}) did not stop within 5 seconds.")
+        time.sleep(0.05)
+    print(f"Stopped the map (pid {', '.join(map(str, pids))})", flush=True)
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
     parser.add_argument(
         "--detach", action="store_true", help="keep running in the background after the terminal returns"
     )
+    parser.add_argument("--restart", action="store_true", help="stop a map already running on the port, then start")
     options = parser.parse_args()
     settings.own_python()
     address = f"http://127.0.0.1:{PORT}"
+    if options.restart:
+        stop_running(PORT)
     try:
         web = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Page)
     except OSError:
-        sys.exit(f"Port {PORT} is taken. The map may already be open: {address}")
+        sys.exit(f"Port {PORT} is taken. The map may already be open: {address} (use --restart to replace it)")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     if options.detach:
         child = detach()

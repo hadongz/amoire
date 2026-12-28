@@ -120,6 +120,10 @@ WHICH_ELSEWHERE = (
     "A choice asked in another session has no verdict yet. If this verdict judges it, give its id under choice and, under "
     "chose, what was done in the end. If not: choice: none"
 )
+WHICH_WAY = (
+    'not saved: which way did {0} go? Send chose again, led by "planned: " (what you had asked recall about), "instead: " (the other '
+    'way) or "mix: ". Did the user also judge the choice itself, and not only the work? Then add choice_was'
+)
 ENDED = (
     "Does this verdict end what these older facts say? If so, save how it is now, with {0} or {1}. "
     "If they still hold, leave them:"

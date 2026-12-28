@@ -145,9 +145,10 @@ def pick(recs: list[Record], options: argparse.Namespace) -> list[Record]:
 
 
 def search(name: str | None, text: str, keep: Iterable[str]) -> list[dict[str, Any]]:
-    """Best match first, by the graph's full-text index, each with the lessons one link away: {id, group, near, weak}.
+    """Best match first, by the graph's full-text index, each with the lessons one link away: {id, group, near, weak, words}.
 
-    Only ids in keep are found or named. weak: it shares only words that are common in this project.
+    Only ids in keep are found or named. weak: it shares only words that are common in this project. words: how many
+    different ones it shares, not counting FILLER.
     """
     words, keep = re.findall(r"\w+", text), list(keep)
     if len(words) > MOST_TERMS:  # a pasted log. Under that, a word said twice still counts twice
@@ -174,7 +175,8 @@ def search(name: str | None, text: str, keep: Iterable[str]) -> list[dict[str, A
         )
     most = max(3, settings.COMMON * len(keep))  # 3: in a small memory every word is common
     telling = {i for holder in holders if len(holder["ids"]) <= most for i in holder["ids"]}
-    return [{**hit, "weak": hit["id"] not in telling} for hit in hits]
+    shared = collections.Counter(i for holder in holders if holder["w"] not in settings.FILLER for i in holder["ids"])
+    return [{**hit, "weak": hit["id"] not in telling, "words": shared[hit["id"]]} for hit in hits]
 
 
 def elsewhere(name: str | None, text: str, every: dict[str, list[Record]]) -> list[tuple[str, Record]]:
