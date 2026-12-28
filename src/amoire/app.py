@@ -284,7 +284,6 @@ class Page(http.server.BaseHTTPRequestHandler):
                 "links": links,
                 "choices": asked,
                 "sessions": sessions,
-                "hooks": {project: counts["hook"] for project, counts in choicelog.signals().items()},
             },
             ETag=tag,
         )

@@ -13,7 +13,7 @@ from typing import Any
 
 import settings
 import store
-from records import SECRET, check_no_secret, safe
+from records import check_no_secret, safe  # noqa: F401 - repair.py and migrate.py take them from here
 
 PAGE = 24000  # letters per reply. Claude Code cuts a command's output at 30,000 letters, OpenCode at 50,000
 MIN_SENTENCE = 3  # guess: words a record needs at least; an agent once sent in "placeholder"

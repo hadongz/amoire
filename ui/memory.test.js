@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { ago, choices, marked, metrics, perDay, pieces, results, ranking, trend } from "./src/memory.js"
+import { ago, choices, marked, metrics, perDay, pieces, results, trend } from "./src/memory.js"
 
 const now = new Date(2026, 0, 20, 12),
   rec = (key, group, date, more) => ({ key, group, kind: group, date, title: key, ...more })
@@ -23,24 +23,6 @@ test("metrics", () => {
   assert.equal(none.given, null)
   assert.equal(none.total, 0)
 })
-test("ranking", () => {
-  const { ranked, waiting } = ranking([
-    ...nodes.slice(0, -1),
-    rec("a:l2", "lesson", "2026-01-20", { helped: 2, misled: 0 }),
-    rec("a:l3", "lesson", "2026-01-02"),
-  ])
-  assert.deepEqual(
-    ranked.map((x) => [x.node.key, x.helped, x.misled, x.trust]),
-    [
-      ["a:l2", 2, 0, 1.25],
-      ["a:l1", 1, 1, 1],
-    ],
-  )
-  assert.deepEqual(
-    waiting.map((n) => n.key),
-    ["a:l3"],
-  )
-})
 test("choices", () => {
   const by = new Map([
       ["a:e1", { key: "a:e1", went: "wrong" }],
@@ -53,7 +35,6 @@ test("choices", () => {
       { project: "a", asked: 0, recall: false },
       { project: "b", asked: 1, recall: true },
     ],
-    hooks: { a: 3, b: 2 },
     choices: [
       { ...c, key: "1", choosing: "Build all", verdict: "a:e2", was: "bad", why: "no test first" },
       { ...c, key: "2", choosing: "Cut it", verdict: "a:e2" },
@@ -61,8 +42,7 @@ test("choices", () => {
     ],
   }
   const x = choices(g, "a", by)
-  assert.deepEqual([x.sessions, x.recalled, x.asked, x.hooks, x.good, x.bad, x.list.length], [2, 1, 1, 3, 0, 1, 2]) // the work went right, yet only what the user called good counts
-  assert.equal(choices(g, "", by).hooks, 5)
+  assert.deepEqual([x.sessions, x.recalled, x.asked, x.good, x.bad, x.list.length], [2, 1, 1, 0, 1, 2]) // the work went right, yet only what the user called good counts
   assert.deepEqual(
     x.list[0].cases.map((n) => n.key),
     ["a:e1"],
