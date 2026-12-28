@@ -1,4 +1,30 @@
-"""The tools that look something up: recall and feedback."""
+"""The tools that look something up: recall and feedback.
+
+How recall ranks. Names in capitals are the limits below or in settings.py; places count from 1.
+
+    text(q, r) = sum over the words w of q and the fields f of r of   idf(w, f) * n / (n + 1.2 * (0.25 + 0.75 * len / avg))
+    idf(w, f)  = ln(1 + (N - d + 0.5) / (d + 0.5))
+
+  BM25, as the graph's full-text index computes it (checked against this formula). n: how often w stands in f, len: words in
+  f, avg: their average, N: records that have f, d: those with w in it. N, d and avg count the records of all projects.
+
+  Before a job (pick), q = about:
+    score(lesson)  = sum of 1 / (place(e) + 1) over the events e linked to it, among the LOOK best by text
+                   + OWN_MATCH / place(lesson), if it is one of the MAX_LESSONS best lessons by text
+    of two equal   the higher strength(v) of a verdict v it is linked to
+    strength(v)    = |mark - 5| / 5 * |mark - average of the EXPECT marks before it| / 10, from the fourth mark on
+    shown          the MAX_LESSONS best lessons, and once a session up to MAX_OTHERS more, unranked. Of the MAX_FULL +
+                   MAX_TITLES best events those that share a telling word with q: MAX_FULL whole, the others as titles
+    telling        a word that at most max(3, COMMON * records) of the project's records have
+    not in it      how often a lesson helped or misled, and what the user said of a choice
+
+  Before a costly step (choice), q = choosing + instead:
+    closest        the CHOICE_LOOK best verdicts by text that share a telling word with q, and that went right or wrong,
+                   had a miss, or whose choice the user judged
+    order          1. choices the user judged   2. up to MAX_WARNINGS where the work went wrong   3. where it went right
+    shown          the first MAX_CHOICE. If none of them is a warning, the closest warning takes the last place
+    warning        the user called the choice bad, or did not judge it and the work went wrong
+"""
 
 from __future__ import annotations
 
@@ -494,6 +520,12 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
     # warning against the small tests that found the faults
     judged = [r for r in closest if r["id"] in rated]
     best = (judged + [r for r in mixed if r["id"] not in rated])[:MAX_CHOICE]
+    # with most choices judged, good ones took every place: in 7 of 14 past choices no warning was left (measured). Failed
+    # work after a choice the user called good is none
+    called_bad = {i for i, choices in asked.items() if any(x["was"] == "bad" for x in choices)}
+    warns = [r for r in closest if r["id"] in called_bad or r["id"] not in rated and worth.ended(r) == "wrong"]
+    if warns and not any(r in warns for r in best):
+        best[-1] = warns[0]
     best.sort(key=lambda r: (r["id"] not in rated, closest.index(r)))
     if name == session["project"]:
         choicelog.noted(session, "choice", choosing=choosing, instead=instead, shown=[r["id"] for r in best])

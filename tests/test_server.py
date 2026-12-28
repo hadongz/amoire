@@ -1284,6 +1284,39 @@ class Memory(unittest.TestCase):
             t = server.recall(self.cc("b"), ask)
             self.assertRegex(t, f"{i}: the user called it {was}: why\n  the work: about {felt}/10")
 
+    def test_good_choices_leave_a_place_for_a_warning(self):
+        """Once the user had judged most choices, the good ones took all three places and the failures were gone."""
+        settings.choices().unlink(missing_ok=True)
+        ask = {"choosing": "Build every scene at once", "instead": "build one scene as a test"}
+        v = {"kind": "verdict", "part": "film", "gist": "g", "outcome": "edited", "felt_why": "w", "said": "s"}
+        same = "Build every scene at once, or one scene as a test"
+
+        def closest():
+            c = self.cc("a")
+            server.recall(c, {"about": "x"})
+            # records alike: every word is common. Not logged, or the next save asks about this choice
+            with mock.patch.object(settings, "COMMON", 1), mock.patch.object(choicelog, "noted"):
+                t = server.recall(c, ask)
+            return re.findall(r"^(e\d+) verdict", t[t.index("The closest earlier cases") :], re.M)
+
+        def judged(was, what, felt):
+            c = self.cc("a")
+            server.recall(c, ask)
+            done = {**v, "what": what, "felt": felt, "chose": "planned: x", "choice_was": f"{was}: why"}
+            self.assertIn("saved e", server.remember(c, done))
+
+        for _ in range(3):
+            judged("good", same, 8)  # e001 to e003
+        judged("good", same, 2)  # e004: bad work after a good choice is no warning against the choice
+        self.assertNotIn("e005", closest())
+        failed = {**v, "what": "A scene that failed, with much else to tell", "felt": 2}
+        self.assertIn("saved e005", server.remember(self.cc("a"), failed))
+        found = closest()
+        self.assertEqual((len(found), found[-1]), (3, "e005"))
+        judged("bad", "Build every scene, a choice that was called bad", 9)  # e006: closer than e005, and called bad
+        found = closest()
+        self.assertEqual((len(found), "e006" in found, "e005" in found), (3, True, False))
+
     def test_the_page_knows_which_lessons_were_not_followed(self):
         v = {"kind": "verdict", "part": "film", "what": "w", "gist": "it dragged", "said": "s", "felt_why": "w"}
         server.remember(self.cc("a"), {**v, "felt": 3, "outcome": "rejected"})

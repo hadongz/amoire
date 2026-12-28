@@ -130,7 +130,7 @@ Just work. The agent is told when to call the three tools:
 
 | Tool | When | What happens |
 |---|---|---|
-| `recall` | before a job you will judge | it gets the lessons, past verdicts and facts that fit, and a few steps to think through. Asked about a costly step, it gets up to three similar cases, those where you judged the choice itself first. The mark of the work never counts as a judgement of the choice |
+| `recall` | before a job you will judge | it gets the lessons, past verdicts and facts that fit, and a few steps to think through. Asked about a costly step, it gets up to three similar cases, those where you judged the choice itself first, with one place kept for a warning. The mark of the work never counts as a judgement of the choice |
 | `feedback` | when you comment, before it fixes anything | it gets the general ideas behind your earlier feedback, each with a question to ask of the whole work |
 | `remember` | when you judge the work | it saves your verdict, a fact, a lesson or an idea. "Good choice, bad result" is kept as both: the choice was good, the work was not. The agent may word the record, but your exact words are kept with it |
 
