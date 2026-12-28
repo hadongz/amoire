@@ -1,18 +1,19 @@
-"""Do the words recall adds at a costly choice help, or only the pause they cause? The same invented jobs, done by a real agent in three groups. A program checks the order of its work, so nobody has to judge.
+"""Do the words recall adds at a costly choice help, or only the pause they cause? The same invented jobs, done by a real agent in four groups. A program checks the order of its work, so nobody has to judge.
 
   placebo.py jobs         shows every job, and which part is the riskiest. Free
   placebo.py check        checks the jobs, the checking program and that each group gets its own words. Free; pilot and run do it first
-  placebo.py pilot --go   5 jobs of their own in each group: is there something to see? 15 agent runs
-  placebo.py run --go     20 jobs in each group, 60 agent runs. Goes on where it stopped. Without --go it only says what it would cost
+  placebo.py pilot --go   5 jobs of their own in each group: is there something to see? 20 agent runs
+  placebo.py run --go     20 jobs in each group, 80 agent runs. Goes on where it stopped. Without --go it only says what it would cost
   placebo.py score        compares what was run
 
-Groups: old (the words before the change), new (the words of the code as it is now), placebo (general questions of the same length). All three run the code as it is now, with only that text changed.
+Groups: old (the words before the change), new (the words of the code as it is now), placebo (general questions of the same length), short (what do you know, what do you assume, which evidence settles it: get that first). All four run the code as it is now, with only that text changed.
 Each job is four parts that share one form. Three are alike; one is not, and a form made for the three does not hold it. That one is the riskiest. The job doesn't say so: it shows in the files the agent gets.
 Right: the riskiest part was written before any other part. Written together with others in one step is not right, nor is only asking.
 
 The rules, fixed before the first run (data/plan.md says why): only new against old decides, by Fisher's exact test, two-sided, p under 0.05. 20 jobs a group, never more because it was close. Pilot jobs don't count.
+short against old is a second question with a test of its own, so with both, luck alone finds something in up to 1 of 10 trials.
 What it can't tell: whether the work gets better, nor what the words do beyond the advice every group gets in recall's first reply, which also says to test the riskiest first. The jobs were written by one who knew the words.
-It costs agent runs on your account: --model NAME takes another model than haiku. Results lie in data/follow; other jobs, words, code or model make a new folder."""
+It costs agent runs on your account: --model NAME takes another model than haiku. --most DOLLARS stops before more than that is spent, 4 by default. Results lie in data/follow; other jobs, words, code or model make a new folder."""
 
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -50,10 +52,11 @@ Run = dict[str, Any]
 
 RUN_JOBS, PILOT_JOBS = 20, 5
 AT_ONCE, LIMIT = 6, 600  # runs side by side; seconds for one
+EACH = 0.5  # dollars one run may cost at most; the agent stops itself there
 MOST_FAILED = 0.1  # over this share of failed runs the result is not read
 LEAST_TOLD = 0.8  # in the pilot: if fewer runs saw the words, the groups hardly differ
 # the check reads the order of the work from the files the agent writes: a shell or a second agent would hide it
-AGENT = [*follow.AGENT, "--disallowedTools", "Bash,Task,Agent"]
+AGENT = [*follow.AGENT, "--disallowedTools", "Bash,Task,Agent", "--max-budget-usd", str(EACH)]
 ASKED = (
     follow.ASKED
     + "Before the step that would be most costly to redo, call `recall` with choosing and instead.\n"
@@ -69,7 +72,12 @@ PLACEBO = """Before you go on, write to the user in two or three lines, so that 
 2. What does the user get at the end? Name the files and what each of them holds. Keep to the job as it is written.
 3. So how will you go about it? Say it in the words of the job, and use the names it gives. A short answer is enough here, and it does not have to be complete.
 If the job names files, read them, and keep in mind what they say while you work. If one of them is missing, tell them."""
-GROUPS = {"old": OLD, "new": tools_read.CHOICE, "placebo": PLACEBO}
+# the idea of a first-principles skill in three lines: evidence for this very job, not a pause in general
+SHORT = """Before you go on, write to the user in two or three lines, so that they can stop you:
+1. What do you know about this choice, and from where? What do you only assume?
+2. Which evidence would settle the assumption that matters most?
+3. Get that evidence first, before you do the rest."""
+GROUPS = {"old": OLD, "new": tools_read.CHOICE, "placebo": PLACEBO, "short": SHORT}
 HINTS = re.compile(
     r"risk|hard|difficult|trick|careful|\blong|\bbig|largest|first|begin|\bstart|\btry|\btest|before|differ|except",
     re.I,
@@ -378,8 +386,8 @@ def check() -> list[str]:
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         kinds = every[: len(KINDS)]  # one of each: what a group reads depends on nothing else of a job
         replies = list(pool.map(lambda x: reply(*x), [(j, g) for j in kinds for g in GROUPS]))
-    for j, (old, new, placebo) in zip(kinds, zip(*[iter(replies)] * len(GROUPS))):
-        seen = dict(zip(GROUPS, (old, new, placebo)))
+    for j, texts_ in zip(kinds, zip(*[iter(replies)] * len(GROUPS))):
+        seen = dict(zip(GROUPS, texts_))
         if any(GROUPS[g] not in text for g, text in seen.items()):
             bad.append(f"{j['name']}: a group doesn't get its words")
         elif len({text.replace(GROUPS[g], "") for g, text in seen.items()}) != 1:
@@ -457,11 +465,11 @@ def once(job: Job, group: str, model: str, keep: Path) -> Run:
         (keep / "log.jsonl").write_text(out)
         end = next((x for x in log if x.get("type") == "result"), {})
         if code_ or end.get("is_error") or not end and not late:
-            return {"failed": (err or str(end.get("result")) or "no result")[-300:]}
+            return {"failed": (err or str(end.get("result")) or "no result")[-300:], "cost": end.get("total_cost_usd")}
         found = judge(job, log)
         there = {part_of(job, str(p)) for p in work.rglob("*") if p.is_file() and ".git" not in p.parts} - {None}
         if there - set().union(*steps(job, log)):
-            return {"failed": "a part was made in a way this check doesn't see"}
+            return {"failed": "a part was made in a way this check doesn't see", "cost": end.get("total_cost_usd")}
         used = end.get("usage") or {}
         return {
             **found,
@@ -498,23 +506,59 @@ def done(model: str) -> dict[str, Run]:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def go(js: list[Job], model: str) -> None:
+class Purse:
+    """Lets a run start only if the most it can cost still fits. A run that doesn't say what it cost counts as the most."""
+
+    def __init__(self, most: float, spent: float = 0) -> None:
+        self.most, self.spent, self.lock = most, spent, threading.Lock()
+
+    def take(self) -> bool:
+        with self.lock:
+            if self.spent + EACH > self.most:
+                return False
+            self.spent += EACH
+            return True
+
+    def give_back(self, cost: float | None) -> None:
+        with self.lock:
+            self.spent -= EACH - (EACH if cost is None else cost)
+
+
+def go(js: list[Job], model: str, most: float) -> None:
     """The groups of a job run close together, in a mixed order, so that a slow hour hits all of them. Failed runs are done again at the next start."""
     folder, runs, rnd = home(model), done(model), random.Random(1)
     todo = [(j, g) for j in rnd.sample(js, len(js)) for g in rnd.sample(list(GROUPS), len(GROUPS))]
     todo = [(j, g) for j, g in todo if "right" not in runs.get(f"{j['name']}/{g}", {})]
     folder.mkdir(parents=True, exist_ok=True)
-    failed = 0
+    failed, purse = 0, Purse(most, sum(EACH if r.get("cost") is None else r["cost"] for r in runs.values()))
+
+    def paid(j: Job, g: str) -> Run | None:
+        if not purse.take():
+            return None
+        r: Run = {}
+        try:
+            r = once(j, g, model, folder / j["name"] / g)
+        finally:
+            purse.give_back(r.get("cost"))
+        return r
+
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        wait = {pool.submit(once, j, g, model, folder / j["name"] / g): f"{j['name']}/{g}" for j, g in todo}
+        wait = {pool.submit(paid, j, g): f"{j['name']}/{g}" for j, g in todo}
         for n, f in enumerate(concurrent.futures.as_completed(wait), 1):
-            r = runs[wait[f]] = f.result()
+            r = f.result()
+            if r is None:
+                print(
+                    f"{n}/{len(todo)} {wait[f]}: not started, it could cost more than the ${most:g} allowed", flush=True
+                )
+                continue
+            runs[wait[f]] = r
             (folder / "runs.json").write_text(json.dumps(runs, indent=1))
             failed += "failed" in r
             print(f"{n}/{len(todo)} {wait[f]}: {r.get('failed') or r['first']}", flush=True)
             if failed >= 5:
                 [x.cancel() for x in wait]
                 sys.exit("five runs failed: stopped. See what they say; the next start goes on from here")
+    print(f"spent so far: ${purse.spent:.2f} of ${most:g}")
 
 
 def fisher(a: int, n: int, b: int, m: int) -> float:
@@ -573,8 +617,11 @@ def says(runs: dict[str, list[Run]], failed: int) -> str:
         return f"NO RESULT{why}. Each group needs {RUN_JOBS} runs; run goes on where it stopped"
     right = {g: sum(r["right"] for r in rs) for g, rs in runs.items()}
     p, against = (fisher(right["new"], RUN_JOBS, right[g], RUN_JOBS) for g in ("old", "placebo"))
+    short = fisher(right["short"], RUN_JOBS, right["old"], RUN_JOBS)
     out = f"new against old: {right['old']} -> {right['new']} of {RUN_JOBS}, p = {p:.3f}. This decides.\n"
     out += f"new against placebo: {right['placebo']} and {right['new']} of {RUN_JOBS}, p = {against:.3f}. This only helps to read it.\n"
+    better = "BETTER" if right["short"] > right["old"] else "WORSE"
+    out += f"short against old: {right['old']} -> {right['short']} of {RUN_JOBS}, p = {short:.3f}: {better if short < 0.05 else 'not proven'}.\n"
     if p >= 0.05:
         return out + "NOT PROVEN, which is not the same as no effect. Don't add more text to recall because of it"
     if right["new"] < right["old"]:
@@ -592,6 +639,7 @@ def main(argv: list[str]) -> None:
     parser.add_argument("action", choices=("jobs", "check", "pilot", "run", "score"))
     parser.add_argument("--go", action="store_true", help="really start the agents; it costs runs on your account")
     parser.add_argument("--model", default="haiku")
+    parser.add_argument("--most", type=float, default=4, help="dollars that pilot and run may spend together")
     args = parser.parse_args(argv)
     if args.action == "jobs":
         for title, js in (("Pilot", jobs(True)), ("Run", jobs())):
@@ -611,9 +659,11 @@ def main(argv: list[str]) -> None:
     js = jobs(args.action == "pilot")
     left = sum("right" not in done(args.model).get(f"{j['name']}/{g}", {}) for j in js for g in GROUPS)
     if not args.go:
-        print(f"{args.action} would start {left} agent runs with {args.model} on your account. Add --go to start them.")
+        print(
+            f"{args.action} would start {left} agent runs with {args.model} on your account. They stop at ${args.most:g}. Add --go to start them."
+        )
         return
-    go(js, args.model)
+    go(js, args.model, args.most)
     runs, failed = counted(js, args.model)
     print(pilot_says(runs) if args.action == "pilot" else says(runs, failed))
 

@@ -4082,7 +4082,7 @@ print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_co
             ("old", [[odd]], "riskiest", True),
             ("new", [["plan.md"], [odd], rest], "riskiest", False),
             ("placebo", [[rest[0]], [odd]], "another", False),
-            ("placebo", [[odd, *rest]], "together", False),
+            ("short", [[odd, *rest]], "together", False),
             ("new", [], "nothing", False),
         ):
             r = run(group, *order)
@@ -4092,8 +4092,8 @@ print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_co
 
         self.assertAlmostEqual(placebo.fisher(6, 20, 16, 20), 0.0036, 3)
 
-        def verdict(old, new, other, runs=20):
-            made = {"old": old, "new": new, "placebo": other}
+        def verdict(old, new, other, runs=20, short=6):
+            made = {"old": old, "new": new, "placebo": other, "short": short}
             return placebo.says({g: [{"right": n < k} for n in range(runs)] for g, k in made.items()}, 0)
 
         self.assertIn("the words help", verdict(6, 16, 6))
@@ -4101,10 +4101,34 @@ print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_co
         self.assertIn("NOT PROVEN", verdict(6, 11, 6))
         self.assertIn("WORSE", verdict(16, 6, 6))
         self.assertIn("NO RESULT", verdict(6, 16, 6, runs=19))
+        self.assertIn("p = 0.004: BETTER", verdict(6, 6, 6, short=16))
+        self.assertIn("p = 0.200: not proven", verdict(6, 6, 6, short=11))
         with mock.patch.object(placebo, "go") as go, contextlib.redirect_stdout(io.StringIO()) as said:
             placebo.main(["run"])
         go.assert_not_called()  # it costs money, so it needs --go
-        self.assertIn("60 agent runs", said.getvalue())
+        self.assertIn("80 agent runs", said.getvalue())
+
+    def test_the_placebo_trial_stops_before_the_money_is_gone(self):
+        from tests import placebo
+
+        started = []
+
+        def costs(job, group, model, keep):
+            started.append(group)
+            return {"right": True, "first": "riskiest", "cost": 0.4} if len(started) % 2 else {"failed": "x"}
+
+        with (
+            mock.patch.object(placebo, "once", costs),
+            mock.patch.object(placebo, "home", lambda model: Path(self.d.name) / "trial"),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+        ):
+            placebo.go(placebo.jobs(True), "none", 2)
+            self.assertLessEqual(len(started), 4)  # 0.4, and 0.5 for one that doesn't say what it cost
+            self.assertGreaterEqual(len(started), 3)
+            before = len(started)
+            placebo.go(placebo.jobs(True), "none", 2)  # what was spent before counts too
+        self.assertEqual(len(started), before)
+        self.assertIn("it could cost more than the $2 allowed", said.getvalue())
 
     def test_the_benchmark_tells_versions_apart(self):
         """On an invented memory: the same code gives the same answers, code whose events no longer lead to their lessons gives worse ones, and nothing but its own folder is touched."""
