@@ -2334,6 +2334,71 @@ class Memory(unittest.TestCase):
             [p.read_text() for p in settings.BACKUP.glob("film-*.jsonl")], [before]
         )  # the day's backup: how it was before
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node")
+    def test_the_opencode_plugin_asks_for_every_new_message(self):
+        """OpenCode sends {role, content: [{type, text}]}. The plugin looked for parts, so every prompt was empty and
+        the first answer served all chats of the folder."""
+        d = Path(self.d.name)
+        stub = d / "stub.py"
+        stub.write_text(
+            "import json, pathlib, sys\n"
+            f"log = pathlib.Path({str(d / 'calls')!r})\n"
+            "asked = json.load(sys.stdin)['prompt']\n"
+            "past = log.read_text() if log.exists() else ''\n"
+            "log.write_text(past + json.dumps([asked, sys.argv[1:]]) + '\\n')\n"
+            "if asked == 'fails' and 'fails' not in past: sys.exit('no graph')\n"
+            "print(json.dumps({'additionalContext': '' if asked == 'nothing' else 'for ' + asked}))\n"
+        )
+        (d / "plugin.mjs").write_text(appconfig.hook_text("opencode", [sys.executable, str(stub)]))
+        (d / "run.mjs").write_text(
+            "import plugin from './plugin.mjs'\n"
+            "let hook\n"
+            "await plugin.setup({ location: { directory: '/w' }, session: { hook: async (_, f) => { hook = f } } })\n"
+            "for (const event of JSON.parse(process.argv[2])) {\n"
+            "  event.system = []; hook(event); console.log(JSON.stringify(event.system.map((x) => x.text)))\n"
+            "}\n"
+        )
+
+        def chat(i: str, *said: object) -> dict[str, object]:
+            messages = [
+                m
+                for text in said
+                for m in (
+                    {"role": "user", "content": text},
+                    {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+                )
+            ]
+            return {"sessionID": i, "messages": messages}
+
+        def block(text: str) -> list[dict[str, str]]:
+            return [{"type": "text", "text": text}, {"type": "file", "url": "x"}]
+
+        events = [
+            chat("one", block("paint")),
+            chat("one", block("paint")),  # the next step of the same turn: kept
+            chat("one", block("paint"), block("tile")),
+            chat("one", block("paint"), block("tile"), block("paint")),  # the same words later
+            chat("two", block("paint")),  # and in a new chat
+            chat("two", "as a string"),
+            {"sessionID": "two", "messages": [{"role": "user", "parts": block("in parts")}]},
+            chat("three", block("fails")),
+            chat("three", block("fails")),
+            chat("four", block("nothing")),
+            chat("four", block("nothing")),
+        ]
+        done = subprocess.run(["node", str(d / "run.mjs"), json.dumps(events)], capture_output=True, text=True)
+        told = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual(
+            [x[0] if x else None for x in told],
+            ["for paint", "for paint", "for tile", "for paint", "for paint", "for as a string", "for in parts", None]
+            + ["for fails", None, None],
+            done.stderr,
+        )
+        calls = [json.loads(line) for line in (d / "calls").read_text().splitlines()]
+        asked = ["paint", "tile", "paint", "paint", "as a string", "in parts", "fails", "fails", "nothing", "nothing"]
+        self.assertEqual([prompt for prompt, _ in calls], asked)
+        self.assertEqual({tuple(args) for _, args in calls}, {("--json",)})  # a prompt in the arguments shows in ps
+
     def test_guess_stays_sealed_in_questions(self):
         self.film(
             {
