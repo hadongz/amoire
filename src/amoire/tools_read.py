@@ -534,6 +534,8 @@ def choice(session: Session, args: dict[str, Any], name: str | None, mine: list[
         chose = CHOSE.format(f", and choice: {i}" if i else "")
     else:
         chose = CHOSE.format("")
+    if wrong := choicelog.unreadable():
+        chose += f"\n\nNote: {wrong}."
     if not best:
         return (
             "No verdict here on a similar choice. That means nothing is known, not that it is safe: if it is costly to redo, let the "

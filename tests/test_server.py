@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import sqlite3
@@ -2201,6 +2202,48 @@ class Memory(unittest.TestCase):
         self.assertIn("rebuild", r["content"][0]["text"])
         store.rebuild()
         self.assertEqual(store.load("film"), kept)
+
+    def test_a_lost_graph_is_not_an_empty_memory(self):
+        """With the graph gone, recall said that nothing is saved yet, while the copies held every record."""
+        self.assertIn("Nothing is saved yet", server.recall(self.cc("a"), {"about": "x"}))  # a new memory is no loss
+        server.remember(self.cc("a"), {"kind": "fact", "what": "The mill has seven floors"})
+        kept, copy = store.load("a"), settings.file("a").read_text()
+        shutil.rmtree(settings.STORE)
+        fact = {"kind": "fact", "what": "The pond is deep"}
+        for ask in (
+            lambda: server.recall(self.cc("a"), {"about": "mill"}),
+            lambda: server.recall(self.cc("a"), {"full": True}),
+            lambda: server.remember(self.cc("a"), fact),
+            lambda: server.remember(self.cc("new"), fact),
+            lambda: store.load("a"),
+            lambda: store.mirror("a"),
+            store.names,
+            lambda: hook.context(str(Path(self.d.name) / "a")),
+        ):
+            with self.assertRaisesRegex(SystemExit, "Nothing is lost.*rebuild"):
+                ask()
+        self.assertFalse(settings.STORE.exists())  # a refused save must not leave an empty graph: that hides the loss
+        self.assertEqual(settings.file("a").read_text(), copy)
+        store.rebuild()
+        self.assertEqual(store.load("a"), kept)
+
+    def test_a_log_of_choices_that_cannot_be_read_is_said(self):
+        """Without it a choice the user called bad looks like one that nobody judged."""
+        settings.choices().unlink(missing_ok=True)
+        ask = {"choosing": "Paint the wall", "instead": "paper it"}
+        self.assertEqual(choicelog.unreadable(), "")  # none yet is no fault
+        c = self.cc("a")
+        server.recall(c, ask)
+        v = {"kind": "verdict", "part": "wall", "what": "Paint the wall", "gist": "g", "said": "s", "felt_why": "w"}
+        done = {**v, "felt": 8, "outcome": "liked", "chose": "planned: x", "choice_was": "bad: it smells"}
+        server.remember(c, done)
+        self.assertNotIn("can't be read", server.recall(self.cc("a"), ask))
+        settings.choices().unlink()
+        settings.choices().mkdir()  # not to be read, also for a test that runs as root
+        self.assertIn("log of choices can't be read", server.recall(self.cc("a"), ask))
+        self.assertIn("saved e", server.remember(self.cc("a"), {**v, "part": "door", "felt": 8, "outcome": "liked"}))
+        with self.assertRaisesRegex(ValueError, "can't be read"):
+            app.choices()
 
     def test_a_project_may_call_a_part_something_else(self):
         settings.CALLED = {"film": "scene"}

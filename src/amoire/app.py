@@ -161,6 +161,8 @@ def ending(project: str, verdict: str | None) -> dict[str, Any]:
 
 def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """What agents asked before a costly step, newest first, and how many sessions asked at all."""
+    if wrong := choicelog.unreadable():
+        raise ValueError(wrong)
     asked, sessions = choicelog.read()
 
     def key(choice: dict[str, Any], i: str) -> str:

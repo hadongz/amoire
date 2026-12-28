@@ -105,6 +105,21 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
     return asked, sessions
 
 
+def unreadable() -> str:
+    """Why the log can't be read, or nothing; no log yet is no fault. read() goes on without it, so that no save fails
+    on it, but whoever shows what was judged has to say that it is missing.
+    """
+    try:
+        settings.choices().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except OSError as error:
+        return (
+            f"the log of choices can't be read, so what the user said of them is missing here: {error}. Tell the user"
+        )
+    return ""
+
+
 def mark(r: Record) -> str:
     """Changes when what a lesson says or asks does."""
     said = "\n".join(str(r.get(field) or "") for field in ("tag", "short", "what", "check", "ask"))
