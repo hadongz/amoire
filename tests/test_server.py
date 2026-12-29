@@ -1369,6 +1369,25 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Give chose"):
             server.remember(c, {**v, "felt": 8})  # now it is about the work
 
+    def test_a_fact_with_the_users_words_names_the_open_choice(self):
+        """A pick with "I like it" was saved as a fact, and the choice never heard of it."""
+        settings.choices().unlink(missing_ok=True)
+        c = self.cc("a")
+        fact = {"kind": "fact", "title": "Angle 1 picked", "what": "Angle 1 was picked", "said": "I like angle 1"}
+        self.assertNotIn("still waits", server.remember(c, fact))  # no choice was asked about
+        server.recall(c, {"choosing": "Write the brief", "instead": "start with the script"})
+        reply = server.remember(c, {**fact, "title": "Hook", "what": "Their hook opens it", "still_true": ["f001"]})
+        self.assertRegex(reply, r"^saved f002 in a\n.*still waits.*\nc001 \S+: Write the brief\n")
+        ours = {"kind": "fact", "title": "Length", "what": "Clips last a minute", "still_true": ["f001", "f002"]}
+        self.assertNotIn("still waits", server.remember(c, ours))  # nothing the user said
+        other = {**fact, "title": "Music", "what": "Music is quiet", "still_true": ["f001", "f002", "f003"]}
+        self.assertNotIn("still waits", server.remember(self.cc("a"), other))  # the choice of another session
+        v = {"kind": "verdict", "part": "brief", "what": "The brief", "gist": "g", "said": "I like angle 1", "felt": 8}
+        v |= {"felt_why": "w", "outcome": "liked", "chose": "planned: brief first", "choice": ["c001"]}
+        self.assertIn("saved e001", server.remember(c, v))
+        last = {**other, "title": "Voice", "what": "The voice is calm", "still_true": ["f001", "f002", "f003", "f004"]}
+        self.assertNotIn("still waits", server.remember(c, last))  # judged by now
+
     def test_a_choice_closes_by_itself_after_a_day_and_a_late_verdict_still_counts(self):
         """Nobody has to close them one by one. The next verdict in time is often about something else, so none is linked."""
         now = datetime.datetime.now(datetime.timezone.utc)

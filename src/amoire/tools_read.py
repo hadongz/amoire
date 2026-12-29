@@ -91,13 +91,13 @@ STEPS_AGAIN = (
 
 ID = re.compile(r"(?:[\w.-]+:)?[eifrlt]\d{3,}")
 STEPS = "Reason before you act: the steps from the first reply of this session still hold. If you don't have them, full: true brings them."
-CHOICE = """Before you go on, write to the user in two or three lines, so that they can stop you:
+CHOICE = """Before you go on, write the user two or three lines, so that they can stop you:
 1. Which case is most like this choice? If none is, say why.
 2. What is different this time? Name something they can check. A rule may bend for a reason, not for hope.
 3. So what do you choose? If the user called a choice like it bad and nothing is different, take the other way. A low mark alone does not make a choice bad.
-If it is costly to redo, first show them the smallest version that holds the riskiest part, not just the first. If you skip that, tell them."""
+If it is costly to redo, first show them the smallest version that holds the riskiest part, not just the first. If you skip that, say so."""
 ABOUT_LEFT = "\n\nabout was not looked up beside the choice: this session has the lessons already. For more, call recall with about alone."
-CHOSE = " When they have judged the work, give remember what you chose in the end, under chose{0}."
+CHOSE = " If they like or dislike it, save a verdict, with what you did under chose{0}. You may ask if it was good."
 IN_HOOK = "What we learned in {0}"
 WAITING = "\nChoices the user has not judged yet. If they judge that work, give remember its id under choice, and under chose what was done in the end:\n"
 

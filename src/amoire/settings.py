@@ -146,6 +146,13 @@ WHICH_ELSEWHERE = (
     "A choice asked in another session has no verdict yet. If this verdict judges it, give its id under choice and, under "
     "chose, what was done in the end. If not: choice: none"
 )
+# after a fact with the user's words, while a choice of the same session is open: "I like angle 1, but is it a fact?" was
+# saved as a fact alone, and the choice never heard of it (one real case, 2026-12-29)
+STILL_OPEN = (
+    "Your choice still waits for the user's word:\n{0}\nWas their reply positive or negative, about that work or the choice? Then save it "
+    "as a verdict too, without asking them. If they asked about the choice, answer first and save no verdict yet. If neither, you may "
+    "tell them in a line what you chose, instead of what, and ask if it was a good choice"
+)
 WHICH_WAY = (
     'not saved: which way did {0} go? Send chose again, led by "planned: " (what you had asked recall about), "instead: " (the other '
     'way) or "mix: ". Did the user also judge the choice itself, and not only the work? Then add choice_was'
