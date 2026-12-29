@@ -250,7 +250,10 @@ def open_points(
 ) -> list[str]:
     """What has to be asked about a record by itself. The marks are the agent's own report: credit needs something the user said."""
     out = []
-    if not text(args, "title") and len(r["what"].split()) > 8:  # cut there, titles ended in the middle of a sentence
+    title = text(args, "title").split()
+    if len(title) > settings.TITLE:
+        out.append(settings.LONG_TITLE.format(len(title), " ".join(title)))
+    elif not title and len(r["what"].split()) > settings.TITLE:
         out.append(settings.NO_TITLE)
     if r["type"] != "verdict":
         return out
@@ -561,7 +564,7 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "date": datetime.date.today().isoformat(),
         "part": args.get("part"),
         "for": split(args.get("area")),
-        "tag": " ".join((text(args, "title") or what).split()[:8]),
+        "tag": " ".join((text(args, "title") or what).split()[: settings.TITLE]),
         "what": what,
         "ask": args.get("ask"),
         "check": args.get("check"),

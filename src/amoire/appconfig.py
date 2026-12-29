@@ -40,7 +40,7 @@ MEMORY_OLD = f"""# Memory
 - If amoire isn't available, say so at once. Don't save memories anywhere else.
 """
 MEMORY_CALL = "Call its `recall` before starting a task, and again after a compaction."
-# true in every app, and for a user who said no to the hooks: Copilot runs them only when a session starts
+# true in every app, and for a user who said no to the hooks
 MEMORY_TEXT = MEMORY_OLD.replace(
     MEMORY_CALL,
     "Lessons may arrive by themselves, before a turn or when a session starts. If none came with a task, call its `recall` before starting it; call it for past cases too, and again after a compaction.",
@@ -52,7 +52,7 @@ MEMORY_BEFORE = [  # what earlier versions wrote, word for word: setup brings it
         "- Before a step that is costly to redo, such as building the whole once a part was liked, call `recall` with choosing and instead. Then tell me what is different this time, before you go on.\n",
     ),
     MEMORY_OLD,  # before hooks
-    MEMORY_OLD.replace(  # promised lessons before each turn, which Copilot can't do
+    MEMORY_OLD.replace(  # promised lessons before each turn, which not every app does
         MEMORY_CALL,
         "Lessons arrive automatically before each turn; call its `recall` for past cases and again after a compaction.",
     ),
@@ -560,6 +560,83 @@ def hook_paths(home: Path, app: str, env: Env | None = None) -> Path:
 
 # at a prompt; after a compaction, which drops the lessons; and for a subagent, which gets nothing of the chat
 CLAUDE_EVENTS = ("UserPromptSubmit", "SessionStart", "SubagentStart")
+# The same for Copilot (its hooks reference, 2026-12). It drops what a hook on userPromptSubmitted returns, but takes a
+# changed prompt from userPromptTransformed and keeps it in the chat. Not run in Copilot itself yet.
+COPILOT_EVENTS = ("sessionStart", "userPromptTransformed", "preCompact", "subagentStart")
+
+# OpenCode builds the system prompt anew for every request, so the lessons go in every time. It stands before the whole
+# chat: one changed word there, and no provider can use its cache of the chat. So the lessons stay as they first came
+# until one of them changes, and the hint goes to the message it is about, there again in each later request.
+PLUGIN = """import { spawnSync } from "node:child_process"
+
+const COMMAND = COMMAND_HERE
+const MOST_CHATS = 100 // a guess: about 1 MB
+const CHATS = new Map()
+
+function chat(id) {
+  const found = CHATS.get(id) ?? { asked: "", version: "", lessons: "", hints: new Map() }
+  CHATS.delete(id) // the one used last stands last
+  CHATS.set(id, found)
+  if (CHATS.size > MOST_CHATS) CHATS.delete(CHATS.keys().next().value)
+  return found
+}
+
+function ask(cwd, prompt) {
+  const run = spawnSync(COMMAND[0], [...COMMAND.slice(1), "--apart"], {
+    input: JSON.stringify({ cwd, prompt }), encoding: "utf8", timeout: 5000,
+  })
+  let told = {}
+  try { told = JSON.parse(run.stdout) } catch {}
+  return { ...told, failed: !told.version || run.error || run.status || run.stderr }
+}
+
+function words(message) {
+  const said = message?.parts ?? message?.content ?? []
+  if (typeof said === "string") return said.trim()
+  return said.filter((p) => p?.type === "text").map((p) => p.text).join(" ").trim()
+}
+
+function hinted(message, hint) {
+  const field = message.parts ? "parts" : "content"
+  const said = message[field]
+  const text = "\\n\\n" + hint // OpenCode joins the parts of a message without a space
+  const more = typeof said === "string" ? said + text : [...said, { type: "text", text }]
+  // a copy: OpenCode may use the same message again. Of the same class, in case it checks that
+  return Object.assign(Object.create(Object.getPrototypeOf(message)), message, { [field]: more })
+}
+
+export default {
+  id: "amoire",
+  async setup(ctx) {
+    await ctx.session.hook("context", (event) => {
+      const messages = event.messages || []
+      const users = messages.filter((m) => m?.role === "user")
+      const prompt = words(users.at(-1))
+      const cwd = ctx.location.directory
+      const has = chat(event.sessionID)
+      const turn = JSON.stringify([users.length, cwd, prompt])
+      let missing = ""
+      if (has.asked !== turn) {
+        const told = ask(cwd, prompt)
+        if (told.version && told.version !== has.version) {
+          has.version = told.version
+          has.lessons = told.lessons
+        }
+        if (told.hint) has.hints.set(prompt, told.hint)
+        if (told.failed) missing = told.lessons || "" // ask again next time
+        else has.asked = turn
+      }
+      const text = has.lessons || missing
+      if (text) event.system.push({ type: "text", text })
+      if (!has.hints.size) return
+      event.messages = messages.map((m) => {
+        const hint = m?.role === "user" && has.hints.get(words(m))
+        return hint ? hinted(m, hint) : m
+      })
+    })
+  },
+}
+"""
 
 
 def hook_text(app: str, command: list[str]) -> str:
@@ -571,45 +648,18 @@ def hook_text(app: str, command: list[str]) -> str:
         after = {"matcher": "compact", "hooks": [dict(handler)]}
         plain = {"hooks": [handler]}
         return as_json({"hooks": {"UserPromptSubmit": [plain], "SessionStart": [after], "SubagentStart": [plain]}})
-    if (
-        app == "copilot"
-    ):  # at session start only: it drops what a hook on a prompt returns (its hooks reference, 2026-12)
-        handler = {"type": "command", "bash": shlex.join([*command, "--json"]), "timeoutSec": 5}
-        return as_json({"version": 1, "hooks": {"sessionStart": [handler]}})
-    plugin = (
-        'import { spawnSync } from "node:child_process"\n\n'
-        f"const COMMAND = {json.dumps(command)}\n"
-        "const CACHE = new Map()\n\n"
-        "function recall(session, turn, cwd, prompt) {\n"
-        "  const key = [session, turn, cwd, prompt].join('\\0')\n"
-        "  if (CACHE.has(key)) return CACHE.get(key)\n"
-        "  const run = spawnSync(COMMAND[0], [...COMMAND.slice(1), '--json'], {\n"
-        "    input: JSON.stringify({ cwd, prompt }), encoding: 'utf8', timeout: 5000,\n"
-        "  })\n"
-        '  let text = ""\n'
-        "  try { text = JSON.parse(run.stdout || '{}').additionalContext || '' } catch {}\n"
-        "  if (!text || run.error || run.status || run.stderr) return text // empty or failed: ask again next time\n"
-        "  if (CACHE.size >= 20) CACHE.clear()\n"
-        "  CACHE.set(key, text)\n"
-        "  return text\n"
-        "}\n\n"
-        "function words(message) {\n"
-        "  const said = message?.parts ?? message?.content ?? []\n"
-        "  if (typeof said === 'string') return said.trim()\n"
-        "  return said.filter((p) => p?.type === 'text').map((p) => p.text).join(' ').trim()\n"
-        "}\n\n"
-        "export default {\n"
-        '  id: "amoire",\n'
-        "  async setup(ctx) {\n"
-        '    await ctx.session.hook("context", (event) => {\n'
-        "      const asked = (event.messages || []).filter((m) => m?.role === 'user')\n"
-        "      const text = recall(event.sessionID, asked.length, ctx.location.directory, words(asked.at(-1)))\n"
-        '      if (text) event.system.push({ type: "text", text })\n'
-        "    })\n"
-        "  },\n"
-        "}\n"
-    )
-    return plugin
+    if app == "copilot":
+        start = [*command, "--json", "--event"]
+        return as_json(
+            {
+                "version": 1,
+                "hooks": {
+                    event: [{"type": "command", "bash": shlex.join([*start, event]), "timeoutSec": 5}]
+                    for event in COPILOT_EVENTS
+                },
+            }
+        )
+    return PLUGIN.replace("COMMAND_HERE", json.dumps(command))
 
 
 def is_our_hook(handler: object) -> bool:

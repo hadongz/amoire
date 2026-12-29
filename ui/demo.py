@@ -112,7 +112,7 @@ def make(rnd, recs, part, day, kind):
     if kind == "l":
         tag = rnd.choice(LESSONS)
         wide = (
-            {"general": tag, "when": "making something a person will judge"}
+            {"general": tag, "when": "making something a person will judge", "short": f"{tag}."}
             if rnd.random() < 0.15
             else {"only_here": "about this part"}
         )

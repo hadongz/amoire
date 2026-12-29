@@ -64,7 +64,7 @@
   const scope = $derived(project ? all.filter((n) => n.project === project) : all)
   const words = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean))
   const matches = (n) => {
-    const t = [n.id, n.title, n.what, n.lesson, n.ask, n.said, n.part, n.kind].join(" ").toLowerCase()
+    const t = [n.id, n.title, n.what, n.short, n.lesson, n.ask, n.said, n.part, n.kind].join(" ").toLowerCase()
     return words.every((w) => t.includes(w))
   }
   const found = $derived(scope.filter(matches))

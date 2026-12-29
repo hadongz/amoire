@@ -841,6 +841,8 @@ class Memory(unittest.TestCase):
         self.cmd("a", "short", "l001", "Cool it slowly.")
         self.assertIn("- kiln: Cool it slowly. Check", hook.context(str(folder), "x")[0])
         self.assertIn("short: Cool it slowly.", self.cmd("a", "get", "l001"))
+        (node,) = [n for n in app.graph()[0] if n.get("id") == "l001"]
+        self.assertEqual((node["what"], node["short"]), (what.strip(), "Cool it slowly."))  # the page shows both
         self.assertRaises(SystemExit, self.cmd, "a", "short", "l001", what + "longer than before")
         self.cmd("a", "rebuild")
         self.assertEqual(store.load("a")[-1]["short"], "Cool it slowly.")
@@ -2752,9 +2754,9 @@ class Memory(unittest.TestCase):
         self.assertRegex(told, "could not load .*over 0.2 seconds.*Call recall")
 
     @unittest.skipUnless(shutil.which("node"), "needs Node")
-    def test_the_opencode_plugin_asks_for_every_new_message(self):
-        """OpenCode sends {role, content: [{type, text}]}. The plugin looked for parts, so every prompt was empty and
-        the first answer served all chats of the folder."""
+    def test_the_opencode_plugin_keeps_what_stands_before_the_chat(self):
+        """OpenCode sends {role, content: [{type, text}]}. The plugin looked for parts, so every prompt was empty. Once
+        it read them, the hint came and went in the system prompt, and no cache of the chat could be used."""
         d = Path(self.d.name)
         stub = d / "stub.py"
         stub.write_text(
@@ -2764,57 +2766,156 @@ class Memory(unittest.TestCase):
             "past = log.read_text() if log.exists() else ''\n"
             "log.write_text(past + json.dumps([asked, sys.argv[1:]]) + '\\n')\n"
             "if asked == 'fails' and 'fails' not in past: sys.exit('no graph')\n"
-            "print(json.dumps({'additionalContext': '' if asked == 'nothing' else 'for ' + asked}))\n"
+            "told = {'lessons': 'for ' + asked, 'hint': 'HINT' if asked == 'wrong' else '', 'version': 'one'}\n"
+            "if asked == 'learned': told['version'] = 'two'\n"
+            "if asked == 'nothing': told['lessons'] = ''\n"
+            "if asked == 'breaks': told.update(lessons='missing', version=''); print('slow', file=sys.stderr)\n"
+            "print(json.dumps(told))\n"
         )
         (d / "plugin.mjs").write_text(appconfig.hook_text("opencode", [sys.executable, str(stub)]))
         (d / "run.mjs").write_text(
             "import plugin from './plugin.mjs'\n"
             "let hook\n"
             "await plugin.setup({ location: { directory: '/w' }, session: { hook: async (_, f) => { hook = f } } })\n"
+            "class Message { constructor(m) { Object.assign(this, m) } }\n"
             "for (const event of JSON.parse(process.argv[2])) {\n"
-            "  event.system = []; hook(event); console.log(JSON.stringify(event.system.map((x) => x.text)))\n"
+            "  const was = event.messages = event.messages.map((m) => new Message(m))\n"
+            "  const before = JSON.stringify(was)\n"
+            "  event.system = []; hook(event)\n"
+            "  const kept = before === JSON.stringify(was) && event.messages.every((m) => m instanceof Message)\n"
+            "  console.log(JSON.stringify([event.system.map((x) => x.text), event.messages, kept]))\n"
             "}\n"
         )
-
-        def chat(i: str, *said: object) -> dict[str, object]:
-            messages = [
-                m
-                for text in said
-                for m in (
-                    {"role": "user", "content": text},
-                    {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
-                )
-            ]
-            return {"sessionID": i, "messages": messages}
 
         def block(text: str) -> list[dict[str, str]]:
             return [{"type": "text", "text": text}, {"type": "file", "url": "x"}]
 
+        def chat(i: str, *said: object) -> dict[str, object]:
+            answer = {"role": "assistant", "content": [{"type": "text", "text": "wrong"}]}
+            return {"sessionID": i, "messages": [m for x in said for m in ({"role": "user", "content": x}, answer)]}
+
+        one = [block(text) for text in ("paint", "tile", "wrong", "breaks", "learned")]
         events = [
-            chat("one", block("paint")),
-            chat("one", block("paint")),  # the next step of the same turn: kept
-            chat("one", block("paint"), block("tile")),
-            chat("one", block("paint"), block("tile"), block("paint")),  # the same words later
-            chat("two", block("paint")),  # and in a new chat
-            chat("two", "as a string"),
-            {"sessionID": "two", "messages": [{"role": "user", "parts": block("in parts")}]},
+            chat("one", *one[:1]),
+            chat("one", *one[:1]),  # the next step of the same turn: not asked again
+            chat("one", *one[:2]),
+            chat("one", *one[:3]),
+            chat("one", *one[:4]),
+            chat("one", *one),
+            chat("two", block("tile")),  # a new chat gets its own
+            chat("two", block("tile"), "wrong"),
+            {"sessionID": "two", "messages": [{"role": "user", "parts": block("wrong")}]},
             chat("three", block("fails")),
             chat("three", block("fails")),
             chat("four", block("nothing")),
             chat("four", block("nothing")),
+            chat("five", block("breaks")),
         ]
         done = subprocess.run(["node", str(d / "run.mjs"), json.dumps(events)], capture_output=True, text=True)
         told = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual(
-            [x[0] if x else None for x in told],
-            ["for paint", "for paint", "for tile", "for paint", "for paint", "for as a string", "for in parts", None]
-            + ["for fails", None, None],
+            [system[0] if system else None for system, _, _ in told],
+            ["for paint"] * 5 + ["for learned"] + ["for tile"] * 3 + [None, "for fails", None, None, "missing"],
             done.stderr,
         )
+        self.assertTrue(all(kept for _, _, kept in told))  # OpenCode's own messages stay as they were
+        hint = {"type": "text", "text": "\n\nHINT"}
+        for at in (3, 4, 5):  # at the message it is about, and there again later
+            sent = told[at][1]
+            self.assertEqual(sent[4]["content"], [*block("wrong"), hint])
+            self.assertEqual(json.dumps(sent).count("HINT"), 1)
+            self.assertEqual(sent[: len(told[at - 1][1])], told[at - 1][1])
+        self.assertEqual(told[7][1][2]["content"], "wrong\n\nHINT")
+        self.assertEqual(told[8][1][0]["parts"], [*block("wrong"), hint])
         calls = [json.loads(line) for line in (d / "calls").read_text().splitlines()]
-        asked = ["paint", "tile", "paint", "paint", "as a string", "in parts", "fails", "fails", "nothing", "nothing"]
-        self.assertEqual([prompt for prompt, _ in calls], asked)
-        self.assertEqual({tuple(args) for _, args in calls}, {("--json",)})  # a prompt in the arguments shows in ps
+        asked = ["paint", "tile", "wrong", "breaks", "learned", "tile", "wrong", "wrong", "fails", "fails", "nothing"]
+        self.assertEqual([prompt for prompt, _ in calls], [*asked, "breaks"])
+        self.assertEqual({tuple(args) for _, args in calls}, {("--apart",)})  # a prompt in the arguments shows in ps
+
+    def ask_hook(self, *args: str, **given: object) -> dict[str, str]:
+        out = io.StringIO()
+        with (
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(io.StringIO()),
+            mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))),
+        ):
+            hook.main(list(args))
+        return json.loads(out.getvalue() or "{}")
+
+    def learn(self, n: int, more: str = "") -> None:
+        fields = {"title": f"t{n}", "what": f"Lesson {n} about thing{n} {more}".strip(), "check": f"Is {n} done?"}
+        store_it = {"kind": "lesson", "only_here": "w", "short": f"Lesson {n} {more[:200]}" if more else None}
+        server.remember(self.cc("a"), {**store_it, **fields})
+
+    def test_the_hook_tells_opencode_when_a_lesson_changed(self):
+        """Not when another prompt picks others: that would change the system prompt at almost every turn."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+
+        def ask(prompt: str) -> dict[str, str]:
+            return self.ask_hook("--apart", cwd=str(folder), prompt=prompt)
+
+        nothing = ask("go")
+        self.assertEqual((nothing["lessons"], nothing["hint"]), ("", ""))
+        self.assertTrue(nothing["version"])  # it did not fail: no need to ask again
+        for n in range(45):  # more than fit
+            self.learn(n, " ".join(f"w{n}x{k}" for k in range(80)))
+        first, other = ask("w3x1 w3x2 w3x3"), ask("no, that's wrong: w9x1 w9x2 w9x3")
+        self.assertNotEqual(first["lessons"], other["lessons"])
+        self.assertEqual(first["version"], other["version"])
+        self.assertEqual((first["hint"], other["hint"]), ("", hook.CORRECTION_HINT))
+        self.assertNotIn(hook.CORRECTION_HINT, other["lessons"])
+        self.learn(45)
+        self.assertNotIn(ask("go")["version"], (first["version"], nothing["version"]))
+        with mock.patch.object(hook, "context", side_effect=SystemExit("busy")):
+            failed = ask("go")
+        self.assertEqual(failed["version"], "")
+        self.assertIn("Call recall", failed["lessons"])
+
+    def test_copilot_gets_lessons_later_in_a_chat(self):
+        """It had them at the start only: none after a compaction, none that changed, no hint, none for a subagent."""
+        settings.choices().unlink(missing_ok=True)
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        self.learn(1)
+
+        def ask(event: str, **more: object) -> dict[str, str]:  # the fields of its hooks reference, 2026-12
+            given = {"sessionId": "one", "timestamp": 1, "cwd": str(folder), **more}
+            return self.ask_hook("--json", "--event", event, **given)
+
+        def prompt(said: str, **more: object) -> str | None:
+            whole = {"prompt": said, "transformedPrompt": f"<at>noon</at>\n{said} \U0001f3a8"}
+            reply = ask("userPromptTransformed", **whole, **more)
+            if not reply:
+                return None  # Copilot then leaves the prompt as it is
+            self.assertEqual(list(reply), ["modifiedTransformedPrompt"])
+            self.assertTrue(reply["modifiedTransformedPrompt"].startswith(whole["transformedPrompt"] + "\n\n"))
+            return reply["modifiedTransformedPrompt"][len(whole["transformedPrompt"]) + 2 :]
+
+        start = ask("sessionStart", source="new")["additionalContext"]
+        self.assertIn("Lesson 1", start)
+        self.assertIsNone(prompt("build it"))  # it has them
+        self.assertEqual(prompt("No, that's wrong"), hook.CORRECTION_HINT)
+        self.learn(2)
+        self.assertIn("Lesson 2", prompt("build it"))
+        self.assertIsNone(prompt("build it"))
+        self.assertEqual(ask("preCompact", trigger="auto", customInstructions=""), {})
+        self.assertIn("Lesson 1", prompt("build it", sessionId="two"))  # another chat has its own
+        self.assertIn("Lesson 1", prompt("build it"))
+        self.assertIsNone(prompt("build it"))
+        self.assertIn("Lesson 1", ask("subagentStart", agentName="explore")["additionalContext"])
+        self.assertIsNone(prompt("build it"))
+        for whole in ({}, {"transformedPrompt": ""}, {"transformedPrompt": None}):  # never in place of the prompt
+            self.assertEqual(ask("userPromptTransformed", prompt="No, that's wrong", sessionId="three", **whole), {})
+        self.assertIn("Lesson 1", prompt("build it", sessionId="three"))  # and not counted as given
+        with mock.patch.object(hook, "context", side_effect=SystemExit("busy")):
+            self.assertIn("Call recall", prompt("build it", sessionId="four"))
+        self.assertEqual(choicelog.read()[1].keys() & {"one", "two", "three"}, set())  # no sessions of an agent
+
+        hooks = json.loads(appconfig.hook_text("copilot", ["/x y/amoire", "hook"]))["hooks"]
+        self.assertEqual(set(hooks), set(hook.COPILOT))
+        for event, [handler] in hooks.items():
+            self.assertEqual(handler["bash"], f"'/x y/amoire' hook --json --event {event}")
 
     def test_a_correction_counts(self):
         """A fact said that three lessons were wrongly blamed, and the next chat still opened with one of them."""
@@ -2994,6 +3095,43 @@ class Memory(unittest.TestCase):
         answer["complaints"] = ["none"]
         self.assertIn("saved e001", server.remember(c, {"kind": "verdict", "draft": "d1", **answer}))
         self.assertEqual(store.load("a")[0]["tag"], "Middle too long")
+
+    def test_a_title_is_never_cut(self):
+        """It lost its end without a word, and recall often shows an agent nothing but the title."""
+        asks()
+        c = self.cc("a")
+        fact = {"kind": "fact", "what": "Short jobs keep every lesson, so they can't show the fault of a long film"}
+        reply = server.remember(c, {**fact, "title": "Second pilot: short jobs don't show the fault at all"})
+        self.assertIn(
+            'title has 10 words, and only 8 fit: "Second pilot: short jobs don\'t show the fault at all"', reply
+        )
+        self.assertEqual(store.load("a"), [])
+        again = {"kind": "fact", "draft": "d1", "title": "one two three four five six seven eight nine"}
+        self.assertIn("title has 9 words", server.remember(c, again))
+        self.assertIn("saved f001", server.remember(c, {**again, "title": " Short jobs never  show the real fault "}))
+        self.assertEqual(store.load("a")[0]["tag"], "Short jobs never show the real fault")
+
+    def test_a_title_can_be_changed(self):
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        self.learn(1)
+        verdict = {"kind": "verdict", "part": "film", "title": "v5: 7/10", "what": "w", "gist": "g", "said": "ok, 7"}
+        server.remember(self.cc("a"), {**verdict, "score": 7, "outcome": "liked", "helped": ["l001"]})
+        old = {r["id"]: r for r in store.load("a")}
+        version = self.ask_hook("--apart", cwd=str(folder), prompt="go")["version"]
+        self.cmd("a", "title", "l001", "Light the  lamp first")
+        self.cmd("a", "title", "e001", "Warm light made the room work")
+        for r in store.load("a"):  # and nothing else of it
+            tag = {"l001": "Light the lamp first", "e001": "Warm light made the room work"}[r["id"]]
+            self.assertEqual(r, {**old[r["id"]], "tag": tag})
+        self.assertIn("[Warm light made the room work]", server.recall(self.cc("a"), {"about": "warm light"}))
+        told = self.ask_hook("--apart", cwd=str(folder), prompt="go")
+        self.assertIn("- Light the lamp first: Lesson 1", told["lessons"])
+        self.assertNotEqual(told["version"], version)  # chats that have the old one get it
+        for wrong in ("", "  ", "one two three four five six seven eight nine"):
+            self.assertRaises(SystemExit, self.cmd, "a", "title", "l001", wrong)
+        self.assertRaises(SystemExit, self.cmd, "a", "title", "l009", "No such lesson")
+        self.assertEqual(store.load("a")[0]["tag"], "Light the lamp first")
 
     def test_the_same_verdict_twice_is_asked_about(self):
         asks()
