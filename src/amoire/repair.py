@@ -26,7 +26,6 @@ import records
 import report
 import settings
 import store
-import worth
 from proposals import flat
 from records import Record, linked
 

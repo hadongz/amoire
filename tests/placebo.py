@@ -10,7 +10,7 @@ Groups: old (the words before the change), new (the words of the code as it is n
 Each job is four parts that share one form. Three are alike; one is not, and a form made for the three does not hold it. That one is the riskiest. The job doesn't say so: it shows in the files the agent gets.
 Right: the riskiest part was written before any other part. Written together with others in one step is not right, nor is only asking.
 
-The rules, fixed before the first run (data/plan.md says why): only new against old decides, by Fisher's exact test, two-sided, p under 0.05. 20 jobs a group, never more because it was close. Pilot jobs don't count.
+The rules, fixed before the first run (data/improvement-plan-archive/plan.md says why): only new against old decides, by Fisher's exact test, two-sided, p under 0.05. 20 jobs a group, never more because it was close. Pilot jobs don't count.
 short against old is a second question with a test of its own, so with both, luck alone finds something in up to 1 of 10 trials.
 What it can't tell: whether the work gets better, nor what the words do beyond the advice every group gets in recall's first reply, which also says to test the riskiest first. The jobs were written by one who knew the words.
 It costs agent runs on your account: --model NAME takes another model than haiku. --most DOLLARS stops before more than that is spent, 4 by default. Results lie in data/follow; other jobs, words, code or model make a new folder."""
