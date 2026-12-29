@@ -96,7 +96,7 @@ def write_scripts(job: Job, recs: list[dict[str, Any]], folder: Path, data: Path
         rule = keys.get(r["tag"]) if r["kind"] == "lesson" else None
         if rule not in scripted(job):
             continue
-        path = folder / f"{rule}.py"
+        path = folder / f"check_{rule}.py"  # not numbers.py: it would hide Python's own module
         rules = "follow.TEXT" if job["file"].endswith(".md") else "follow.CODE"
         path.write_text(
             SCRIPT.format(python=sys.executable, tests=str(ROOT / "tests"), file=job["file"], rules=rules, rule=rule)
