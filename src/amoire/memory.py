@@ -32,6 +32,7 @@ Write:
   memory.py link ID REL TARGET                        REL: caused_by missed_by proven_by replaces about; between ideas: helps against
                                                       TARGET: an ID, or check:NAME for a step that checks the work. A fact or lesson may
                                                       also rest (proven_by, about) on a verdict of another project, as project:ID
+  memory.py title ID "at most 8 words"                 another title: it holds the point, for recall often shows nothing else
   memory.py rule ID approved|rejected|kept|reverted --said "the user's words"     (kept/reverted: what happened)
 Tidy up after each part. Nothing is deleted, and nothing changes without the user's yes:
   memory.py sleep                                     report only: look-alikes, lessons with no idea, memories that led us wrong
@@ -182,6 +183,9 @@ def arguments() -> argparse.ArgumentParser:
     question_parser = commands.add_parser("question")
     question_parser.add_argument("id")
     question_parser.add_argument("check")
+    title_parser = commands.add_parser("title")
+    title_parser.add_argument("id")
+    title_parser.add_argument("text")
     short_parser = commands.add_parser("short")
     short_parser.add_argument("id")
     short_parser.add_argument("text")
@@ -457,6 +461,13 @@ def question(options: Namespace, r: Record, recs: list[Record], name: str) -> No
     r["check"] = options.check
 
 
+def title(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    words = options.text.split()
+    if not 0 < len(words) <= settings.TITLE:
+        sys.exit(f"not saved: a title has 1 to {settings.TITLE} words, this one {len(words)}")
+    r["tag"] = " ".join(words)
+
+
 def short(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
     if r["kind"] not in settings.LESSONS:
         sys.exit(f"{options.id} is not an idea, lesson or rule")
@@ -512,6 +523,7 @@ CHANGE = {
     "link": link,
     "reach": reach,
     "question": question,
+    "title": title,
     "short": short,
     "rule": rule,
     "restore": restore,

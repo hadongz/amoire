@@ -213,7 +213,7 @@ amoire has no model of its own. The agent does the thinking; amoire gives it the
 
 ### Finding
 
-`recall` searches your past verdicts, then follows their links to the lessons they taught, because a lesson rarely uses the words of the job. The two best past events come in full and up to ten more as titles, which the agent can open. Once a session it also gets the project's other lessons, up to 30.
+`recall` searches your past verdicts, then follows their links to the lessons they taught, because a lesson rarely uses the words of the job. The two best past events come in full and up to ten more as titles, which the agent can open. So a title has to hold the point in at most eight words; `amoire title e002 "..."` changes one. Once a session it also gets the project's other lessons, up to 30.
 
 Before a costly step, `recall` gives up to three similar choices. Those you judged yourself come first, and one place is kept for a warning. A mark for the work never counts as a mark for the choice: "good choice, bad result" is saved as both.
 
@@ -224,12 +224,12 @@ The hook gives the agent every lesson of the project with its check:
 | App | When |
 |---|---|
 | Claude Code, Codex | once a session, again after a compaction, an hour or a changed lesson, and to each subagent when it starts |
-| OpenCode | on each prompt |
-| Copilot | when a session starts, because it ignores what a hook on a prompt returns |
+| OpenCode | with each request, because it builds the system prompt anew every time; the text stays the same until a lesson changes, so that the provider's cache of the chat keeps working |
+| Copilot | when a session starts, again with the first prompt after a compaction, an hour or a changed lesson, and to each subagent except `general-purpose`, for which it runs no hook. Written from its documentation, not yet run in Copilot itself |
 
 Up to three lessons come first if the agent skipped them last time and the work then failed. They stay there until an agent follows them again.
 
-There is room for about 9,650 characters. If the lessons need more, those that fit the prompt go first, then those that rest on three or more pieces of work, then the newest, and the agent is told to call `recall` for the rest. In Claude Code and Codex, a later prompt about something else brings up to ten more. A lesson longer than 250 characters has a short version for the hook; `recall` gives the whole.
+There is room for about 9,650 characters. If the lessons need more, those that fit the prompt go first, then those that rest on three or more pieces of work, then the newest, and the agent is told to call `recall` for the rest. In Claude Code, Codex and Copilot, a later prompt about something else brings up to ten more; in OpenCode the first choice stays for the whole chat. A lesson longer than 250 characters has a short version for the hook; `recall` gives the whole.
 
 ### Following
 

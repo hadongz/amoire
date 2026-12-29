@@ -28,6 +28,7 @@ PAGE = "app"  # the client name of the dashboard
 TOOK = {"planned": "as planned", "instead": "the other way", "mix": "a mix of both"}
 WAS = ("good", "bad")  # the user's own judgement of a choice; without one it is not judged, whatever the work's mark
 SIGNALS = ("hook", "correction", "feedback", "remember")
+COMPACTED = "compacted"  # the chat was shortened, so what a hook gave it is gone
 COPIES = 30  # days of which a copy of the log is kept; a guess
 CUT = 160  # letters of one in a reply: enough to tell it from the others
 
@@ -116,7 +117,7 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             session, project, what = entry["session"], entry["project"], entry["what"]
         except (ValueError, KeyError, TypeError):
             continue  # a line cut off by a kill
-        if what in ("hook", "tool", "correction"):
+        if what in ("hook", "tool", "correction", COMPACTED):
             continue  # telemetry lines are not MCP sessions and must not inflate the denominator
         if entry.get("client") != PAGE:  # a link made on the page is no session of an agent
             sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0, "recall": False})
@@ -197,7 +198,11 @@ def given(session: str | None, project: str | None) -> dict[str, Any]:
             entry = json.loads(line)
             if entry["at"] < oldest:
                 return {}
-            if (entry["what"], entry["session"], entry["project"]) == ("hook", session, project):
+            if (entry["session"], entry["project"]) != (session, project):
+                continue
+            if entry["what"] == COMPACTED:
+                return {}
+            if entry["what"] == "hook":
                 entry.setdefault("since", entry["at"])
                 return entry if isinstance(entry.get("lessons"), dict) and entry["since"] >= oldest else {}
         except (ValueError, KeyError, TypeError):

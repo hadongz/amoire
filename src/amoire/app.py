@@ -41,7 +41,9 @@ from records import Record
 PORT = 4747
 MOST_POSTED = 10_000  # what the page sends is a few short names
 GROUPS = {**dict.fromkeys(settings.LESSONS, "lesson"), "verdict": "verdict"}  # everything else is "fact"
-DETAILS = "lesson ask check said gist date at part status score felt felt_why general when only_here via chose".split()
+DETAILS = (
+    "short lesson ask check said gist date at part status score felt felt_why general when only_here via chose".split()
+)
 HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",

@@ -135,7 +135,7 @@ def rules(r: Record, name: str | None, have: set[str], awake: dict[str, Record])
     yield kind in settings.KINDS, f"kind must be one of {list(settings.KINDS)}"
     for field in ("tag", "what", "date"):
         yield r.get(field), f"no {field}"
-    yield len(r.get("tag", "").split()) <= 8, "tag over 8 words"
+    yield len(r.get("tag", "").split()) <= settings.TITLE, f"tag over {settings.TITLE} words"
     areas = settings.AREAS.get(name or "")
     yield r.get("for") and (areas is None or set(r["for"]) <= set(areas)), f"the area ('for') must be from {areas}"
     yield r.get("source") in settings.SOURCES, f"source must be one of {settings.SOURCES}"

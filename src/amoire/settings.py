@@ -129,7 +129,9 @@ HELPED_BAD = (
 CONTRADICTS = (
     "The outcome {0} and a mark of {1:g} contradict each other. Send the wrong one again, or why: how both are true"
 )
-NO_TITLE = "title is missing: at most 8 words that name this"
+TITLE = 8  # words. Longer ones were cut there, in the middle of a sentence
+NO_TITLE = "title is missing: at most 8 words that hold the point, what to do, what is true or what failed or worked, and not a status, score or version: a later agent may see only this"
+LONG_TITLE = 'title has {0} words, and only 8 fit: "{1}". Send title again, shorter, with the point still in it'
 NEW_PART = (
     'part "{0}" is new here. Known: {1}. Send part again: one of these, a phase of one as checkout/design, or the same if it is '
     "new work. Asked once a session"

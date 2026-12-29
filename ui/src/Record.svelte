@@ -30,6 +30,7 @@
   })
   const parts = $derived(
     [
+      ["Short version, for the start of a chat", node.short],
       ["Why it ended so", node.gist],
       ["What was chosen in the end", node.chose],
       ["Lesson", node.lesson],

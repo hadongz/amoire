@@ -88,7 +88,7 @@ TOOLS = [
                 "said": text(
                     "The user's exact words. Required for a verdict, and for any kind if they said it; not quoted in what."
                 ),
-                "title": text("At most 8 words."),
+                "title": text("The point in 8 words. No status."),
                 "complaints": ids(
                     'Verdict: each thing the user wants changed, by itself, in their exact words; if it came back, "p003: words"; or none. Claim, close: the ids.'
                 ),
