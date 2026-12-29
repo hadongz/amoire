@@ -5,12 +5,13 @@ fit, those for this job, and later those for the next one.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import signal
 import sys
-from typing import Any
+from typing import Any, NamedTuple
 
 import choicelog
 import records
@@ -42,7 +43,25 @@ CORRECTION = re.compile(
 MOST_CORRECTION = 2000
 PATIENCE = 4  # seconds: the apps stop a hook after 5, and then nobody hears that the lessons are missing
 MISSING = "amoire could not load what we learned here ({0}). Call recall before you start."
+# Copilot sends neither the name of the event nor the fields of the others, so its command names the event
+COPILOT = {
+    "sessionStart": "SessionStart",
+    "subagentStart": "SubagentStart",
+    "userPromptTransformed": "UserPromptSubmit",
+    "preCompact": "PreCompact",
+}
 CORRECTION_HINT = "If the user is correcting the work, call feedback with their words before fixing anything, then remember when they judge it."
+
+
+class Told(NamedTuple):
+    """What a prompt gets."""
+
+    lessons: str = ""
+    hint: str = ""
+    version: str = ""  # another one when a lesson changes, not when another prompt picks others; empty: it failed
+
+    def text(self) -> str:
+        return "\n".join(part for part in (self.lessons, self.hint) if part)
 
 
 class TooSlow(Exception):
@@ -158,7 +177,7 @@ def context(
     return "\n".join(lines), sent, left
 
 
-def told(options: argparse.Namespace, data: dict[str, Any]) -> str:
+def told(options: argparse.Namespace, data: dict[str, Any]) -> Told:
     """What this prompt gets: lessons the chat doesn't have yet, and the hint if it looks like a correction. data: what
     the app sent.
     """
@@ -166,9 +185,13 @@ def told(options: argparse.Namespace, data: dict[str, Any]) -> str:
     prompt = str(options.about or data.get("prompt") or data.get("initialPrompt") or "")
     name = settings.project(cwd or os.getcwd())
     session = {"project": name, "client": "hook"}
-    if data.get("session_id"):  # only Claude Code asks at every prompt and keeps what it got
+    if data.get("session_id"):  # an app that keeps in the chat what it got; OpenCode doesn't, and names none
         session["log"] = str(data["session_id"])
     event = data.get("hook_event_name")
+    if event == "PreCompact":  # nothing can be added here: the next prompt gets the lessons again
+        if "log" in session:
+            choicelog.noted(session, choicelog.COMPACTED)
+        return Told()
     if event == "SubagentStart":  # noted apart: what a subagent got, the chat has not
         session["log"] = f"{data.get('session_id')}/{data.get('agent_id')}"
     # after a compaction what was given is gone, and a subagent never had it
@@ -178,39 +201,54 @@ def told(options: argparse.Namespace, data: dict[str, Any]) -> str:
         is_added = before and {**before["lessons"], **before.get("left", {})} == {**sent, **left}
         more = {"since": before["since"]} if is_added else {}  # the hour counts from the first of them
         choicelog.noted(session, "hook", lessons=sent, left=left, **more)
-    if corrects(prompt):
+    hint = CORRECTION_HINT if corrects(prompt) else ""
+    if hint:
         choicelog.noted(session, "correction")
-        text = (text + "\n" if text else "") + CORRECTION_HINT
-    return text
+    version = hashlib.sha256(json.dumps([name, sorted({**sent, **left}.items())]).encode()).hexdigest()[:8]
+    return Told(text, hint, version)
 
 
 def main(argv: list[str] | None = None) -> None:
-    """`amoire hook`: reads hook JSON on stdin, prints plain text or Copilot's additionalContext JSON."""
+    """`amoire hook`: reads hook JSON on stdin, prints plain text or JSON as the app wants it."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help='print {"additionalContext": ...} for Copilot hooks')
+    parser.add_argument("--event", choices=COPILOT, help="the Copilot event that runs this, with --json")
+    parser.add_argument(
+        "--apart", action="store_true", help="print lessons, hint and version apart, for the OpenCode plugin"
+    )
     parser.add_argument("--about", help="words of the job, instead of reading them from stdin")
     parser.add_argument("--cwd", help="project folder, instead of reading it from stdin")
     parser.add_argument(
         "--hide-said", action="store_true", help="leave out what repeats the user's words, as the server does"
     )
     options = parser.parse_args(argv)
-    event = None
+    event = whole = None
     signal.signal(signal.SIGALRM, stop)
     signal.setitimer(signal.ITIMER_REAL, PATIENCE)
     try:
         data: dict[str, Any] = json.loads(sys.stdin.read()) if not options.about else {}
         if not isinstance(data, dict):
             data = {}
+        if options.event:
+            data |= {"hook_event_name": COPILOT[options.event], "session_id": data.get("sessionId")}
         event = data.get("hook_event_name")
-        text = told(options, data)
+        whole = data.get("transformedPrompt")
+        if options.event == "userPromptTransformed" and not (isinstance(whole, str) and whole):
+            return  # without the prompt, what we print would take its place
+        got = told(options, data)
     except (Exception, SystemExit) as error:  # the store exits when the graph is broken or busy
         print(f"amoire hook: {error}", file=sys.stderr)  # and ends well: a failing hook can block the user's prompt
-        text = MISSING.format(flat(error, None).rstrip("."))
+        got = Told(MISSING.format(flat(error, None).rstrip(".")))
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
-    if not text:
+    text = got.text()
+    if options.apart:
+        print(json.dumps(got._asdict()))
+    elif not text:
         return
-    if event == "SubagentStart":  # plain text is not taken here
+    elif options.event == "userPromptTransformed":  # this takes the place of the prompt, so that stays whole
+        print(json.dumps({"modifiedTransformedPrompt": f"{whole}\n\n{text}"}))
+    elif event == "SubagentStart" and not options.json:  # plain text is not taken here
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
     elif options.json:
         print(json.dumps({"additionalContext": text}, ensure_ascii=False))

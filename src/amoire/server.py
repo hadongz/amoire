@@ -23,7 +23,7 @@ from reply import Session
 from tools_read import feedback, recall
 from tools_save import remember, unsaved
 
-VERSION = "0.0.0"  # a placeholder, no need to bump it: the release workflow puts the real number in the build, and pyproject.toml reads it from here
+VERSION = "0.1.0"  # a placeholder, no need to bump it: the release workflow puts the real number in the build, and pyproject.toml reads it from here
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TOOLS = {"recall": recall, "feedback": feedback, "remember": remember}
 FIELDS = {tool["name"]: tuple(tool["inputSchema"]["properties"]) for tool in tools.TOOLS}

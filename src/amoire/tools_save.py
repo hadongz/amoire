@@ -230,6 +230,8 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
             out += complaints.noted(session, found, r["part"], r["id"])
         elif here and r["outcome"] in ("approved", "liked") and not alone:
             out += ask_to_close(session)
+    elif here and kind == "fact" and r["said"]:
+        out += own_open(session)
     if r["short"]:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
@@ -250,7 +252,10 @@ def open_points(
 ) -> list[str]:
     """What has to be asked about a record by itself. The marks are the agent's own report: credit needs something the user said."""
     out = []
-    if not text(args, "title") and len(r["what"].split()) > 8:  # cut there, titles ended in the middle of a sentence
+    title = text(args, "title").split()
+    if len(title) > settings.TITLE:
+        out.append(settings.LONG_TITLE.format(len(title), " ".join(title)))
+    elif not title and len(r["what"].split()) > settings.TITLE:
         out.append(settings.NO_TITLE)
     if r["type"] != "verdict":
         return out
@@ -445,6 +450,18 @@ def ask_elsewhere(session: Session) -> None:
     raise lookup.Unsettled("\n".join([settings.WHICH_ELSEWHERE, *lines]))
 
 
+def own_open(session: Session) -> str:
+    """The choices this session asked about that are still open: a fact can hold the user's judgement of one, and only a
+    verdict reaches it. It comes after the save, so an agent that sends feedback and remember in one go reads it too.
+    """
+    mine = session.get("choices") or []
+    left = [choice for choice in choicelog.still_open(session["project"]) if choice["id"] in mine]
+    if not left:
+        return ""
+    quotes = quoted(session, store.load_all())
+    return "\n" + settings.STILL_OPEN.format("\n".join(choicelog.line(choice, quotes) for choice in left))
+
+
 def close_session(session: Session, r: Record, chosen: list[str], took: str) -> None:
     """What this session knows changes with a save in its own project."""
     if chosen:
@@ -561,7 +578,7 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "date": datetime.date.today().isoformat(),
         "part": args.get("part"),
         "for": split(args.get("area")),
-        "tag": " ".join((text(args, "title") or what).split()[:8]),
+        "tag": " ".join((text(args, "title") or what).split()[: settings.TITLE]),
         "what": what,
         "ask": args.get("ask"),
         "check": args.get("check"),
