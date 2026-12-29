@@ -34,6 +34,7 @@ from argparse import Namespace
 from typing import Any
 
 import choicelog
+import complaints
 import lookup
 import records
 import report
@@ -208,7 +209,9 @@ def recall(session: Session, args: dict[str, Any]) -> str:
         if not here:
             return out
         session["taught"] = time.monotonic()
-        return "\n\n".join([out, *first_waiting(session, quotes), SKILLS["job"]])
+        return "\n\n".join(
+            [out, *complaints.before_work(name, quotes, None), *first_waiting(session, quotes), SKILLS["job"]]
+        )
     if words and all(ID.fullmatch(word) for word in words):
         return opened(name, words, every, quotes, session if here else {})
     out = for_job(session, name, about, bool(words), every, raw, quotes, asks_for=args.get("project"))
@@ -302,6 +305,8 @@ def for_job(
             "\nThese fit too. An earlier reply of this session has them in full; if you don't have it, open them by id:"
         )
         out += again + again_general
+    if here:
+        out += complaints.before_work(name, quotes)
     others = lookup.elsewhere(name, about, every)[:MAX_FAR]
     if others:
         out.append('\nFrom other projects. Compare "holds when" with your job: if it fits, use it; if not, ignore it:')
@@ -644,7 +649,9 @@ def feedback(session: Session, args: dict[str, Any]) -> str:
     if traits:
         out.append("\nHow this user tends to react. Use it to read what they said; their words now come first:")
         out += [show(r, quotes) for r in traits]
-    return "\n".join([*out, *waiting(session, quotes), "", SKILLS["feedback"]])
+    return "\n".join(
+        [*out, *complaints.beside_comment(name, quotes), *waiting(session, quotes), "", SKILLS["feedback"]]
+    )
 
 
 def first_waiting(session: Session, quotes: Quotes) -> list[str]:
