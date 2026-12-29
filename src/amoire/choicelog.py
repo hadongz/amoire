@@ -18,12 +18,11 @@ from reply import Quotes, Session, safe
 
 Choice = dict[str, Any]
 
-RECENT = 14  # days a choice is still asked about; a guess: the longest wait for a verdict so far was two hours
 MAX_OPEN = 3  # of those, the newest
-# hours a choice of another session is asked about at a verdict; a guess with margin: of 22 linked verdicts the latest came
-# 6.1 hours after its choice (measured)
-ASK_WITHIN = 24
-CLOSED = "none"  # in place of a verdict: the user closed the choice without one
+# hours a choice waits for a verdict, then it closes by itself; a guess with margin: of 22 linked verdicts the latest came
+# 6.1 hours after its choice (measured). Nothing is linked by itself: the next verdict in time was the wrong one for 4 of 15
+WAITS = 24
+CLOSED = "none"  # in place of a verdict: the choice was closed without one, by the user or by time
 PAGE = "app"  # the client name of the dashboard
 # what an agent did after it asked, and how a reply and the page say it
 TOOK = {"planned": "as planned", "instead": "the other way", "mix": "a mix of both"}
@@ -154,6 +153,10 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             for choice in mine:
                 if choice["id"] in (entry.get("choices") or []):
                     choice.update({field: entry.get(field) for field in ("was", "why", "by")})
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=WAITS)).isoformat()
+    for choice in asked:
+        if not choice["verdict"] and str(choice["at"]) < since:
+            choice["verdict"] = CLOSED  # not written down: a later verdict that names it still counts
     return asked, sessions
 
 
@@ -229,14 +232,9 @@ def signals() -> dict[str, dict[str, int]]:
     return out
 
 
-def still_open(project: str | None, hours: float = RECENT * 24) -> list[Choice]:
-    """The newest choices of a project that no verdict has judged, newest first."""
-    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).isoformat()
-    waiting = [
-        choice
-        for choice in read()[0]
-        if choice["project"] == project and not choice["verdict"] and str(choice["at"]) >= since
-    ]
+def still_open(project: str | None) -> list[Choice]:
+    """The newest choices of a project that still wait for a verdict, newest first."""
+    waiting = [choice for choice in read()[0] if choice["project"] == project and not choice["verdict"]]
     return waiting[::-1][:MAX_OPEN]
 
 

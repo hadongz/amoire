@@ -66,8 +66,8 @@
     <section>
       <h2 class="mt-7 text-lg font-medium">Open choices ({choices.length})</h2>
       <p class={HINT}>
-        Link the verdict that judged a choice, the next in time first. If none did, close it: it leaves this list and
-        the agents' open list, and stays in Choices.
+        A choice closes by itself after a day without a verdict, so nothing here has to be done. If one of these
+        verdicts judged it, link it: the next in time stands first, but it is not always the right one.
       </p>
       {#if choices.length > 1}<button
           class={[BUTTON, "mt-3"]}

@@ -1367,6 +1367,30 @@ class Memory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Give chose"):
             server.remember(c, {**v, "felt": 8})  # now it is about the work
 
+    def test_a_choice_closes_by_itself_after_a_day_and_a_late_verdict_still_counts(self):
+        """Nobody has to close them one by one. The next verdict in time is often about something else, so none is linked."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+
+        def line(hours, **more):
+            at = (now - datetime.timedelta(hours=hours)).isoformat(timespec="seconds")
+            return {"at": at, "session": f"s{hours}", "project": "a", "client": "x", **more}
+
+        asked = [
+            line(hours, what="choice", id=f"c00{n}", choosing=f"w{n}", instead="i", shown=[])
+            for n, hours in enumerate((choicelog.WAITS + 1, choicelog.WAITS - 1), 1)
+        ]
+        settings.choices().parent.mkdir(parents=True, exist_ok=True)
+        settings.choices().write_text("".join(json.dumps(x) + "\n" for x in asked))
+        self.assertEqual([x["id"] for x in choicelog.still_open("a")], ["c002"])
+        self.assertEqual([x["id"] for x in scan.scan()["choices"]], ["c002"])
+        (newer, older) = app.choices()[0]
+        self.assertEqual((older.get("closed"), older.get("verdict"), newer.get("closed")), (True, None, None))
+        self.assertNotIn("c001", server.recall(self.cc("a"), {"about": "x"}))
+        v = {"kind": "verdict", "part": "film", "what": "w", "gist": "g", "said": "good", "felt": 8, "felt_why": "w"}
+        v |= {"outcome": "liked", "chose": "planned: did it", "choice": ["c001"]}
+        self.assertIn("saved e001", server.remember(self.cc("a"), v))
+        self.assertEqual(app.choices()[0][1]["verdict"], "a:e001")
+
     def test_the_page_judges_a_choice_and_takes_it_back(self):
         settings.choices().unlink(missing_ok=True)
         server.recall(self.cc("a"), {"choosing": "Paint the wall", "instead": "paper it"})

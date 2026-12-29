@@ -434,7 +434,7 @@ def ask_elsewhere(session: Session) -> None:
     mine = session.get("choices") or []
     left = [
         choice
-        for choice in choicelog.still_open(session["project"], choicelog.ASK_WITHIN)
+        for choice in choicelog.still_open(session["project"])
         if choice["id"] not in asked and choice["id"] not in mine
     ]
     if not left:
