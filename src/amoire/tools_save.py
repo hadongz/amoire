@@ -273,7 +273,7 @@ def open_points(
         and worth.work(r) not in {worth.work({"part": part, "id": ""}) for part in known}
         and "parts" not in session
     ):
-        session["parts"] = True  # 27 names for the rounds of one film hid its verdicts from each other
+        session["parts"] = True  # 27 names for the rounds of one piece of work hid its verdicts from each other
         out.append(settings.NEW_PART.format(r["part"], "; ".join(known[: settings.MAX_PARTS])))
     twin = next((x["id"] for x in recs[::-1] if is_twin(x, r) and x["id"] not in still_true), None)
     if twin:

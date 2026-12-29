@@ -65,7 +65,7 @@ def strengths(recs: list[Record]) -> dict[str, float]:
 
 
 def work(r: Record) -> str:
-    """The piece of work a record is about: film for film/animation and for film v2, itself without a part."""
+    """The piece of work a record is about: checkout for checkout/design and for checkout v2, itself without a part."""
     return ROUND.sub("", r.get("part") or "").split("/")[0].strip() or r["id"]
 
 
@@ -140,7 +140,7 @@ def results(recs: list[Record]) -> dict[str, tuple[int, int]]:
 
 
 def cases(recs: list[Record]) -> int:
-    """How many cases the helps are as proof: five verdicts on one film are one, not five, whatever its phase or round
+    """How many cases the helps are as proof: five verdicts on one page are one, not five, whatever its phase or round
     (pseudoreplication: Hurlbert 1984, doi 10.2307/1942661).
     """
     return len({(i, work(r)) for r, i, became in marks(recs) if became == "helped"})
