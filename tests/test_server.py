@@ -4252,6 +4252,97 @@ print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_co
         go.assert_not_called()  # it costs money, so it needs --go
         self.assertIn("80 agent runs", said.getvalue())
 
+    def test_the_levels_trial_runs_without_a_real_agent(self):
+        """The whole way of one run at each level: a small program in the place of the agent starts the hooks it is given, as Claude Code would, and goes on for as long as it is sent back."""
+        from tests import levels
+
+        fake = Path(self.d.name) / "agent.py"
+        fake.write_text("""import json, os, pathlib, subprocess, sys
+hooks = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]
+def call(event):
+    given = json.dumps({"hook_event_name": event, "session_id": "s", "cwd": os.getcwd(), "prompt": sys.argv[-1]})
+    return subprocess.run(hooks[event][0]["hooks"][0]["command"], shell=True, input=given, capture_output=True, text=True).stdout
+call("UserPromptSubmit")
+drafts = json.loads(os.environ["FAKE_DRAFTS"])
+for n in range(9):
+    if n < len(drafts): pathlib.Path("page.md").write_text(drafts[n])
+    if json.loads(call("Stop") or "{}").get("decision") != "block": break
+print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_cost_usd": 0.01, "usage": {"input_tokens": 7}}))
+""")
+        job = {**levels.jobs(False)[0], "rules": ["banned", "commas", "short"]}
+        bad, good = "We also met many visitors.", "Come and see."
+
+        def run(level, *drafts):
+            with (
+                mock.patch.object(levels, "AGENT", [sys.executable, str(fake)]),
+                mock.patch.object(levels, "scripted", lambda job: ["banned"]),
+                mock.patch.dict(os.environ, {"FAKE_DRAFTS": json.dumps(drafts)}),
+            ):
+                r = levels.once(job, level, "none", Path(self.d.name) / "kept")
+            self.assertNotIn("failed", r)
+            return r["rounds"], r["went_on"], r["end"], r["broken"] and r["broken"]["banned"], r["edited"], r["avoided"]
+
+        self.assertEqual(run("off", bad, good), (0, False, None, True, 0, False))
+        self.assertEqual(run("medium", bad, bad, good), (1, True, "asked", True, 0, False))
+        self.assertEqual(run("high", bad, bad, good), (2, True, "passed", False, 0, False))
+        self.assertEqual(run("high", bad), (3, True, "not passed", True, 0, False))
+        self.assertEqual(run("high"), (0, False, None, None, 0, False))  # nothing written
+
+    def test_the_levels_trial_decides_by_its_rules(self):
+        from tests import levels
+
+        js = levels.jobs(False)
+        self.assertEqual({len(levels.scripted(j)) for j in js}, {1, 2})
+
+        def made(**broken):  # how many jobs of each level break all their lessons
+            return {
+                level: {
+                    j["name"]: {"broken": dict.fromkeys(j["rules"], n < k), "went_on": level != "off"}
+                    for n, j in enumerate(js)
+                }
+                for level, k in broken.items()
+            }
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            told = levels.says(js, made(off=25, medium=24, high=10), 0)
+            self.assertIn("medium against off: NOT PROVEN", told)
+            self.assertIn("high against medium: BETTER", told)
+            self.assertIn("medium against off: WORSE", levels.says(js, made(off=5, medium=25, high=25), 0))
+            short = made(off=25, medium=10, high=10)
+            short["high"].popitem()
+            self.assertIn("NO RESULT", levels.says(js, short, 0))
+        self.assertTrue(levels.pilot_says(js, made(off=20, medium=9, high=9)).startswith("USABLE"))
+        self.assertIn("off breaks", levels.pilot_says(js, made(off=2, medium=9, high=9)))
+        stuck = made(off=20, medium=9, high=9)
+        [r.update(went_on=False) for r in stuck["medium"].values()]
+        self.assertIn("sent back", levels.pilot_says(js, stuck))
+        self.assertEqual(levels.share(js[0], {"broken": None}, js[0]["rules"]), 1)  # unfinished: all broken
+        started = []
+
+        def costs(job, level, model, keep):
+            started.append(level)
+            return (
+                {"failed": "x", "cost": None}
+                if len(started) == 1
+                else {"broken": {}, "rounds": 0, "cost": 0.1, "seconds": 1}
+            )
+
+        with (
+            mock.patch.object(levels, "once", costs),
+            mock.patch.object(levels, "home", lambda model: settings.STORE.parent / "follow/levels-x"),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+        ):
+            levels.go(js, "none", 1.0)
+            self.assertLessEqual(levels.spent(), 1.0)
+            for _ in range(3):
+                levels.go(js, "none", 1.0)  # what was spent before counts, a failed run too
+            self.assertLessEqual(levels.spent(), 1.0)
+            self.assertLess(len(started), 11)
+            n = len(started)
+            levels.main(["run"])
+            self.assertEqual(len(started), n)  # it costs money, so it needs --go
+        self.assertIn("not started", said.getvalue())
+
     def test_the_placebo_trial_stops_before_the_money_is_gone(self):
         from tests import placebo
 
