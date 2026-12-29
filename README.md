@@ -146,6 +146,7 @@ A project is recognised by the name of its git repository, so two repositories w
 |---|---|
 | Map | what is there, and what belongs together; the newest memories stand beside it |
 | Memories | everything in one table: sort it, or keep one kind |
+| Complaints | what you wanted changed, each in your own words. An agent can only claim that it is fixed: it stays open, and agents see it before they work, until you close it with a click here or in your own words to an agent. If you say it again, the same one opens again and counts how often |
 | Choices | what agents asked before a costly step, which way they went, and how the work ended. Whether the choice itself was good or bad is yours to say, with a click here or in your own words to an agent |
 | Lessons | which lessons helped, which misled, and which fitted but were not followed |
 | Scores | how good you found the work, and whether later rounds of one piece got better |

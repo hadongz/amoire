@@ -146,6 +146,26 @@ export function choices(g, project = "", nodes = new Map(), words = []) {
   }
 }
 
+/** Where a complaint stands. An agent can only claim that it is fixed: that one is still open */
+export const STANDS = { open: "Open", claimed: "Claimed fixed", closed: "Closed" }
+
+/** What the user wanted changed, in this project or all. last: how they said it the last time */
+export function complaints(g, project = "", words = []) {
+  const all = (g.complaints || [])
+    .filter((c) => !project || c.project === project)
+    .map((c) => ({
+      ...c,
+      last: c.said.at(-1),
+      times: c.said.length,
+      state: c.closed ? "closed" : c.claim ? "claimed" : "open",
+    }))
+  const list = all.filter((c) => {
+    const t = [c.id, ...c.said.flatMap((x) => [x.words, x.part])].join(" ").toLowerCase()
+    return words.every((w) => t.includes(w))
+  })
+  return { all, list, left: all.filter((c) => !c.closed).length }
+}
+
 /** The mark of a verdict in words: the user's number, or with ~ what an agent read from their reply */
 export function marked(n) {
   if (n.score != null) return `${n.score} of 10`

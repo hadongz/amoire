@@ -105,7 +105,7 @@ def gathered(entries: list[dict[str, Any]], project: str | None) -> dict[str, Co
             continue
         i, what = entry["id"], entry["what"]
         if what == "opened":
-            out[i] = {"id": i, "said": [], "back": 0, "claim": None, "closed": None, "claims": 0}
+            out[i] = {"id": i, "said": [], "back": 0, "claim": None, "closed": None, "claims": []}
         if i not in out:
             continue
         one = out[i]
@@ -116,7 +116,7 @@ def gathered(entries: list[dict[str, Any]], project: str | None) -> dict[str, Co
             one["claim"] = one["closed"] = None
         elif what == "claimed":
             one["claim"] = {field: entry.get(field) for field in ("changed", "measured", "left", "at")}
-            one["claims"] += 1
+            one["claims"].append(one["claim"])  # those that did not hold stay too
         elif what == "closed":
             one["closed"] = {field: entry.get(field) for field in ("words", "at", "client")}
         elif what == "reopened":
@@ -124,12 +124,31 @@ def gathered(entries: list[dict[str, Any]], project: str | None) -> dict[str, Co
     return out
 
 
-def read(project: str | None) -> dict[str, Complaint]:
+def written() -> list[dict[str, Any]]:
     try:
-        text = path().read_text(encoding="utf-8", errors="replace")
+        return lines(path().read_text(encoding="utf-8", errors="replace"))
     except FileNotFoundError:
-        return {}
-    return gathered(lines(text), project)
+        return []
+
+
+def read(project: str | None) -> dict[str, Complaint]:
+    return gathered(written(), project)
+
+
+def of_all() -> list[Complaint]:
+    """Those of every project for the page, the newest first."""
+    entries = written()
+    projects = dict.fromkeys(entry["project"] for entry in entries)
+    found = [{**c, "project": project} for project in projects for c in gathered(entries, project).values()]
+    return sorted(found, key=lambda c: (c["at"] or "", c["id"]), reverse=True)
+
+
+def settle(project: str, i: str, is_closed: bool) -> None:
+    """The user's click on the page: a complaint is closed, or open again. Raises ValueError if there is no such one."""
+    if i not in read(project):
+        raise ValueError(f"no complaint {i} in {project}")
+    by_page = {"project": project, "client": choicelog.PAGE}
+    write(by_page, lambda now: [{"what": "closed" if is_closed else "reopened", "id": i}])
 
 
 def still_open(every: dict[str, Complaint]) -> list[Complaint]:

@@ -24,6 +24,7 @@ import settings
 
 settings.own_python()
 import app
+import complaints
 import store
 import worth
 
@@ -167,6 +168,7 @@ def fill(rnd):
     )
     store.rebuild()
     asked(rnd)
+    complained()
 
 
 CHOICES = [
@@ -216,6 +218,29 @@ def asked(rnd):
 
             store.change(name, judge)
     settings.choices().write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+
+COMPLAINTS = [
+    "the dates are cut off on my phone",
+    "why is this three steps? it should be one",
+    "too crowded, I can't find anything",
+    "the button does something else than it says",
+    "the colours of the two lists look the same to me",
+]
+
+
+def complained():
+    """Some open, one that came back after a claim, one claimed fixed and one closed."""
+    for name in list(PLACES)[:2]:
+        part = PLACES[name][0]
+        verdicts = [r["id"] for r in store.load(name) if r.get("type") == "verdict"]
+        session = {"client": "demo", "project": name, "hide": False}
+        complaints.noted(session, [("", words) for words in COMPLAINTS], part, verdicts[0])
+        told = {"what": "The column was too narrow; it is wider now", "measured": "The list on a 390 px screen: whole"}
+        told["left"] = "Dates in the export were not looked at"
+        complaints.claim(session, {"complaints": ["p001", "p002"], **told})
+        complaints.noted(session, [("p001", "the dates are cut off again, now in the export")], part, verdicts[-1])
+        complaints.close(session, {"complaints": ["p003"], "said": "much calmer now"})
 
 
 def feed(rnd):

@@ -1872,7 +1872,7 @@ class Memory(unittest.TestCase):
         reply = self.complain(c, "L8 clips the box again", "p001: L8 clips the box again", part="film/final")
         self.assertIn("p001 came back, 2 times said now", reply)
         one = complaints.read("a")["p001"]
-        self.assertEqual((one["back"], one["closed"], one["claim"], one["claims"]), (1, None, None, 1))
+        self.assertEqual((one["back"], one["closed"], one["claim"], len(one["claims"])), (1, None, None, 1))
         reply = server.recall(self.cc("a"), {"about": "x"})
         self.assertIn("L8 clips the box again [came back: said 2 times, first in film/animation]", reply)
 
@@ -1952,6 +1952,48 @@ class Memory(unittest.TestCase):
         self.complain(c, "text is out again; " + "; ".join(words), "p001: text is out again", *words)
         reply = server.recall(self.cc("a"), {"about": "x"})
         self.assertRegex(reply, re.escape(complaints.HEAD) + r"\np001 ")
+
+    def test_the_page_closes_a_complaint_and_opens_it_again(self):
+        self.complain(self.cc("a"), "too dark", "too dark")
+        self.complain(self.cc("b"), "too loud", "too loud")
+        before, tag = store.load("a"), app.version()
+        self.assertEqual({c["key"] for c in app.complained()}, {"a:p001", "b:p001"})
+        complaints.settle("a", "p001", True)
+        self.assertNotEqual(app.version(), tag)  # or an open page would not hear of it
+        (one,) = [c for c in app.complained() if c["project"] == "a"]
+        self.assertEqual((one["closed"]["client"], one["said"][0]["record"]), (choicelog.PAGE, "a:e001"))
+        self.assertNotIn(complaints.HEAD, server.recall(self.cc("a"), {"about": "x"}))
+        self.assertEqual(len(complaints.still_open(complaints.read("b"))), 1)
+        complaints.settle("a", "p001", False)
+        self.assertIn("too dark", server.recall(self.cc("a"), {"about": "x"}).split(complaints.HEAD)[1])
+        with self.assertRaisesRegex(ValueError, "no complaint p009"):
+            complaints.settle("a", "p009", True)
+        self.assertEqual(store.load("a"), before)
+
+    def test_a_click_on_a_complaint_arrives_and_nothing_else_does(self):
+        self.complain(self.cc("a"), "too dark", "too dark")
+        page = http.server.ThreadingHTTPServer(("127.0.0.1", 0), app.Page)
+        self.addCleanup(page.server_close)
+        self.addCleanup(page.shutdown)
+        port = page.server_address[1]
+        threading.Thread(target=page.serve_forever, daemon=True).start()
+
+        def post(body, origin=f"http://127.0.0.1:{port}"):
+            c = http.client.HTTPConnection("127.0.0.1", port)
+            headers = {"Origin": origin, "Content-Type": "application/json"}
+            c.request("POST", "/api/complaint", body=json.dumps(body), headers=headers)
+            code = c.getresponse().status
+            c.close()
+            return code
+
+        sent = {"project": "a", "complaint": "p001", "closed": True}
+        with mock.patch.object(app, "PORT", port):
+            self.assertEqual(post(sent, "http://evil.example"), 403)
+            self.assertEqual(post({**sent, "closed": "no"}), 400)  # a word would count as true
+            self.assertEqual(post({**sent, "complaint": "p007"}), 400)
+            self.assertEqual(len(complaints.still_open(complaints.read("a"))), 1)
+            self.assertEqual(post(sent), 200)
+        self.assertEqual(complaints.still_open(complaints.read("a")), [])
 
     def test_two_sessions_never_share_a_complaint(self):
         done = []

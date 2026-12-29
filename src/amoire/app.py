@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import choicelog
+import complaints
 import records
 import scan
 import settings
@@ -185,11 +186,29 @@ def choices() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     return out[::-1], list(sessions.values())
 
 
+def complained() -> list[dict[str, Any]]:
+    """What the user wanted changed, newest first, each time with the verdict it was said in."""
+    return [
+        {
+            **c,
+            "key": f"{c['project']}:{c['id']}",
+            "said": [{**x, "record": f"{c['project']}:{x['verdict']}"} for x in c["said"]],
+        }
+        for c in complaints.of_all()
+    ]
+
+
+def settle(sent: dict[str, Any]) -> None:
+    if type(sent["closed"]) is not bool:
+        raise ValueError("closed is true or false")
+    complaints.settle(str(sent["project"]), str(sent["complaint"]), sent["closed"])
+
+
 def version() -> str:
     """Changes with every save, whichever program made it. It only looks at the files, so the page can ask every
     second without the graph being read.
     """
-    files = [path for path in [*settings.STORE.rglob("*"), settings.choices()] if path.is_file()]
+    files = [path for path in [*settings.STORE.rglob("*"), settings.choices(), complaints.path()] if path.is_file()]
     seen = sorted((str(path), stat.st_mtime_ns, stat.st_size) for path in files for stat in [path.stat()])
     return '"' + hashlib.sha256(repr(seen).encode()).hexdigest()[:16] + '"'
 
@@ -239,7 +258,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         if not own or self.headers.get("Content-Type") != "application/json":
             self.send_data(403, {"error": "only this page may do that"})
             return
-        if self.path not in ("/api/link", "/api/keep", "/api/rate"):
+        if self.path not in ("/api/link", "/api/keep", "/api/rate", "/api/complaint"):
             self.send_data(404, {"error": "not found"})
             return
         try:
@@ -247,6 +266,8 @@ class Page(http.server.BaseHTTPRequestHandler):
             sent = json.loads(body)
             if self.path == "/api/keep":
                 scan.keep(str(sent["finding"]))
+            elif self.path == "/api/complaint":
+                settle(sent)
             elif self.path == "/api/rate":
                 choicelog.rate(*(str(sent[field]) for field in ("project", "choice", "was")))
             else:
@@ -275,7 +296,7 @@ class Page(http.server.BaseHTTPRequestHandler):
                 self.send_header("ETag", tag)
                 self.end_headers()
                 return
-            (nodes, links), (asked, sessions) = graph(), choices()
+            (nodes, links), (asked, sessions), wanted = graph(), choices(), complained()
         except (Exception, SystemExit) as error:  # the page shows what went wrong and asks again
             self.send_data(503, {"state": "failed", "error": str(error)})
             return
@@ -286,6 +307,7 @@ class Page(http.server.BaseHTTPRequestHandler):
                 "links": links,
                 "choices": asked,
                 "sessions": sessions,
+                "complaints": wanted,
             },
             ETag=tag,
         )

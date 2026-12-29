@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { ago, choices, marked, metrics, perDay, pieces, results, trend } from "./src/memory.js"
+import { ago, choices, complaints, marked, metrics, perDay, pieces, results, trend } from "./src/memory.js"
 
 const now = new Date(2026, 0, 20, 12),
   rec = (key, group, date, more) => ({ key, group, kind: group, date, title: key, ...more })
@@ -63,6 +63,30 @@ test("choices", () => {
     ["1"],
   ) // found by the user's reason too
   assert.equal(choices({ nodes: [] }).sessions, 0)
+})
+test("complaints", () => {
+  const said = (...all) => all.map((words) => ({ words, part: "film", at: "2026-01-20T10:00:00+00:00" }))
+  const g = {
+    complaints: [
+      { key: "a:p001", id: "p001", project: "a", said: said("too dark", "still dark"), claim: null, closed: null },
+      { key: "a:p002", id: "p002", project: "a", said: said("too loud"), claim: { changed: "x" }, closed: null },
+      { key: "b:p001", id: "p001", project: "b", said: said("cut off"), claim: { changed: "x" }, closed: { at: "" } },
+    ],
+  }
+  const x = complaints(g)
+  assert.deepEqual(
+    x.all.map((c) => [c.state, c.times, c.last.words]),
+    [
+      ["open", 2, "still dark"],
+      ["claimed", 1, "too loud"],
+      ["closed", 1, "cut off"],
+    ],
+  )
+  assert.equal(x.left, 2) // a claim closes nothing
+  assert.equal(complaints(g, "b").left, 0)
+  const found = complaints(g, "", ["too", "dark"]) // also by how it was said first
+  assert.deepEqual([found.list.map((c) => c.key), found.left], [["a:p001"], 2])
+  assert.deepEqual(complaints({}).all, [])
 })
 test("marked", () => {
   assert.deepEqual([{ score: 0, felt: 9 }, { felt: 4 }, {}].map(marked), ["0 of 10", "~4 of 10", "no mark"])
