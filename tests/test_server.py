@@ -1558,7 +1558,7 @@ class Memory(unittest.TestCase):
         server.remember(c, {"kind": "lesson", "check": "Seen?", "only_here": "w", "what": "Beta", "links": ["e001"]})
 
         def order():
-            return [r["id"] for r in tools_read.pick("a", tools_read.visible("a"), "bridge")[0]]
+            return [r["id"] for r in tools_read.pick("a", records.shown(store.load("a")), "bridge")[0]]
 
         self.assertEqual(order(), ["l001", "l002"])
         server.remember(c, {**V, "what": "roof", "misled": ["l001"], "helped": ["l002"]})

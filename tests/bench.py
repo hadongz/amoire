@@ -172,12 +172,12 @@ class Version:
         code = folder / "src/amoire" if (folder / "src/amoire/server.py").exists() else folder
         if not what or (code / "server.py").exists():
             self.files = {
-                str(f.relative_to(code)): f.read_bytes()
-                for g in ("*.py", "skills/*.md")
-                for f in sorted(code.glob(g))
+                str(f.relative_to(code)): f.read_bytes() for g in ("*.py", "skills/*.md") for f in sorted(code.glob(g))
             }
             req = folder / "requirements.txt"
-            self.files["requirements.txt"] = req.read_bytes() if req.exists() else (ROOT / "requirements.txt").read_bytes()
+            self.files["requirements.txt"] = (
+                req.read_bytes() if req.exists() else (ROOT / "requirements.txt").read_bytes()
+            )
         else:
 
             def git(*a):

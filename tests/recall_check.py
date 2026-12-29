@@ -13,12 +13,14 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "amoire"))
+import records
 import settings
+import store
 import tools_read
 
 P = sys.argv[1]
 F = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-rs = tools_read.visible(P)
+rs = records.shown(store.load(P))
 lessons = {r["id"] for r in rs if r["kind"] in settings.LESSONS}
 near = collections.defaultdict(set)
 now = {}

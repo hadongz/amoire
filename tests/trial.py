@@ -165,9 +165,7 @@ def start(job, side, folder):
                 (data / "projects" / f"{p}.jsonl").write_text(
                     "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rs), encoding="utf-8"
                 )
-        r = subprocess.run(
-            [sys.executable, str(SRC / "memory.py"), "rebuild"], env=env, capture_output=True, text=True
-        )
+        r = subprocess.run([sys.executable, str(SRC / "memory.py"), "rebuild"], env=env, capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"{job['name']}: the memory of that time can't be built: {r.stderr[:400]}")
         servers = {

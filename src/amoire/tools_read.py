@@ -102,10 +102,6 @@ IN_HOOK = "What we learned in {0}"
 WAITING = "\nChoices the user has not judged yet. If they judge that work, give remember its id under choice, and under chose what was done in the end:\n"
 
 
-def visible(name: str) -> list[Record]:
-    return records.shown(store.load(name))
-
-
 def is_due(session: Session, what: str) -> bool:
     """Whether this was not sent yet in this session, or too long ago."""
     return time.monotonic() - session.get(what, -STEPS_AGAIN) >= STEPS_AGAIN
