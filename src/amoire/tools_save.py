@@ -5,10 +5,12 @@ from __future__ import annotations
 import copy
 import datetime
 import re
-from collections.abc import Callable, Iterable
+import contextlib
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import choicelog
+import complaints
 import lookup
 import records
 import settings
@@ -20,10 +22,14 @@ from reply import OUTSIDE, Session, printed, quoted, show
 from settings import SHARED
 from tools_read import ID
 
-MARKS = ("helped", "misled", "not_followed", "did_not_fit")  # where a verdict puts the lessons recall showed
 OLDER = ("replaces", "corrects", "still_true")  # what a new record does to older ones
 REACH = ("general", "when", "only_here")
-ONLY_VERDICT = ("score", "felt", *MARKS, "case", "gist", "choice_was")
+ONLY_VERDICT = ("score", "felt", "case", "gist", "why", "choice_was")
+
+
+# a number the user may have written out, for a score to be found in their words
+WRITTEN = "zero one two three four five six seven eight nine ten".split()
+SAME_WORDS = 5  # a guess: fewer words, such as "good, go on", can be said again of the next round
 
 
 def text(args: dict[str, Any], field: str) -> str:
@@ -38,12 +44,16 @@ def split(area: str | None) -> list[str]:
     return [part.strip() for part in str(area or "all").split(",") if part.strip()]
 
 
-def saved(name: str, fn: Callable[[list[Record]], Any]) -> Any:
-    """store.change for an app: a refusal is an answer, not the end of the server."""
+def saved(name: str, fn: Callable[[list[Record]], Any]) -> list[str]:
+    """store.change for an app: a refusal is an answer, not the end of the server. Returns what the user has to know
+    although it was saved.
+    """
+    warnings: list[str] = []
     try:
-        return store.change(name, fn)
+        store.change(name, fn, warn=warnings.append)
     except SystemExit as refusal:
         raise ValueError(str(refusal)) from refusal
+    return warnings
 
 
 def check_ids(name: str, ids: list[str]) -> None:
@@ -61,6 +71,10 @@ def check_ids(name: str, ids: list[str]) -> None:
 
 def remember(session: Session, args: dict[str, Any]) -> str:
     """Saves the record, or keeps it as a draft while a question about older records is open."""
+    if args.get("kind") in tools.STEPS:
+        if not session["project"]:
+            raise ValueError(OUTSIDE)
+        return (complaints.claim if args["kind"] == "claim" else complaints.close)(session, args)
     drafts = session.setdefault("drafts", {})
     i = text(args, "draft")
     if i:
@@ -79,22 +93,26 @@ def remember(session: Session, args: dict[str, Any]) -> str:
 
 
 def completed(drafts: dict[str, dict[str, Any]], i: str, args: dict[str, Any]) -> dict[str, Any]:
-    """The draft with the answer in it. A field sent again takes the place of the one kept, and an older record goes
-    where the last answer puts it.
+    """The draft with the answer in it. A field sent again takes the place of the one kept, and an older record or a
+    lesson goes where the last answer puts it.
     """
     if i not in drafts:
         raise ValueError(f"not saved: no draft {i} in this session. Send the whole record, without draft")
     sent = {
         field: value for field, value in args.items() if field not in ("draft", "kind") and value not in (None, [], "")
     }
-    named = {older for field in OLDER for older in older_ids(sent, field)}
-    older = {
-        field: [x for x in older_ids(drafts[i], field) if x not in named] + older_ids(sent, field) for field in OLDER
-    }
-    return {**drafts[i], **sent, **older}
+    draft, moved = dict(drafts[i]), {}
+    if "felt" in sent and "score" not in sent:
+        draft.pop("score", None)  # the answer to a score the user never gave
+    for fields in (OLDER, settings.MARKS):
+        named = {x for field in fields for x in id_list(sent, field)}
+        moved |= {
+            field: [x for x in id_list(draft, field) if x not in named] + id_list(sent, field) for field in fields
+        }
+    return {**draft, **sent, **moved}
 
 
-def older_ids(args: dict[str, Any], field: str) -> list[str]:
+def id_list(args: dict[str, Any], field: str) -> list[str]:
     value = args.get(field) or []
     return [value] if isinstance(value, str) else list(value)
 
@@ -147,11 +165,14 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         )
 
     links = ids("links")
-    marks = {field: ids(field) for field in MARKS}
+    marks = {field: ids(field) for field in settings.MARKS}
     older = {field: ids(field) for field in OLDER}
     r = new_record(args, kind, session["client"])
     r |= {"seen": seen, "corrects": older["corrects"]}
-    r |= {field: marks[field] for field in ("not_followed", "did_not_fit")}
+    if is_verdict:
+        r |= {field: marks[field] for field in ("not_followed", "did_not_fit", "cant_tell")}
+    else:
+        r["remarks"] = corrected_marks(name, marks, older["corrects"])
     if other_work:
         r["chose"] = None
     if kind in ("lesson", "idea") and name != SHARED:
@@ -160,22 +181,29 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         raise ValueError("general, when and only_here belong to a lesson or idea of a project")
     check_far_links(kind, links)
     if is_verdict:
-        check_accounted(session if here else {}, name, marks)
+        check_accounted(session if here else {}, name, marks, text(args, "why"))
         if here and session.get("titles"):
             r |= {"titles": len(session["titles"]), "opened": len(session.get("opened", ()))}
+    found = complaints.split(name, args.get("complaints"), r["said"]) if is_verdict and here else []
     took, r["chose"] = led(r["chose"], choicelog.TOOK)
     judged_as, why = rating(args)
     alone = is_verdict and here and only_choice(args)
-    chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here and not alone else []
-    if chosen and not took:
-        raise lookup.Unsettled(settings.WHICH_WAY.format(", ".join(chosen)))
+    asking = open_points(session, name, args, r, marks["helped"], older["still_true"])
+    chosen: list[str] = []
+    with asked_too(asking):
+        chosen = judged_choices(session, args, ids("choice"), r) if is_verdict and here and not alone else []
+        if chosen and not took:
+            raise lookup.Unsettled(settings.WHICH_WAY.format(", ".join(chosen)))
     rated = ids("choice") if alone else chosen
-    if judged_as:
+    if judged_as and not asking:
         check_rated(session, args, rated)
     if not is_verdict or any(older.values()):
         every = store.load_all()
         quotes = quoted(session, every)
-        lookup.settled(name, r, links, every, older, lambda x: show(x, quotes))
+        with asked_too(asking):
+            lookup.settled(name, r, links, every, older, lambda x: show(x, quotes))
+    if asking:
+        raise lookup.Unsettled("\n".join(asking))
 
     was: list[Record] = []
     taught: list[str] = []
@@ -184,20 +212,117 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         was.extend(copy.deepcopy(records.live(recs)))
         taught.extend(add(recs, name, r, links, marks, older["replaces"]))
 
-    saved(name, save)
+    warnings = saved(name, save)
+    if is_verdict:
+        warnings += came_back(name, r["id"])
+    unlogged: list[str] = []
     if here:
         close_session(session, r, chosen, took)
         if judged_as:
             choicelog.noted(session, "rated", choices=rated, was=judged_as, why=why, by=r["id"])
+        unlogged = not_logged(name, r["id"], chosen, rated, judged_as)
     now = records.live(store.load(name))
     out = saved_line(r, name, older, taught, now)
     if is_verdict:
         out += judged(session, r, marks, taught, now)
-        out += about_choice(chosen, rated, judged_as)
+        out += about_choice(chosen, rated, "" if unlogged else judged_as)
+        if found:
+            out += complaints.noted(session, found, r["part"], r["id"])
+        elif here and r["outcome"] in ("approved", "liked") and not alone:
+            out += ask_to_close(session)
     if r["short"]:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
-    return out + ("\n" + untaught if untaught else "")
+    return "\n".join([out, *warnings, *unlogged, *([untaught] if untaught else [])])
+
+
+@contextlib.contextmanager
+def asked_too(asking: list[str]) -> Iterator[None]:
+    """Adds an open question to the others, so that they come in one reply and not one after another."""
+    try:
+        yield
+    except lookup.Unsettled as question:
+        asking.append(str(question).removeprefix("not saved: "))
+
+
+def open_points(
+    session: Session, name: str, args: dict[str, Any], r: Record, helped: list[str], still_true: list[str]
+) -> list[str]:
+    """What has to be asked about a record by itself. The marks are the agent's own report: credit needs something the user said."""
+    out = []
+    if not text(args, "title") and len(r["what"].split()) > 8:  # cut there, titles ended in the middle of a sentence
+        out.append(settings.NO_TITLE)
+    if r["type"] != "verdict":
+        return out
+    if is_number(r["score"]) and not says_number(r["said"], r["score"]):
+        out.append(settings.NOT_IN_SAID.format(r["score"]))
+    value = worth.mark(r)
+    if not r["why"] and is_number(value):
+        contradicts = r["outcome"] == "rejected" and value >= 7 or r["outcome"] in ("approved", "liked") and value <= 5
+        if contradicts:
+            out.append(settings.CONTRADICTS.format(r["outcome"], value))
+        elif helped and worth.ended(r) == "wrong":
+            out.append(settings.HELPED_BAD.format(", ".join(helped)))
+    if r["outcome"] in ("rejected", "edited") and not given(args, "complaints") and name == session["project"]:
+        near = complaints.beside_comment(name, quoted(session, store.load_all()))
+        out.append("\n".join([complaints.SPLIT, *(text.strip() for text in near)]))
+    recs = store.load(name)
+    known = list(dict.fromkeys(x["part"] for x in recs[::-1] if x.get("part") and x.get("type") == "verdict"))
+    if (
+        known
+        and worth.work(r) not in {worth.work({"part": part, "id": ""}) for part in known}
+        and "parts" not in session
+    ):
+        session["parts"] = True  # 27 names for the rounds of one piece of work hid its verdicts from each other
+        out.append(settings.NEW_PART.format(r["part"], "; ".join(known[: settings.MAX_PARTS])))
+    twin = next((x["id"] for x in recs[::-1] if is_twin(x, r) and x["id"] not in still_true), None)
+    if twin:
+        out.append(settings.SENT_TWICE.format(twin))
+    return out
+
+
+def ask_to_close(session: Session) -> str:
+    """Work was approved with complaints open: the user decides about them. Once a session."""
+    left = complaints.listed(session["project"], quoted(session, store.load_all()), None)
+    if not left or "asked_to_close" in session:
+        return ""
+    session["asked_to_close"] = True
+    return "\n" + "\n".join([complaints.ASK_USER, *left])
+
+
+def is_number(value: object) -> bool:
+    return type(value) in (int, float)
+
+
+def says_number(said: str, score: float) -> bool:
+    """Whether the user's words hold this number, as 7, 7.0, 7,5 or seven."""
+    numbers = [float(found.replace(",", ".")) for found in re.findall(r"\d+(?:[.,]\d+)?", said)]
+    written = [WRITTEN.index(word) for word in re.findall(r"[a-z]+", said.lower()) if word in WRITTEN]
+    return score in numbers + written
+
+
+def is_twin(old: Record, r: Record) -> bool:
+    """Whether an older verdict holds the same message on the same work: an app that heard nothing sends it again."""
+    if old.get("type") != "verdict" or old.get("retired") or old.get("part") != r["part"]:
+        return False
+    same = str(old.get("said")).split() == r["said"].split()
+    return same and (old["what"] == r["what"] or len(r["said"].split()) >= SAME_WORDS)
+
+
+def corrected_marks(name: str, marks: dict[str, list[str]], corrects: list[str]) -> list[list[str]]:
+    """The remarks of a fact that corrects what a verdict said became of a lesson; none without marks."""
+    if not any(marks.values()):
+        return []
+    verdict = next((r for r in store.load(name) if corrects == [r["id"]] and r.get("type") == "verdict"), None)
+    if not verdict:
+        raise ValueError(
+            f"not saved: {', '.join(settings.MARKS)} belong to a verdict, or to a fact that corrects one: give that verdict alone under corrects"
+        )
+    named = [i for ids in marks.values() for i in ids]
+    if len(named) != len(set(named)):
+        raise ValueError(f"not saved: a lesson stands under more than one of {', '.join(settings.MARKS)}")
+    check_ids(name, named)
+    return [[verdict["id"], i, field] for field, ids in marks.items() for i in ids]
 
 
 def led(value: str | None, words: Iterable[str]) -> tuple[str, str | None]:
@@ -243,6 +368,29 @@ def check_known(session: Session, named: list[str]) -> None:
         raise ValueError(f"not saved: no choice {', '.join(unknown)} in this project")
 
 
+def not_logged(name: str, i: str, chosen: list[str], rated: list[str], was: str) -> list[str]:
+    """What a verdict says of a choice but the log doesn't hold: the log may be full or locked, and the reply must not
+    say that it was kept.
+    """
+    lost = [] if choicelog.holds(name, chosen, verdict=i) else [f"that {i} judged the work of {', '.join(chosen)}"]
+    if was and not choicelog.holds(name, rated, was=was, by=i):
+        lost.append(f"that the user called {rated[0]} {was}")
+    if not lost:
+        return []
+    return [f"NOT KEPT: {' and '.join(lost)}, for {settings.choices()} could not be written. Tell the user"]
+
+
+def came_back(name: str, i: str) -> list[str]:
+    """The lessons whose fault this verdict shows again: the memory had answered each time with the same reminder."""
+    out = []
+    for lesson, verdicts in worth.returns(store.load(name)).items():
+        if i in verdicts:
+            times = len(verdicts)
+            nth = f"{times}{'th' if times % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(times % 10, 'th')}"
+            out.append(settings.CAME_BACK.format(lesson, nth, ", ".join(verdicts)))
+    return out
+
+
 def about_choice(chosen: list[str], rated: list[str], was: str) -> str:
     """What was kept of the choice itself, so that a judgement the agent left out is noticed now."""
     if was:
@@ -286,7 +434,7 @@ def ask_elsewhere(session: Session) -> None:
     mine = session.get("choices") or []
     left = [
         choice
-        for choice in choicelog.still_open(session["project"], choicelog.ASK_WITHIN)
+        for choice in choicelog.still_open(session["project"])
         if choice["id"] not in asked and choice["id"] not in mine
     ]
     if not left:
@@ -330,6 +478,10 @@ def check_fields(args: dict[str, Any], kind: str) -> None:
     if not text(args, "what"):
         raise ValueError("what is empty")
     if kind != "verdict":
+        if kind != "fact" and given(args, *settings.MARKS):
+            raise ValueError(f"{', '.join(settings.MARKS)} belong to a verdict, or to a fact that corrects one")
+        if given(args, "complaints", "measured", "left"):
+            raise ValueError("complaints belongs to a verdict, a claim or a close; measured and left to a claim")
         if given(args, *ONLY_VERDICT):
             raise ValueError(f"{', '.join(ONLY_VERDICT)} belong to a verdict")
         if given(args, "chose"):
@@ -354,6 +506,11 @@ def check_belongs(args: dict[str, Any], kind: str) -> None:
         raise ValueError("not saved: unused is now two: not_followed, for a lesson that fitted, and did_not_fit")
     if kind == "lesson" and "?" not in text(args, "check"):
         raise ValueError(settings.CHECK.format("check"))
+    rests = id_list(args, "links")
+    if kind == "lesson" and rests and all(re.fullmatch(r"[lir]\d+", i) for i in rests):
+        raise ValueError(
+            f"not saved: {', '.join(rests)} is no case. A lesson rests on what happened: link the verdict or fact it comes from, or leave links out"
+        )
     if kind != "lesson" and given(args, "check"):
         raise ValueError("check belongs to a lesson; an idea has ask")
     if kind not in settings.LESSONS and given(args, "short"):
@@ -373,20 +530,22 @@ def check_far_links(kind: str, links: list[str]) -> None:
         lookup.verdict(i)
 
 
-def check_accounted(session: Session, name: str, marks: dict[str, list[str]]) -> None:
+def check_accounted(session: Session, name: str, marks: dict[str, list[str]], why: str) -> None:
     """Refuses a verdict that leaves out a lesson recall showed. Without this nobody says which lessons work: the
     next agent sees their results, and stats counts them.
     """
     named = [i for ids in marks.values() for i in ids]
     if len(named) != len(set(named)):
-        raise ValueError(f"not saved: a lesson stands under more than one of {', '.join(MARKS)}")
+        raise ValueError(f"not saved: a lesson stands under more than one of {', '.join(settings.MARKS)}")
     check_ids(name, named)
+    if marks["cant_tell"] and not why:
+        raise ValueError("not saved: cant_tell needs why: what is missing to tell")
     left = [i for i in session.get("shown", {}) if i not in named]
     if left:
         raise ValueError(
             f"not saved: recall showed lessons this verdict does not account for: {', '.join(left)}. Send it again with each one under "
             "helped (followed, and the result bears it out), misled (followed, and it made things worse), not_followed (it fitted, but the "
-            "work was done without it) or did_not_fit"
+            "work was done without it), did_not_fit, or cant_tell with why"
         )
 
 
@@ -402,12 +561,13 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "date": datetime.date.today().isoformat(),
         "part": args.get("part"),
         "for": split(args.get("area")),
-        "tag": " ".join(str(args.get("title") or what).split()[:8]),
+        "tag": " ".join((text(args, "title") or what).split()[:8]),
         "what": what,
         "ask": args.get("ask"),
         "check": args.get("check"),
         "short": text(args, "short") or None,
         "gist": args.get("gist"),
+        "why": text(args, "why") or None,
         "chose": text(args, "chose") or None,
         "case": args.get("case"),
         "said": said or None,
@@ -418,6 +578,7 @@ def new_record(args: dict[str, Any], kind: str, client: str) -> Record:
         "seen": [],
         "not_followed": [],
         "did_not_fit": [],
+        "cant_tell": [],
         "corrects": [],
         "source": "user" if said else "ours",
         "via": client,
@@ -447,8 +608,8 @@ def add(
     r["links"] = [
         *([rests, i] for i in links if i not in taught),
         *(["replaces", i] for i in replaces),
-        *(["helped_by", i] for i in marks["helped"]),
-        *(["misled_by", i] for i in marks["misled"]),
+        *(["helped_by", i] for i in marks["helped"] if is_verdict),
+        *(["misled_by", i] for i in marks["misled"] if is_verdict),
     ]
     recs.append({k: v for k, v in r.items() if v not in (None, [])})
     return taught

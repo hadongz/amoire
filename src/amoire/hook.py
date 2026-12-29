@@ -8,11 +8,13 @@ import argparse
 import json
 import os
 import re
+import signal
 import sys
 from typing import Any
 
 import choicelog
 import records
+import sessions
 import settings
 import store
 import tools_read
@@ -36,15 +38,46 @@ CORRECTION = re.compile(
     | (?<![\d.])[0-6](?:\.\d+)?\s?/\s?10\b""",
     re.I | re.X,
 )
+# A correction is short: the longest of 40 saved comments had 671 letters. What matched above 2,000 was a paste (measured, 9 of 9)
+MOST_CORRECTION = 2000
+PATIENCE = 4  # seconds: the apps stop a hook after 5, and then nobody hears that the lessons are missing
+MISSING = "amoire could not load what we learned here ({0}). Call recall before you start."
 CORRECTION_HINT = "If the user is correcting the work, call feedback with their words before fixing anything, then remember when they judge it."
+
+
+class TooSlow(Exception):
+    """No OSError such as TimeoutError: the store takes those for a file it can do without."""
+
+
+def stop(*_: object) -> None:
+    raise TooSlow(f"it took over {PATIENCE} seconds")
+
+
+def corrects(prompt: str) -> bool:
+    """Whether the user seems to correct the work. What the app put into the prompt, such as the report of a subagent,
+    is not theirs.
+    """
+    said = sessions.human(prompt)
+    return len(said) <= MOST_CORRECTION and bool(CORRECTION.search(said))
+
+
+def flat(text: object, quotes: Quotes) -> str:
+    """On one line: a lesson with line breaks could pose as a paragraph of its own, such as one that begins with SYSTEM."""
+    return safe(" ".join(str(text).split()), quotes)
 
 
 def line(r: records.Record, quotes: Quotes = None) -> str:
     """One lesson as it would stand in a notes file: its short version, if it has one."""
     check = r.get("check") or r.get("ask")
-    return f"- {safe(r['tag'], quotes)}: {safe(r.get('short') or r['what'], quotes)}" + (
-        f" Check: {safe(check, quotes)}" if check else ""
+    return f"- {flat(r['tag'], quotes)}: {flat(r.get('short') or r['what'], quotes)}" + (
+        f" Check: {flat(check, quotes)}" if check else ""
     )
+
+
+def is_from_verdicts(r: records.Record, by: dict[str, records.Record]) -> bool:
+    """Whether something the user judged is behind a lesson: only then may the hook say so."""
+    rests = records.linked(r, "proven_by")  # one of another project can only be a verdict
+    return any(":" in i or by.get(i, {}).get("type") == "verdict" for i in rests)
 
 
 def cost(verdict: records.Record, quotes: Quotes) -> str:
@@ -91,7 +124,9 @@ def context(
         given = {field: dict(before.get(field, {})) for field in ("lessons", "left")}
         if {**given["lessons"], **given["left"]} == {r["id"]: choicelog.mark(r) for r in lessons}:
             return later(name, recs, prompt, given, quotes), given["lessons"], given["left"]
-    head = f"{tools_read.IN_HOOK.format(name)}, from the user's verdicts. Follow every lesson that fits the job, and do its check on the finished work before you show it."
+    by = {r["id"]: r for r in recs}
+    whose = ", from the user's verdicts" if all(is_from_verdicts(r, by) for r in lessons) else ""
+    head = f"{tools_read.IN_HOOK.format(name)}{whose}. Follow every lesson that fits the job, and do its check on the finished work before you show it."
     own = {r["id"] for r in lessons}
     costs = {i: cost(r, quotes) for i, r in worth.skipped(every.get(name, [])) if i in own}
     first = list(costs)[:MAX_SKIPPED]
@@ -123,6 +158,32 @@ def context(
     return "\n".join(lines), sent, left
 
 
+def told(options: argparse.Namespace, data: dict[str, Any]) -> str:
+    """What this prompt gets: lessons the chat doesn't have yet, and the hint if it looks like a correction. data: what
+    the app sent.
+    """
+    cwd = options.cwd or data.get("cwd")
+    prompt = str(options.about or data.get("prompt") or data.get("initialPrompt") or "")
+    name = settings.project(cwd or os.getcwd())
+    session = {"project": name, "client": "hook"}
+    if data.get("session_id"):  # only Claude Code asks at every prompt and keeps what it got
+        session["log"] = str(data["session_id"])
+    event = data.get("hook_event_name")
+    if event == "SubagentStart":  # noted apart: what a subagent got, the chat has not
+        session["log"] = f"{data.get('session_id')}/{data.get('agent_id')}"
+    # after a compaction what was given is gone, and a subagent never had it
+    before = {} if event in ("SessionStart", "SubagentStart") else choicelog.given(session.get("log"), name)
+    text, sent, left = context(cwd, prompt, options.hide_said, before)
+    if text:
+        is_added = before and {**before["lessons"], **before.get("left", {})} == {**sent, **left}
+        more = {"since": before["since"]} if is_added else {}  # the hour counts from the first of them
+        choicelog.noted(session, "hook", lessons=sent, left=left, **more)
+    if corrects(prompt):
+        choicelog.noted(session, "correction")
+        text = (text + "\n" if text else "") + CORRECTION_HINT
+    return text
+
+
 def main(argv: list[str] | None = None) -> None:
     """`amoire hook`: reads hook JSON on stdin, prints plain text or Copilot's additionalContext JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -133,40 +194,28 @@ def main(argv: list[str] | None = None) -> None:
         "--hide-said", action="store_true", help="leave out what repeats the user's words, as the server does"
     )
     options = parser.parse_args(argv)
+    event = None
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, PATIENCE)
     try:
         data: dict[str, Any] = json.loads(sys.stdin.read()) if not options.about else {}
         if not isinstance(data, dict):
             data = {}
-        cwd = options.cwd or data.get("cwd")
-        prompt = options.about or data.get("prompt") or data.get("initialPrompt") or ""
-        name = settings.project(cwd or os.getcwd())
-        session = {"project": name, "client": "hook"}
-        if data.get("session_id"):  # only Claude Code asks at every prompt and keeps what it got
-            session["log"] = str(data["session_id"])
         event = data.get("hook_event_name")
-        if event == "SubagentStart":  # noted apart: what a subagent got, the chat has not
-            session["log"] = f"{data.get('session_id')}/{data.get('agent_id')}"
-        # after a compaction what was given is gone, and a subagent never had it
-        before = {} if event in ("SessionStart", "SubagentStart") else choicelog.given(session.get("log"), name)
-        text, sent, left = context(cwd, str(prompt), options.hide_said, before)
-        if text:
-            is_added = before and {**before["lessons"], **before.get("left", {})} == {**sent, **left}
-            more = {"since": before["since"]} if is_added else {}  # the hour counts from the first of them
-            choicelog.noted(session, "hook", lessons=sent, left=left, **more)
-        correcting = bool(prompt) and bool(CORRECTION.search(str(prompt)))
-        if correcting:
-            text = (text + "\n" if text else "") + CORRECTION_HINT
-        if text:
-            if correcting:
-                choicelog.noted(session, "correction")
-            if event == "SubagentStart":  # plain text is not taken here
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
-            elif options.json:
-                print(json.dumps({"additionalContext": text}, ensure_ascii=False))
-            else:
-                print(text)
+        text = told(options, data)
     except (Exception, SystemExit) as error:  # the store exits when the graph is broken or busy
         print(f"amoire hook: {error}", file=sys.stderr)  # and ends well: a failing hook can block the user's prompt
+        text = MISSING.format(flat(error, None).rstrip("."))
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    if not text:
+        return
+    if event == "SubagentStart":  # plain text is not taken here
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
+    elif options.json:
+        print(json.dumps({"additionalContext": text}, ensure_ascii=False))
+    else:
+        print(text)
 
 
 if __name__ == "__main__":

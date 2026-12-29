@@ -36,6 +36,7 @@
       ["Question to ask", node.ask],
       ["Check of the finished work", node.check],
       ["Your score", node.score],
+      ["A score that is not in your words, so it counts for nothing", node.unsaid],
       [
         "No score given, read from your reply as",
         node.felt != null ? `${node.felt} of 10: ${node.felt_why || ""}` : null,

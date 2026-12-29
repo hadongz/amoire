@@ -2,7 +2,6 @@
   import Filters from "./Filters.svelte"
   import Icon from "./Icon.svelte"
   import Stats from "./Stats.svelte"
-  import Strip from "./Strip.svelte"
   import Table from "./Table.svelte"
   import { STATES, ago, day, mark } from "./memory.js"
   let { asked, sel, now, onpick } = $props()
@@ -36,10 +35,7 @@
   ]
 </script>
 
-<div class="mt-5 grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-x-12 gap-y-6 @max-md:grid-cols-1">
-  <Stats items={stats} />
-  {#if asked.all.some((c) => mark(c.end) != null)}<Strip choices={asked.list} {sel} {onpick} />{/if}
-</div>
+<div class="mt-5"><Stats items={stats} /></div>
 <Filters
   label="Which choices"
   bind:value={only}

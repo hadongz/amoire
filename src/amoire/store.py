@@ -38,6 +38,7 @@ SCHEMA = [
 ]
 PROJECTS = "MATCH (p:Project) WHERE EXISTS { (:Record {project: p.name}) } RETURN p.name AS n ORDER BY n"
 TRIES, PAUSE_SECONDS = 50, 0.1  # how long a program waits for another one that holds the graph open
+OURS = 50  # fingerprints of our own copies that are kept; a guess: with two, a copy put back by git or a sync blocked every save
 MOST_ODD = 8  # ids named in a message about a copy that differs
 
 
@@ -45,7 +46,8 @@ MOST_ODD = 8  # ids named in a message about a copy that differs
 
 
 def parse(text: str) -> list[Record]:
-    return [json.loads(line) for line in text.splitlines() if line.strip()]
+    """Only at \\n: splitlines() also splits at U+2028, which JSON leaves as it is inside a text."""
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
 
 
 def renamed(recs: list[Record], old: str, new: str) -> list[Record]:
@@ -345,10 +347,16 @@ def ask(question: str) -> list[dict[str, Any]]:
 # ---- copies that something else changed ----
 
 
+def written(graph: relate.Connection, name: str) -> list[str]:
+    """The fingerprints of the copies we wrote, the last one first."""
+    found = rows(graph, "MATCH (p:Project {name: $n}) RETURN p.copy AS now, p.before AS before, p.ours AS ours", n=name)
+    every = [sha for row in found for sha in (row["now"], row["before"], *(row["ours"] or [])) if sha]
+    return list(dict.fromkeys(every))
+
+
 def foreign(graph: relate.Connection, name: str, old: list[Record]) -> list[tuple[Path, list[str]]]:
     """Copies that hold something we neither wrote nor have: another program saved there."""
-    written = rows(graph, "MATCH (p:Project {name: $n}) RETURN p.copy AS now, p.before AS before", n=name)
-    ours = {row[k] for row in written for k in ("now", "before")}
+    ours = set(written(graph, name))
     have = {r["id"]: r for r in old}
     out = []
     for path in copies(name):
@@ -387,13 +395,19 @@ def altered(name: str, recs: list[Record]) -> list[str]:
 # ---- writing ----
 
 
-def change(name: str, fn: Callable[[list[Record]], Any], adopt: bool = False) -> Any:
+def warned(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def change(
+    name: str, fn: Callable[[list[Record]], Any], adopt: bool = False, warn: Callable[[str], object] = warned
+) -> Any:
     """Read, change and write while no one else can. The graph takes the whole change or nothing, and only after
     reading it back; what the user said is never rewritten. Then the plain copies are written; if that fails, the
     record is saved all the same, and the reply says so.
 
     fn changes the list it gets; what it returns is returned here. adopt: a copy is taken over, so it keeps the
-    times it has.
+    times it has. warn: gets what the user has to know about a save that went well.
     """
     check_schema()
     if not adopt:
@@ -421,7 +435,7 @@ def change(name: str, fn: Callable[[list[Record]], Any], adopt: bool = False) ->
         try:
             write_copies(name, text)
         except OSError as error:
-            sys.exit(
+            warn(
                 f"SAVED in the graph, so don't send it again. Only a plain copy could not be written: {error}. "
                 "Tell the user; the next save writes the copies again"
             )
@@ -446,7 +460,11 @@ def commit(graph: relate.Connection, name: str, old: list[Record], recs: list[Re
         put(graph, name, old, recs)
         if plain(get(graph, name), name) != text:
             raise RuntimeError("the graph gave back something else than was written")
-        graph.execute("MATCH (p:Project {name: $n}) SET p.before = p.copy, p.copy = $h", {"n": name, "h": sha(text)})
+        ours = list(dict.fromkeys([sha(text), *written(graph, name)]))[:OURS]
+        graph.execute(
+            "MATCH (p:Project {name: $n}) SET p.before = p.copy, p.copy = $h, p.ours = $ours",
+            {"n": name, "h": sha(text), "ours": ours},
+        )
         graph.commit()
     except BaseException as error:  # also Ctrl-C: whatever stops it, nothing half done may stay
         graph.rollback()
@@ -488,7 +506,7 @@ def mirror(name: str) -> list[Path]:
         if path.exists() and (text := path.read_text(encoding="utf-8")) != ours:
             saved.append(settings.BACKUP / f"{name}-replaced-{now}-{n}.jsonl")
             write(saved[-1], text)
-    change(name, lambda recs: None, adopt=True)
+    change(name, lambda recs: None, adopt=True, warn=sys.exit)  # writing the copies is all this is for
     return saved
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from typing import Any
 
@@ -25,6 +26,11 @@ from tools_save import remember, unsaved
 VERSION = "0.0.0"  # a placeholder, no need to bump it: the release workflow puts the real number in the build, and pyproject.toml reads it from here
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 TOOLS = {"recall": recall, "feedback": feedback, "remember": remember}
+FIELDS = {tool["name"]: tuple(tool["inputSchema"]["properties"]) for tool in tools.TOOLS}
+ALSO = {
+    "recall": {"query": "about", "q": "about"}
+}  # what agents call a field instead; without it they got the newest records
+HALF = re.compile("[\ud800-\udfff]")  # half of a letter that UTF-16 writes in two: JSON can hold it, no output can
 NOT_JSON, NOT_A_REQUEST, NO_METHOD, NO_TOOL, BROKE = -32700, -32600, -32601, -32602, -32603  # JSON-RPC 2.0
 
 
@@ -92,9 +98,37 @@ def initialize(session: Session, params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def whole(value: Any) -> Any:
+    """What an app sent, with every half letter replaced. Printing one ended the server."""
+    if isinstance(value, str):
+        return HALF.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [whole(x) for x in value]
+    if isinstance(value, dict):
+        return {whole(k): whole(x) for k, x in value.items()}
+    return value
+
+
+def known(tool: str, sent: object) -> dict[str, Any]:
+    """The fields under the names the tool knows. Raises on any other: left out in silence, the agent believes that it
+    counted. One that begins with _ is the app's own business.
+    """
+    if not isinstance(sent, dict):
+        raise ValueError(f"arguments must be an object with these fields: {', '.join(FIELDS[tool])}")
+    args = {field: value for field, value in sent.items() if not field.startswith("_")}
+    for other, field in ALSO.get(tool, {}).items():
+        if other in args and not args.get(field):
+            args[field] = args.pop(other)
+    unknown = [field for field in args if field not in FIELDS[tool] and (tool, field) != ("remember", "unused")]
+    if unknown:  # unused: remember says itself what became of it
+        done = "nothing was saved" if tool == "remember" else "nothing was looked up"
+        raise ValueError(f"{done}: {tool} has no field {', '.join(unknown)}. Its fields: {', '.join(FIELDS[tool])}")
+    return args
+
+
 def call(session: Session, params: dict[str, Any]) -> dict[str, Any]:
     try:
-        args = params.get("arguments") or {}
+        args = known(params["name"], params.get("arguments") or {})
         before = set(session.get("drafts", {})) - {str(args.get("draft"))}
         text = TOOLS[params["name"]](session, args) + unsaved(session, before)
     except (Exception, SystemExit) as error:  # the agent reads what went wrong and can try again; the server goes on
@@ -106,12 +140,13 @@ def main() -> None:
     args = sys.argv[1:]
     client = args[args.index("--client") + 1] if "--client" in args else None
     session = new_session(client, "--hide-said" in args)
+    sys.stdin.reconfigure(errors="replace")  # one bad byte would end the loop
     for line in sys.stdin:
         if not line.strip():
             continue
         reply: dict[str, Any] | None
         try:
-            message = json.loads(line)
+            message = whole(json.loads(line))
         except ValueError:
             reply = failure(None, NOT_JSON, "not JSON")
         else:

@@ -83,6 +83,12 @@ def when(r: Record) -> str:
     return f"{saved:%Y-%m-%d %H:%M}" if saved and saved.date().isoformat() == r["date"] else r["date"]
 
 
+def is_in(r: Record, part: str) -> bool:
+    """Whether a record is about this piece of work, or about a phase of it: checkout finds checkout/design too."""
+    own = r.get("part") or ""
+    return own == part or own.startswith(f"{part}/")
+
+
 def newest(recs: list[Record]) -> list[Record]:
     """Last first. Equal times, or none: the one saved later first."""
     order = sorted(enumerate(recs), key=lambda x: (x[1]["date"], x[1].get("at", ""), x[0]), reverse=True)
@@ -197,6 +203,15 @@ def is_lesson_check(x: object) -> bool:
     return isinstance(x, dict) and bool(x.get("id") and x.get("now") in settings.PROOF and x.get("where"))
 
 
+def is_remark(x: object, r: Record, have: set[str]) -> bool:
+    if not (isinstance(x, list) and len(x) == 3 and x[0] in r.get("corrects", [])):
+        return False
+    _, about, became = x
+    if about == "score":
+        return became == "not_said"
+    return (about in have or bool(settings.FAR.fullmatch(str(about)))) and became in settings.MARKS
+
+
 def field_rules(r: Record, have: set[str]) -> Iterator[Rule]:
     """What holds for a field whatever the kind of record, and which kind it belongs to."""
     for field in ("score", "felt"):
@@ -205,6 +220,8 @@ def field_rules(r: Record, have: set[str]) -> Iterator[Rule]:
     yield r.get("case") in (None, "right", "wrong"), "case must be right or wrong"
     for i in r.get("corrects", []):
         yield i in have and i != r.get("id"), f"corrects nothing: {i}"
+    for x in r.get("remarks", []):
+        yield is_remark(x, r, have), "a remark is [a verdict this corrects, a lesson, what became of it]"
     yield (
         r.get("chose") is None or r.get("type") == "verdict" and isinstance(r["chose"], str),
         "chose is text, and belongs to a verdict",
@@ -236,6 +253,7 @@ def link_rules(r: Record, have: set[str]) -> Iterator[Rule]:
         if rel in ("helps", "against"):
             yield kind == "idea" and to.startswith("i"), f"'{rel}' joins two ideas"
         yield rel in settings.RELS, f"unknown link '{rel}'"
+        yield to != r.get("id"), f"'{rel}' links it to itself"  # a record that replaces itself is never shown again
         letter = to.split(":")[-1][:1]  # empty for a link without a target
         followed = rel in ("helped_by", "misled_by")
         if followed:
@@ -292,6 +310,44 @@ def corrections(recs: list[Record]) -> dict[str, list[Record]]:
     return {i: later for i, later in out.items() if later}
 
 
+def remarks(recs: list[Record]) -> dict[tuple[str, str], str]:
+    """{(verdict, lesson): what became of it after all}, and (verdict, "score"): "not_said" for a score the user never
+    gave. A verdict is never rewritten, so a later record says it. The newest one counts, unless it was itself retired or replaced.
+    """
+    awake = [r for r in recs if not r.get("retired")]
+    replaced = {to for r in awake for to in linked(r, "replaces")}
+    return {
+        (verdict, about): became
+        for r in awake
+        if r["id"] not in replaced
+        for verdict, about, became in r.get("remarks", [])
+    }
+
+
+def remarking(i: str, verdict: Record, said_of: list[list[str]], why: str | None, said: str | None) -> Record:
+    """The record that corrects what a verdict says of lessons, or that its score is the user's. said_of: its remarks."""
+    says = "; ".join(f"{about}: {became.replace('_', ' ')}" for _, about, became in said_of)
+    r = {
+        "id": i,
+        "kind": "fact",
+        "date": datetime.date.today().isoformat(),
+        "for": verdict["for"],
+        "tag": f"Correction of {verdict['id']}: {said_of[0][1]}",
+        "what": f"Correction of {verdict['id']}. {says}." + (f" {why}" if why else ""),
+        "said": said,
+        "corrects": [verdict["id"]],
+        "remarks": said_of,
+        "source": "user" if said else "ours",
+    }
+    return {k: v for k, v in r.items() if v}
+
+
+def scored(recs: list[Record]) -> list[Record]:
+    """The records, with unsaid on each whose score is not the user's: it is shown as such and counts for nothing."""
+    unsaid = {verdict for (verdict, about) in remarks(recs) if about == "score"}
+    return [{**r, "unsaid": True} if r["id"] in unsaid else r for r in recs] if unsaid else recs
+
+
 def live(recs: list[Record]) -> list[Record]:
     """What lookups see: retired records are hidden, with the links to them. They stay in the file, and `get` still
     opens them.
@@ -304,6 +360,7 @@ def live(recs: list[Record]) -> list[Record]:
     later = {i: "; ".join(f"{x['id']} {x['tag']}" for x in newer) for i, newer in corrections(recs).items()}
     if not off and not later:
         return recs
+    recs = scored(recs)
     out = []
     for r in recs:
         if r.get("id") in off:

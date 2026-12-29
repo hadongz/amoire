@@ -93,7 +93,9 @@ def show(r: Record, quotes: Quotes, won: Results | None = None, where: str = "")
         lines.append("  status: only proposed, the user has not approved it")
     if won and r["id"] in won:
         lines.append("  results so far: helped {}, misled {}".format(*won[r["id"]]))
-    if r.get("score") is not None:
+    if r.get("unsaid"):
+        lines.append(f"  a score of {r['score']:g}/10 is noted, but the user never gave it: don't go by it")
+    elif r.get("score") is not None:
         lines.append(f"  the user gave it {r['score']:g}/10")
     elif r.get("felt") is not None:
         lines.append(f"  no score given; read from their reply as about {r['felt']:g}/10")

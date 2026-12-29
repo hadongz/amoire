@@ -34,6 +34,7 @@ bypass-selection = true
 "src/amoire/memory.py" = "amoire/memory.py"
 "src/amoire/reply.py" = "amoire/reply.py"
 "src/amoire/choicelog.py" = "amoire/choicelog.py"
+"src/amoire/complaints.py" = "amoire/complaints.py"
 "src/amoire/scan.py" = "amoire/scan.py"
 "src/amoire/hook.py" = "amoire/hook.py"
 "src/amoire/screen.py" = "amoire/screen.py"

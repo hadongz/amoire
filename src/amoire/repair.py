@@ -57,7 +57,7 @@ def gaps(r: Record, recs: list[Record], name: str) -> list[str]:
         lacks = {
             "gist": not flat(r.get("gist")),
             "part": not flat(r.get("part")),
-            "felt": worth.mark(r) is None and not r.get("felt_why"),
+            "felt": r.get("score") is None and r.get("felt") is None and not r.get("felt_why"),
             "case": shows_idea and not r.get("case"),
         }
     elif r["kind"] in ("lesson", "idea"):
