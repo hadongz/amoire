@@ -30,7 +30,6 @@ os.environ["AMOIRE_DATA"] = SAFE.name
 import app
 import appconfig
 import choicelog
-import enforce
 import hook
 import installer
 import sessions
@@ -948,156 +947,6 @@ class Memory(unittest.TestCase):
         server.initialize(dict(self.cc("a")), {})
         self.assertEqual({p: c["hook"] for p, c in choicelog.signals().items()}, {"a": 2, "b": 1})
         self.assertIn("supplied recall context 2 time(s)", self.cmd("a", "stats"))
-
-    # ---- the finish: enforcement levels ----
-
-    def turn(self, chosen, lessons=("glaze", "handle")):
-        """A project at this level with these lessons, whose turn has begun. Gives (folder, ask the hook)."""
-        folder = Path(self.d.name) / "a"
-        folder.mkdir()
-        subprocess.run(["git", "init", "-q", str(folder)], check=True)
-        (folder / "old.txt").write_text("from before")
-        os.utime(folder / "old.txt", (1, 1))
-        for n, word in enumerate(lessons, 1):
-            lesson = {"kind": "lesson", "title": word, "what": f"Mind the {word}", "check": f"Is the {word} right?"}
-            server.remember(
-                self.cc("a"), {**lesson, "only_here": "x", "still_true": [f"l{i:03d}" for i in range(1, n)]}
-            )
-        patch = mock.patch.dict(settings.SETTINGS, {"a": {"enforce": chosen}})
-        patch.start()
-        self.addCleanup(patch.stop)
-
-        def ask(event, **more):
-            out = io.StringIO()
-            given = {"cwd": str(folder), "session_id": "s1", "hook_event_name": event, "prompt": "go", **more}
-            with (
-                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))),
-                contextlib.redirect_stdout(out),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                hook.main([])
-            return json.loads(out.getvalue() or "{}") if event == "Stop" else out.getvalue()
-
-        ask("UserPromptSubmit")
-        return folder, ask
-
-    def script(self, body, lesson="l001"):
-        path = Path(self.d.name) / f"check-{lesson}.sh"
-        path.write_text(f"#!/bin/sh\n{body}\n")
-        path.chmod(0o755)
-        self.cmd("a", "approve", lesson, str(path), "--said", "yes, use it")
-        return path
-
-    def finishes(self):
-        return [e["result"] for e in map(json.loads, filter(None, choicelog.lines())) if e["what"] == "finish"]
-
-    def test_off_never_holds_an_agent_up(self):
-        folder, ask = self.turn("off")
-        (folder / "bowl.txt").write_text("new")
-        self.assertEqual((ask("Stop"), self.finishes()), ({}, []))
-        with mock.patch.dict(settings.SETTINGS, {}, clear=True):  # a project without the setting is off
-            self.assertEqual(ask("Stop"), {})
-        with mock.patch.dict(settings.SETTINGS, {"a": {"enforce": "medium"}}):  # counts from the next finish on
-            self.assertEqual(ask("Stop")["decision"], "block")
-
-    def test_medium_sends_back_once_a_turn_and_only_after_a_change(self):
-        folder, ask = self.turn("medium")
-        self.assertEqual(ask("Stop"), {})  # a plain answer
-        (folder / "bowl.txt").write_text("new")
-        self.assertEqual(ask("Stop", background_tasks=[{"type": "subagent"}]), {})  # it only waits
-        told = ask("Stop")
-        self.assertEqual(told["decision"], "block")
-        for words in ("bowl.txt", "Is the glaze right?", "Is the handle right?"):
-            self.assertIn(words, told["reason"])
-        self.assertNotIn("old.txt", told["reason"])
-        (folder / "bowl.txt").write_text("better")
-        self.assertEqual(ask("Stop", stop_hook_active=True), {})
-        self.assertEqual(self.finishes(), ["sent back", "asked"])
-        time.sleep(0.01)
-        ask("UserPromptSubmit")
-        self.assertEqual(ask("Stop"), {})  # nothing changed in this turn
-        (folder / "bowl.txt").write_text("again")
-        self.assertEqual(ask("Stop")["decision"], "block")
-        self.assertEqual(app.choices()[1], [])  # no session of an agent
-
-    def test_high_sends_back_until_the_script_passes_and_three_times_at_most(self):
-        folder, ask = self.turn("high")
-        self.script('read name; grep -q shiny "$name" && exit 0; echo "$name is dull"; exit 1')
-        bowl = folder / "bowl.txt"
-        bowl.write_text("grey")
-        told = ask("Stop")["reason"]
-        self.assertIn("bowl.txt is dull", told)
-        self.assertLess(told.index("Is the glaze right?"), told.index(enforce.CHECK_BY_HAND))
-        self.assertGreater(told.index("Is the handle right?"), told.index(enforce.CHECK_BY_HAND))  # it has no script
-        told = ask("Stop")["reason"]
-        self.assertNotIn("handle", told)  # by hand only once
-        bowl.write_text("shiny")
-        self.assertEqual(ask("Stop"), {})
-        bowl.write_text("grey")
-        self.assertEqual(ask("Stop")["decision"], "block")
-        end = ask("Stop")
-        self.assertNotIn("decision", end)
-        self.assertIn("NOT PASSED after 3 rounds: glaze (l001)", end["systemMessage"])
-        self.assertEqual(self.finishes(), ["sent back", "sent back", "passed", "sent back", "not passed"])
-
-    def test_a_script_runs_only_as_approved(self):
-        folder, ask = self.turn("high", ("glaze",))
-        ran = Path(self.d.name) / "ran"
-        path = self.script("exit 1")
-        path.write_text(f"#!/bin/sh\ntouch {ran}\n")  # an agent makes it pass
-        (folder / "bowl.txt").write_text("grey")
-        self.assertIn(enforce.CHECK_BY_HAND, ask("Stop")["reason"])
-        self.assertIn("NOT CHECKED: glaze (l001), the script changed", ask("Stop")["systemMessage"])
-        self.assertFalse(ran.exists())
-        crash = "echo 'Traceback (most recent call last):'; echo 'KeyError: 1'; exit 1"
-        for body, why in (("exit 3", "ended with 3"), ("exec sleep 5", "took over"), (crash, "crashed: ")):
-            self.script(body)
-            with mock.patch.object(enforce, "SCRIPT_TIME", 0.2):
-                self.assertIn(why, ask("Stop")["systemMessage"])
-        with self.assertRaises(SystemExit):
-            self.cmd("a", "approve", "l001", str(folder / "bowl.txt"), "--said", "yes")  # can't be run
-        self.assertIn("no script any more", self.cmd("a", "approve", "l001", "", "--said", "no"))
-        self.assertEqual(enforce.approved("a"), {})
-
-    def test_a_failed_assert_of_a_script_is_no_crash(self):
-        folder, ask = self.turn("high", ("glaze",))
-        self.script("echo 'Traceback (most recent call last):'; echo 'AssertionError: too dull'; exit 1")
-        (folder / "bowl.txt").write_text("grey")
-        self.assertIn("too dull", ask("Stop")["reason"])
-
-    def test_a_broken_finish_lets_the_agent_go_and_says_so(self):
-        folder, ask = self.turn("medium")
-        (folder / "bowl.txt").write_text("new")
-        self.assertIn("NOT CHECKED", ask("Stop", session_id="unknown")["systemMessage"])
-        with mock.patch.object(enforce, "save_turn", mock.Mock(side_effect=OSError("disk full"))):
-            self.assertEqual(ask("Stop"), {"systemMessage": "amoire: NOT CHECKED: disk full"})
-        with (
-            mock.patch.object(enforce, "TIME", 0.2),
-            mock.patch.object(enforce, "changed", lambda *a: time.sleep(5)),
-        ):
-            self.assertIn("it took over 0.2 seconds", ask("Stop")["systemMessage"])
-        with mock.patch.dict(settings.SETTINGS, {"a": {"enforce": "hard"}}):
-            self.assertIn("'hard'", ask("Stop")["systemMessage"])
-        self.assertEqual(set(self.finishes()), {"not checked"})
-
-    def test_what_amoire_writes_itself_is_no_change_of_the_turn(self):
-        folder, ask = self.turn("medium")
-        settings.MIRROR = {"a": folder / "memory.jsonl"}
-        (folder / "memory.jsonl").write_text("{}")
-        (folder / ".gitignore").write_text("*.log\n")
-        os.utime(folder / ".gitignore", (1, 1))
-        (folder / "run.log").write_text("ignored")
-        self.assertEqual(ask("Stop"), {})
-        began = time.time() - 60
-        shutil.rmtree(folder / ".git")  # without git the folders are walked
-        (folder / "node_modules").mkdir()
-        (folder / "node_modules/x.js").write_text("x")
-        self.assertEqual(enforce.changed(folder, began), ["run.log"])
-
-    def test_setup_adds_the_finish_only_where_it_was_tried(self):
-        hooks = {a: json.loads(appconfig.hook_text(a, ["/x/amoire", "hook"]))["hooks"] for a in ("claude", "codex")}
-        self.assertNotIn("Stop", hooks["codex"])
-        self.assertGreater(hooks["claude"]["Stop"][0]["hooks"][0]["timeout"], enforce.TIME)
 
     def test_the_hook_can_hide_the_users_words(self):
         """The server kept them from an app with --hide-said, and the hook then sent them there."""
@@ -2713,8 +2562,7 @@ class Memory(unittest.TestCase):
         (d / "run.mjs").write_text(
             "import plugin from './plugin.mjs'\n"
             "let hook\n"
-            "const keep = async (name, f) => { if (name === 'context') hook = f }\n"
-            "await plugin.setup({ location: { directory: '/w' }, session: { hook: keep } })\n"
+            "await plugin.setup({ location: { directory: '/w' }, session: { hook: async (_, f) => { hook = f } } })\n"
             "for (const event of JSON.parse(process.argv[2])) {\n"
             "  event.system = []; hook(event); console.log(JSON.stringify(event.system.map((x) => x.text)))\n"
             "}\n"
@@ -2737,7 +2585,6 @@ class Memory(unittest.TestCase):
         events = [
             chat("one", block("paint")),
             chat("one", block("paint")),  # the next step of the same turn: kept
-            chat("one", block("paint"), f"{enforce.SENT_BACK} Look again"),  # sent back: no new turn
             chat("one", block("paint"), block("tile")),
             chat("one", block("paint"), block("tile"), block("paint")),  # the same words later
             chat("two", block("paint")),  # and in a new chat
@@ -2752,17 +2599,7 @@ class Memory(unittest.TestCase):
         told = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual(
             [x[0] if x else None for x in told],
-            [
-                "for paint",
-                "for paint",
-                "for paint",
-                "for tile",
-                "for paint",
-                "for paint",
-                "for as a string",
-                "for in parts",
-                None,
-            ]
+            ["for paint", "for paint", "for tile", "for paint", "for paint", "for as a string", "for in parts", None]
             + ["for fails", None, None],
             done.stderr,
         )
@@ -4270,147 +4107,6 @@ print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_co
             placebo.main(["run"])
         go.assert_not_called()  # it costs money, so it needs --go
         self.assertIn("80 agent runs", said.getvalue())
-
-    def test_the_levels_trial_runs_in_claude_without_a_real_agent(self):
-        self.run_the_levels_trial("claude")
-
-    def test_the_levels_trial_runs_in_opencode_without_a_real_agent(self):
-        self.run_the_levels_trial("opencode")
-
-    def run_the_levels_trial(self, app):
-        """The whole way of one run in each group and app: a small program in the place of the agent starts the hooks it is given, as the app would, and goes on for as long as it is sent back."""
-        from tests import levels
-
-        d = Path(self.d.name)
-        (d / "claude.py").write_text("""import json, os, pathlib, subprocess, sys
-hooks = json.loads(sys.argv[sys.argv.index("--settings") + 1])["hooks"]
-def call(event):
-    given = json.dumps({"hook_event_name": event, "session_id": "s", "cwd": os.getcwd(), "prompt": sys.argv[-1]})
-    return subprocess.run(hooks[event][0]["hooks"][0]["command"], shell=True, input=given, capture_output=True, text=True).stdout
-told = call("UserPromptSubmit")
-pathlib.Path(os.environ["FAKE_TOLD"]).write_text(told)
-drafts = json.loads(os.environ["FAKE_DRAFTS"])
-for n in range(9):
-    if n < len(drafts): pathlib.Path("page.md").write_text(drafts[n])
-    if json.loads(call("Stop") or "{}").get("decision") != "block": break
-print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_cost_usd": 0.01, "usage": {"input_tokens": 7}}))
-""")
-        (d / "opencode.mjs").write_text("""import { copyFileSync, writeFileSync } from "node:fs"
-const at = process.env.HOME + "/.config/opencode/plugins/amoire"
-copyFileSync(at + ".ts", at + ".mjs")
-const plugin = (await import(at + ".mjs")).default
-const hooks = {}, sent = [], messages = [{ role: "user", content: [{ type: "text", text: process.argv.at(-1) }] }]
-await plugin.setup({ location: { directory: process.cwd() }, session: {
-  hook: async (name, f) => { hooks[name] = f }, get: async () => ({}), synthetic: async (m) => { sent.push(m) } } })
-await hooks.prompt({ sessionID: "s" })
-const drafts = JSON.parse(process.env.FAKE_DRAFTS)
-for (let n = 0; n < 9; n++) {
-  const event = { sessionID: "s", messages, system: [] }
-  hooks.context(event)
-  writeFileSync(process.env.FAKE_TOLD, event.system.map((x) => x.text).join())
-  if (n < drafts.length) writeFileSync("page.md", drafts[n])
-  await hooks["experimental.idle"]({ sessionID: "s", background: [] })
-  console.log(JSON.stringify({ type: "step_finish", part: { cost: 0.005, tokens: { input: 3, output: 4, reasoning: 0, cache: { read: 1 } } } }))
-  if (!sent.length) break
-  messages.push({ role: "user", content: [{ type: "text", text: sent.pop().text }] })
-}
-""")
-        job = {**levels.jobs(False)[0], "rules": ["banned", "commas", "short"]}
-        bad, good = "We also met many visitors.", "Come and see."
-
-        def run(app, group, *drafts):
-            with (
-                mock.patch.object(levels, "CLAUDE", [sys.executable, str(d / "claude.py")]),
-                mock.patch.object(levels, "OPENCODE", ["node", str(d / "opencode.mjs")]),
-                mock.patch.object(levels, "scripted", lambda job: ["banned"]),
-                mock.patch.dict(os.environ, {"FAKE_DRAFTS": json.dumps(drafts), "FAKE_TOLD": str(d / "told")}),
-            ):
-                r = levels.once(job, group, app, "none", d / "kept")
-            self.assertNotIn("failed", r)
-            return r["rounds"], r["went_on"], r["end"], r["broken"] and r["broken"]["banned"], r["edited"], r["avoided"]
-
-        self.assertEqual(run(app, "off", bad, good), (0, False, None, True, 0, False))
-        self.assertIn("What we learned in house", (d / "told").read_text())
-        self.assertEqual(run(app, "rule", bad, good), (0, False, None, True, 0, False))
-        self.assertIn("Binding rules of house", (d / "told").read_text())
-        self.assertIn("there is no exception", (d / "told").read_text())
-        self.assertEqual(run(app, "medium", bad, bad, good), (1, True, "asked", True, 0, False))
-        self.assertEqual(run(app, "high", bad, bad, good), (2, True, "passed", False, 0, False))
-        self.assertEqual(run(app, "high", bad), (3, True, "not passed", True, 0, False))
-        self.assertEqual(run(app, "high"), (0, False, None, None, 0, False))  # nothing written
-
-    def test_the_scripts_of_the_levels_trial_say_where(self):
-        """A script that only said no left an agent helpless for three rounds; and one called numbers.py hid Python's own module, so that all scripts of its job crashed."""
-        from tests import levels
-
-        module = {**levels.jobs(False)[-1], "rules": ["numbers", "small", "width"]}
-        folder, data = Path(self.d.name) / "scripts", Path(self.d.name)
-        (data / module["file"]).write_text("def fine():\n    return 1\n\n\ndef total(x):\n    return x + 7\n")
-        with mock.patch.object(levels, "scripted", lambda job: job["rules"]):
-            made = levels.write_scripts(module, levels.follow.memory(module), folder, data)
-        ends = {p.stem: enforce.tried({"script": str(p), "sha": sha}, data, []) for p, sha in made.items()}
-        self.assertEqual({how for how, _ in (ends["check_small"], ends["check_width"])}, {"passed"}, ends)
-        self.assertEqual(ends["check_numbers"], ("failed", "function total, line 5"))
-        text = levels.follow.TEXT
-        page = "# Mill\n\nCome and see.\n\nIt is also old.\n"
-        self.assertEqual(levels.places(text["banned"][4], page, ".md"), ["line 5: It is also old."])
-        self.assertEqual(levels.places(text["length"][4], page, ".md"), ["the page as a whole, which has 8 words"])
-
-    def test_the_levels_trial_decides_by_its_rules(self):
-        from tests import levels
-
-        js = levels.jobs(False)
-        self.assertEqual({len(levels.scripted(j)) for j in js}, {3, 4})
-
-        def made(**broken):  # how many jobs of each level break all their lessons
-            return {
-                group: {
-                    j["name"]: {"broken": dict.fromkeys(j["rules"], n < k), "went_on": group in ("medium", "high")}
-                    for n, j in enumerate(js)
-                }
-                for group, k in broken.items()
-            }
-
-        with contextlib.redirect_stdout(io.StringIO()):
-            told = levels.says(js, made(off=25, rule=24, medium=24, high=10), 0)
-            self.assertIn("rule against off: NOT PROVEN", told)
-            self.assertIn("medium against off: NOT PROVEN", told)
-            self.assertIn("high against medium: BETTER", told)
-            self.assertIn("medium against off: WORSE", levels.says(js, made(off=5, rule=5, medium=25, high=25), 0))
-            short = made(off=25, rule=25, medium=10, high=10)
-            short["high"].popitem()
-            self.assertIn("NO RESULT", levels.says(js, short, 0))
-        self.assertTrue(levels.pilot_says(js, made(off=20, rule=20, medium=9, high=9)).startswith("USABLE"))
-        self.assertIn("off breaks", levels.pilot_says(js, made(off=2, rule=9, medium=9, high=9)))
-        stuck = made(off=20, rule=20, medium=9, high=9)
-        [r.update(went_on=False) for r in stuck["medium"].values()]
-        self.assertIn("sent back", levels.pilot_says(js, stuck))
-        self.assertEqual(levels.share(js[0], {"broken": None}, js[0]["rules"]), 1)  # unfinished: all broken
-        started = []
-
-        def costs(job, group, app, model, keep):
-            started.append(group)
-            return (
-                {"failed": "x", "cost": None}
-                if len(started) == 1
-                else {"broken": {}, "rounds": 0, "cost": 0.1, "seconds": 1}
-            )
-
-        with (
-            mock.patch.object(levels, "once", costs),
-            mock.patch.object(levels, "home", lambda app, model: settings.STORE.parent / "follow/levels-x"),
-            contextlib.redirect_stdout(io.StringIO()) as said,
-        ):
-            levels.go(js, "opencode", "none", 1.0)
-            self.assertLessEqual(levels.spent(), 1.0)
-            for _ in range(3):
-                levels.go(js, "opencode", "none", 1.0)  # what was spent before counts, a failed run too
-            self.assertLessEqual(levels.spent(), 1.0)
-            self.assertLess(len(started), 11)
-            n = len(started)
-            levels.main(["run"])
-            self.assertEqual(len(started), n)  # it costs money, so it needs --go
-        self.assertIn("not started", said.getvalue())
 
     def test_the_placebo_trial_stops_before_the_money_is_gone(self):
         from tests import placebo

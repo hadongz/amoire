@@ -216,8 +216,7 @@ All optional, in `settings.json` in the memory folder, by project name:
   "my-project": {
     "copy": "~/code/my-project/memory.jsonl",
     "areas": ["design", "code", "all"],
-    "part": "page",
-    "enforce": "medium"
+    "part": "page"
   }
 }
 ```
@@ -225,12 +224,6 @@ All optional, in `settings.json` in the memory folder, by project name:
 - `copy`: one more copy after every save, so that the project's git backs it up.
 - `areas`: the only areas allowed.
 - `part`: what a piece of work is called there. It also becomes an option of the command (`--page`).
-- `enforce`: how hard the lessons are enforced when an agent wants to finish. In Claude Code and OpenCode so far, and not yet proven to help. OpenCode doesn't show you NOT PASSED and NOT CHECKED yet; they stand in `choices.jsonl`.
-  - `off`, as without the setting: the agent reads the lessons and checks itself.
-  - `medium`: if files changed since your prompt, it is sent back once, to open the finished work and name the place that meets each check.
-  - `high`: scripts you approved must pass (`amoire approve l003 checks/width.sh --said "yes"`). If one fails, the agent is sent back, at most 3 times; then it may stop, and you see NOT PASSED. Lessons without a script are checked as in `medium`. A script runs in the project's folder with your rights, gets the changed files on stdin, and ends with 0 if the work is right, 1 if not; anything else, or a crash in Python, counts as not checked. Once changed, it doesn't run until you approve it again; what it imports is not watched.
-
-  If the check itself breaks, the agent may finish, and you see NOT CHECKED. Files that git ignores don't count as changed.
 
 ## Development
 
@@ -240,12 +233,11 @@ All optional, in `settings.json` in the memory folder, by project name:
 
 The tests use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for the command, the server and the dashboard.
 
-Five tools answer different questions about a change:
+Four tools answer different questions about a change:
 
 - `tests/bench.py`: does `recall` find the right record, and how long are the replies? It compares the code as it is now with the last commit, on a frozen copy of your memory. It calls no model and takes about 40 seconds for a version it has not seen. It can't tell whether an agent then does better work.
 - `tests/trial.py`: does the memory make the work better? An agent does past jobs again, with and without amoire, and you judge the results without knowing which is which. Each job costs two agent runs. With 20 jobs, a fall from 50 to 20% of repeated complaints would show in 90 of 100 tries, one to 35% in only 30 (simulated).
 - `tests/follow.py`: does an agent act on the lessons it is shown? An agent does invented jobs with two versions of amoire, and a program checks each lesson. `follow.py house` compares amoire with a plain notes file. It also costs agent runs, and says nothing about taste or about your real work.
-- `tests/levels.py`: does a harder enforcement level prevent faults? The jobs of `follow.py`, once each at `off`, `medium` and `high`. It costs agent runs and stops at a spending limit.
 - `tests/placebo.py`: do the words `recall` adds before a costly step help, or only the pause? The same invented jobs with the old words, the new ones, general questions of the same length, and three short questions about evidence. A program checks whether the riskiest part was made first. It costs agent runs, so nothing starts without `--go`, and it stops at $4 unless you say otherwise.
 
 The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`. `EVAL.md` collects the measured results, the commands that produced them, and what is still unproven.

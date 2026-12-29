@@ -26,8 +26,6 @@ Write:
   memory.py short ID "the lesson in fewer letters"    what the hook shows in every session instead of the whole; "" takes it out again
   memory.py add idea    --tag T --what "the general truth" --ask "question for the whole work" --source ours --link proven_by=ID (two cases, or the user said it)
         idea, lesson and rule also need: --general "said without this project's words" --when "the sign in a job that it applies", or --only-here "why not elsewhere"
-  memory.py approve ID SCRIPT --said "the user's words"     at the level high (settings.json, "enforce") this script decides whether the work meets the
-                                                      lesson. It ends with 0 if so, 1 if not. Changed, it needs approval again. "" as SCRIPT takes it back
   memory.py reach ID --general T --when W | --only-here WHY       change that later. Other projects see only the general ones, and only the text of --general
   gist: what failed or worked, without naming the part or the object, so a case is recognised in new surroundings.
         Same examples, three questions of different strictness: Hayes, Heit & Rotello 2014, doi 10.3389/fpsyg.2014.00529 (people, not agents)
@@ -79,7 +77,6 @@ import sys
 from argparse import Namespace
 from collections.abc import Iterable, Iterator
 
-import enforce
 import lookup
 import records
 import report
@@ -188,10 +185,6 @@ def arguments() -> argparse.ArgumentParser:
     short_parser = commands.add_parser("short")
     short_parser.add_argument("id")
     short_parser.add_argument("text")
-    approve_parser = commands.add_parser("approve")
-    approve_parser.add_argument("id")
-    approve_parser.add_argument("script")
-    approve_parser.add_argument("--said", required=True)
     for name in ("check", "stats", "adopt", "mirror", "sleep"):
         commands.add_parser(name)
     retire = commands.add_parser("retire")
@@ -320,14 +313,6 @@ def tags(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -
 
 def find(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
     print_lines(lookup.find(name, recs, options.q))
-
-
-def approve(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
-    """The records stay as they are: which script may run is a setting of this machine."""
-    if options.script and one(recs, options.id)["kind"] not in settings.LESSONS:
-        sys.exit(f"{options.id} is not an idea, lesson or rule")
-    with refusals():
-        print(enforce.approve(name, options.id, options.script, options.said))
 
 
 # ---- add ----
@@ -522,7 +507,6 @@ READ = {
     "sleep": sleep,
     "tags": tags,
     "find": find,
-    "approve": approve,
 }
 CHANGE = {
     "link": link,

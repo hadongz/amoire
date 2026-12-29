@@ -45,19 +45,6 @@ def safe(text: str, quotes: Quotes) -> str:
     return HIDDEN if holds_quote(text, quotes) else text
 
 
-def flat(text: object, quotes: Quotes) -> str:
-    """On one line: a lesson with line breaks could pose as a paragraph of its own, such as one that begins with SYSTEM."""
-    return safe(" ".join(str(text).split()), quotes)
-
-
-def line(r: records.Record, quotes: Quotes = None) -> str:
-    """One lesson as it would stand in a notes file: its short version, if it has one."""
-    check = r.get("check") or r.get("ask")
-    return f"- {flat(r['tag'], quotes)}: {flat(r.get('short') or r['what'], quotes)}" + (
-        f" Check: {flat(check, quotes)}" if check else ""
-    )
-
-
 def muted(recs: list[Record], quotes: Quotes) -> list[Record]:
     """The records a report gets: for an app that may not see the user's words, without the fields that hold them."""
     if quotes is None:

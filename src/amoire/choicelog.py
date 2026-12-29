@@ -117,7 +117,7 @@ def read() -> tuple[list[Choice], dict[str, dict[str, Any]]]:
             session, project, what = entry["session"], entry["project"], entry["what"]
         except (ValueError, KeyError, TypeError):
             continue  # a line cut off by a kill
-        if what in ("hook", "tool", "correction", "finish"):
+        if what in ("hook", "tool", "correction"):
             continue  # telemetry lines are not MCP sessions and must not inflate the denominator
         if entry.get("client") != PAGE:  # a link made on the page is no session of an agent
             sessions.setdefault(session, {"project": project, "at": entry.get("at"), "asked": 0, "recall": False})
