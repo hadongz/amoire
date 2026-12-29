@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import choicelog
+import complaints
 import lookup
 import records
 import settings
@@ -70,6 +71,10 @@ def check_ids(name: str, ids: list[str]) -> None:
 
 def remember(session: Session, args: dict[str, Any]) -> str:
     """Saves the record, or keeps it as a draft while a question about older records is open."""
+    if args.get("kind") in tools.STEPS:
+        if not session["project"]:
+            raise ValueError(OUTSIDE)
+        return (complaints.claim if args["kind"] == "claim" else complaints.close)(session, args)
     drafts = session.setdefault("drafts", {})
     i = text(args, "draft")
     if i:
@@ -179,6 +184,7 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
         check_accounted(session if here else {}, name, marks, text(args, "why"))
         if here and session.get("titles"):
             r |= {"titles": len(session["titles"]), "opened": len(session.get("opened", ()))}
+    found = complaints.split(name, args.get("complaints"), r["said"]) if is_verdict and here else []
     took, r["chose"] = led(r["chose"], choicelog.TOOK)
     judged_as, why = rating(args)
     alone = is_verdict and here and only_choice(args)
@@ -220,6 +226,10 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
     if is_verdict:
         out += judged(session, r, marks, taught, now)
         out += about_choice(chosen, rated, "" if unlogged else judged_as)
+        if found:
+            out += complaints.noted(session, found, r["part"], r["id"])
+        elif here and r["outcome"] in ("approved", "liked") and not alone:
+            out += ask_to_close(session)
     if r["short"]:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
@@ -253,6 +263,9 @@ def open_points(
             out.append(settings.CONTRADICTS.format(r["outcome"], value))
         elif helped and worth.ended(r) == "wrong":
             out.append(settings.HELPED_BAD.format(", ".join(helped)))
+    if r["outcome"] in ("rejected", "edited") and not given(args, "complaints") and name == session["project"]:
+        near = complaints.beside_comment(name, quoted(session, store.load_all()))
+        out.append("\n".join([complaints.SPLIT, *(text.strip() for text in near)]))
     recs = store.load(name)
     known = list(dict.fromkeys(x["part"] for x in recs[::-1] if x.get("part") and x.get("type") == "verdict"))
     if (
@@ -266,6 +279,15 @@ def open_points(
     if twin:
         out.append(settings.SENT_TWICE.format(twin))
     return out
+
+
+def ask_to_close(session: Session) -> str:
+    """Work was approved with complaints open: the user decides about them. Once a session."""
+    left = complaints.listed(session["project"], quoted(session, store.load_all()), None)
+    if not left or "asked_to_close" in session:
+        return ""
+    session["asked_to_close"] = True
+    return "\n" + "\n".join([complaints.ASK_USER, *left])
 
 
 def is_number(value: object) -> bool:
@@ -458,6 +480,8 @@ def check_fields(args: dict[str, Any], kind: str) -> None:
     if kind != "verdict":
         if kind != "fact" and given(args, *settings.MARKS):
             raise ValueError(f"{', '.join(settings.MARKS)} belong to a verdict, or to a fact that corrects one")
+        if given(args, "complaints", "measured", "left"):
+            raise ValueError("complaints belongs to a verdict, a claim or a close; measured and left to a claim")
         if given(args, *ONLY_VERDICT):
             raise ValueError(f"{', '.join(ONLY_VERDICT)} belong to a verdict")
         if given(args, "chose"):

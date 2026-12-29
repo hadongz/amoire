@@ -7,7 +7,8 @@ from typing import Any
 import settings
 
 Schema = dict[str, Any]
-KINDS = ("verdict", "fact", "lesson", "idea", "trait")
+KINDS = ("verdict", "fact", "lesson", "idea", "trait")  # each a record
+STEPS = ("claim", "close")  # what happens to a complaint, see complaints.py
 
 
 def text(description: str) -> Schema:
@@ -79,8 +80,8 @@ TOOLS = [
             "properties": {
                 "kind": {
                     "type": "string",
-                    "enum": list(KINDS),
-                    "description": "verdict: the user judged something. fact: stays true. lesson: what to do differently, and why. idea: the general truth behind at least two verdicts (links), or one the user said, with a question (ask). trait: how the user tends to react to work; kept for all projects. Only about giving feedback and deciding, never private matters such as health.",
+                    "enum": [*KINDS, *STEPS],
+                    "description": "verdict: the user judged something. fact: stays true. lesson: what to do differently, and why. idea: the general truth behind at least two verdicts (links), or one the user said, with a question (ask). trait: how the user tends to react to work; kept for all projects. Only about giving feedback and deciding, never private matters such as health. claim: you fixed complaints (what: cause and change). close: the user settled them (said).",
                 },
                 "what": text("One or two sentences, clear without this conversation."),
                 "draft": text("To answer NOT SAVED YET: the id it gave, with only what it asks."),
@@ -88,6 +89,11 @@ TOOLS = [
                     "The user's exact words. Required for a verdict, and for any kind if they said it; not quoted in what."
                 ),
                 "title": text("At most 8 words."),
+                "complaints": ids(
+                    'Verdict: each thing the user wants changed, by itself, in their exact words; if it came back, "p003: words"; or none. Claim, close: the ids.'
+                ),
+                "measured": text("For a claim: what you looked at, and what came out."),
+                "left": text("For a claim: what may still be wrong or was unclear."),
                 "outcome": {
                     "type": "string",
                     "enum": settings.OUTCOMES,

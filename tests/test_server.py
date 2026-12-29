@@ -1824,10 +1824,38 @@ class Memory(unittest.TestCase):
         self.assertLess(
             len(ask("initialize")["instructions"].replace(settings.COMMAND, ""))
             + len(json.dumps(ask("tools/list")["tools"], ensure_ascii=False)),
-            8100,
+            8650,  # 533 of it for open complaints: three fields and two kinds (2026-12-29, the user's choice)
         )  # every session pays for this text
 
     # ---- complaints: open until the user closes them ----
+
+    def complain(self, c, said, *each, part="film/animation", **more):
+        """A verdict with these complaints, as an agent sends it."""
+        v = {"kind": "verdict", "title": f"t{said[:9]}", "what": f"The user saw it and said {said}", "gist": "g"}
+        v |= {"part": part, "said": said, "felt": 5, "felt_why": "w", "outcome": "edited", "still_true": []}
+        return server.remember(c, {**v, "complaints": list(each), **more})
+
+    def test_an_agent_is_asked_for_the_complaints_it_left_out(self):
+        asks()
+        c = self.cc("a")
+        self.complain(c, "too dark, 5", "too dark")
+        reply = self.complain(c, "still too dark here", part="film/final")
+        self.assertRegex(reply, "(?s)^NOT SAVED YET.*Send complaints.*p001.*too dark")
+        reply = server.remember(c, {"kind": "verdict", "draft": "d1", "complaints": ["p001: still too dark"]})
+        self.assertIn("came back", reply)
+        self.assertIn("saved e003", self.complain(c, "not my taste at all", "none", part="film/final"))
+        self.assertEqual(len(complaints.read("a")), 1)
+
+    def test_the_user_is_asked_once_what_happens_to_open_ones_at_an_approval(self):
+        c = self.cc("a")
+        self.complain(c, "too dark", "too dark")
+        reply = self.complain(c, "good, done", outcome="approved", felt=8)
+        self.assertIn(complaints.ASK_USER, reply)
+        self.assertIn("too dark", reply)
+        self.assertEqual(len(complaints.still_open(complaints.read("a"))), 1)  # an approval closes nothing by itself
+        self.assertNotIn(complaints.ASK_USER, self.complain(c, "great", outcome="liked", felt=9))
+        server.remember(c, {"kind": "close", "complaints": ["p001"], "said": "yes close it"})
+        self.assertNotIn(complaints.ASK_USER, self.complain(self.cc("a"), "fine", outcome="liked", felt=8))
 
     def test_two_sessions_never_share_a_complaint(self):
         done = []
@@ -2801,6 +2829,7 @@ class Memory(unittest.TestCase):
             self.assertIn(asked, reply)
         self.assertEqual(reply.count("NOT SAVED YET"), 1)
         answer = {"title": "Middle too long", "said": "no, a 3", "outcome": "rejected", "choice": "none"}
+        answer["complaints"] = ["none"]
         self.assertIn("saved e001", server.remember(c, {"kind": "verdict", "draft": "d1", **answer}))
         self.assertEqual(store.load("a")[0]["tag"], "Middle too long")
 
@@ -3111,7 +3140,7 @@ class Memory(unittest.TestCase):
         ask("initialize", protocolVersion="2025-06-18", clientInfo={"name": "Some New App", "version": "1"})
         self.assertEqual({x["name"] for x in ask("tools/list")["tools"]}, {"recall", "feedback", "remember"})
         self.assertIn("Project: garden", call("recall", about="plan the beds"))
-        V = {"kind": "verdict", "felt": 3, "felt_why": "w", "outcome": "rejected"}
+        V = {"kind": "verdict", "felt": 3, "felt_why": "w", "outcome": "rejected", "complaints": ["far too crowded"]}
         self.assertIn("no general ideas", call("feedback", said="far too crowded"))
         for w in ("beds", "paths"):
             call(
@@ -3168,6 +3197,7 @@ class Memory(unittest.TestCase):
             "what": "Reeds too dense",
             "said": "crowded again",
             "part": "garden/pond",
+            "complaints": ["crowded again"],
             "links": ["i001"],
             "area": "design, code",
         }
