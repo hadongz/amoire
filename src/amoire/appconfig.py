@@ -560,6 +560,13 @@ def hook_paths(home: Path, app: str, env: Env | None = None) -> Path:
 
 # at a prompt; after a compaction, which drops the lessons; and for a subagent, which gets nothing of the chat
 CLAUDE_EVENTS = ("UserPromptSubmit", "SessionStart", "SubagentStart")
+# and when it wants to finish. Only in Claude Code until tests/levels.py shows that it helps
+FINISH = "Stop"
+FINISH_TIME = 75  # seconds: a little over enforce.TIME, so that amoire itself says when it took too long
+
+
+def events(app: str) -> tuple[str, ...]:
+    return (*CLAUDE_EVENTS, FINISH) if app == "claude" else CLAUDE_EVENTS
 
 
 def hook_text(app: str, command: list[str]) -> str:
@@ -570,7 +577,10 @@ def hook_text(app: str, command: list[str]) -> str:
             handler["additionalContextLimit"] = 5000
         after = {"matcher": "compact", "hooks": [dict(handler)]}
         plain = {"hooks": [handler]}
-        return as_json({"hooks": {"UserPromptSubmit": [plain], "SessionStart": [after], "SubagentStart": [plain]}})
+        hooks = {"UserPromptSubmit": [plain], "SessionStart": [after], "SubagentStart": [plain]}
+        if FINISH in events(app):
+            hooks[FINISH] = [{"hooks": [{**handler, "timeout": FINISH_TIME}]}]
+        return as_json({"hooks": hooks})
     if (
         app == "copilot"
     ):  # at session start only: it drops what a hook on a prompt returns (its hooks reference, 2026-12)
@@ -662,9 +672,9 @@ def install_hooks(
             config = load_json(path) if existed else {}
             hooks = config.get("hooks") or {}
             previous = copy.deepcopy(hooks.get("UserPromptSubmit"))
-            had_events = {event: event in hooks for event in CLAUDE_EVENTS}
+            had_events = {event: event in hooks for event in events(app)}
             ours = our_hooks(hooks.get("UserPromptSubmit") or [])
-            for event in CLAUDE_EVENTS:
+            for event in events(app):
                 old = our_hooks(hooks.get(event) or [])
                 for handler in old:
                     handler["command"] = shlex.join(start)  # amoire may have moved
@@ -721,7 +731,7 @@ def revert_hooks(home: Path, env: Env | None = None, state: Json | None = None, 
                 continue
             hooks = config.get("hooks")
             found = False
-            for event in CLAUDE_EVENTS:
+            for event in events(app):
                 had = entry.get("had") if event == "UserPromptSubmit" else entry.get("had_events", {}).get(event)
                 groups = hooks.get(event) if isinstance(hooks, dict) else None
                 if not isinstance(groups, list) or (kept := without_our_hook(groups)) == groups:

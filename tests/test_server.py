@@ -30,6 +30,7 @@ os.environ["AMOIRE_DATA"] = SAFE.name
 import app
 import appconfig
 import choicelog
+import enforce
 import hook
 import installer
 import sessions
@@ -947,6 +948,149 @@ class Memory(unittest.TestCase):
         server.initialize(dict(self.cc("a")), {})
         self.assertEqual({p: c["hook"] for p, c in choicelog.signals().items()}, {"a": 2, "b": 1})
         self.assertIn("supplied recall context 2 time(s)", self.cmd("a", "stats"))
+
+    # ---- the finish: enforcement levels ----
+
+    def turn(self, chosen, lessons=("glaze", "handle")):
+        """A project at this level with these lessons, whose turn has begun. Gives (folder, ask the hook)."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        subprocess.run(["git", "init", "-q", str(folder)], check=True)
+        (folder / "old.txt").write_text("from before")
+        os.utime(folder / "old.txt", (1, 1))
+        for n, word in enumerate(lessons, 1):
+            lesson = {"kind": "lesson", "title": word, "what": f"Mind the {word}", "check": f"Is the {word} right?"}
+            server.remember(
+                self.cc("a"), {**lesson, "only_here": "x", "still_true": [f"l{i:03d}" for i in range(1, n)]}
+            )
+        patch = mock.patch.dict(settings.SETTINGS, {"a": {"enforce": chosen}})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        def ask(event, **more):
+            out = io.StringIO()
+            given = {"cwd": str(folder), "session_id": "s1", "hook_event_name": event, "prompt": "go", **more}
+            with (
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(given))),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                hook.main([])
+            return json.loads(out.getvalue() or "{}") if event == "Stop" else out.getvalue()
+
+        ask("UserPromptSubmit")
+        return folder, ask
+
+    def script(self, body, lesson="l001"):
+        path = Path(self.d.name) / f"check-{lesson}.sh"
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        self.cmd("a", "approve", lesson, str(path), "--said", "yes, use it")
+        return path
+
+    def finishes(self):
+        return [e["result"] for e in map(json.loads, filter(None, choicelog.lines())) if e["what"] == "finish"]
+
+    def test_off_never_holds_an_agent_up(self):
+        folder, ask = self.turn("off")
+        (folder / "bowl.txt").write_text("new")
+        self.assertEqual((ask("Stop"), self.finishes()), ({}, []))
+        with mock.patch.dict(settings.SETTINGS, {}, clear=True):  # a project without the setting is off
+            self.assertEqual(ask("Stop"), {})
+        with mock.patch.dict(settings.SETTINGS, {"a": {"enforce": "medium"}}):  # counts from the next finish on
+            self.assertEqual(ask("Stop")["decision"], "block")
+
+    def test_medium_sends_back_once_a_turn_and_only_after_a_change(self):
+        folder, ask = self.turn("medium")
+        self.assertEqual(ask("Stop"), {})  # a plain answer
+        (folder / "bowl.txt").write_text("new")
+        self.assertEqual(ask("Stop", background_tasks=[{"type": "subagent"}]), {})  # it only waits
+        told = ask("Stop")
+        self.assertEqual(told["decision"], "block")
+        for words in ("bowl.txt", "Is the glaze right?", "Is the handle right?"):
+            self.assertIn(words, told["reason"])
+        self.assertNotIn("old.txt", told["reason"])
+        (folder / "bowl.txt").write_text("better")
+        self.assertEqual(ask("Stop", stop_hook_active=True), {})
+        self.assertEqual(self.finishes(), ["sent back", "asked"])
+        time.sleep(0.01)
+        ask("UserPromptSubmit")
+        self.assertEqual(ask("Stop"), {})  # nothing changed in this turn
+        (folder / "bowl.txt").write_text("again")
+        self.assertEqual(ask("Stop")["decision"], "block")
+        self.assertEqual(app.choices()[1], [])  # no session of an agent
+
+    def test_high_sends_back_until_the_script_passes_and_three_times_at_most(self):
+        folder, ask = self.turn("high")
+        self.script('read name; grep -q shiny "$name" && exit 0; echo "$name is dull"; exit 1')
+        bowl = folder / "bowl.txt"
+        bowl.write_text("grey")
+        told = ask("Stop")["reason"]
+        self.assertIn("bowl.txt is dull", told)
+        self.assertLess(told.index("Is the glaze right?"), told.index(enforce.CHECK_BY_HAND))
+        self.assertGreater(told.index("Is the handle right?"), told.index(enforce.CHECK_BY_HAND))  # it has no script
+        told = ask("Stop")["reason"]
+        self.assertNotIn("handle", told)  # by hand only once
+        bowl.write_text("shiny")
+        self.assertEqual(ask("Stop"), {})
+        bowl.write_text("grey")
+        self.assertEqual(ask("Stop")["decision"], "block")
+        end = ask("Stop")
+        self.assertNotIn("decision", end)
+        self.assertIn("NOT PASSED after 3 rounds: glaze (l001)", end["systemMessage"])
+        self.assertEqual(self.finishes(), ["sent back", "sent back", "passed", "sent back", "not passed"])
+
+    def test_a_script_runs_only_as_approved(self):
+        folder, ask = self.turn("high", ("glaze",))
+        ran = Path(self.d.name) / "ran"
+        path = self.script("exit 1")
+        path.write_text(f"#!/bin/sh\ntouch {ran}\n")  # an agent makes it pass
+        (folder / "bowl.txt").write_text("grey")
+        self.assertIn(enforce.CHECK_BY_HAND, ask("Stop")["reason"])
+        self.assertIn("NOT CHECKED: glaze (l001), the script changed", ask("Stop")["systemMessage"])
+        self.assertFalse(ran.exists())
+        for body, why in (("exit 3", "ended with 3"), ("exec sleep 5", "took over")):
+            self.script(body)
+            with mock.patch.object(enforce, "SCRIPT_TIME", 0.2):
+                self.assertIn(why, ask("Stop")["systemMessage"])
+        with self.assertRaises(SystemExit):
+            self.cmd("a", "approve", "l001", str(folder / "bowl.txt"), "--said", "yes")  # can't be run
+        self.assertIn("no script any more", self.cmd("a", "approve", "l001", "", "--said", "no"))
+        self.assertEqual(enforce.approved("a"), {})
+
+    def test_a_broken_finish_lets_the_agent_go_and_says_so(self):
+        folder, ask = self.turn("medium")
+        (folder / "bowl.txt").write_text("new")
+        self.assertIn("NOT CHECKED", ask("Stop", session_id="unknown")["systemMessage"])
+        with mock.patch.object(enforce, "save_turn", mock.Mock(side_effect=OSError("disk full"))):
+            self.assertEqual(ask("Stop"), {"systemMessage": "amoire: NOT CHECKED: disk full"})
+        with (
+            mock.patch.object(enforce, "TIME", 0.2),
+            mock.patch.object(enforce, "changed", lambda *a: time.sleep(5)),
+        ):
+            self.assertIn("it took over 0.2 seconds", ask("Stop")["systemMessage"])
+        with mock.patch.dict(settings.SETTINGS, {"a": {"enforce": "hard"}}):
+            self.assertIn("'hard'", ask("Stop")["systemMessage"])
+        self.assertEqual(set(self.finishes()), {"not checked"})
+
+    def test_what_amoire_writes_itself_is_no_change_of_the_turn(self):
+        folder, ask = self.turn("medium")
+        settings.MIRROR = {"a": folder / "memory.jsonl"}
+        (folder / "memory.jsonl").write_text("{}")
+        (folder / ".gitignore").write_text("*.log\n")
+        os.utime(folder / ".gitignore", (1, 1))
+        (folder / "run.log").write_text("ignored")
+        self.assertEqual(ask("Stop"), {})
+        began = time.time() - 60
+        shutil.rmtree(folder / ".git")  # without git the folders are walked
+        (folder / "node_modules").mkdir()
+        (folder / "node_modules/x.js").write_text("x")
+        self.assertEqual(enforce.changed(folder, began), ["run.log"])
+
+    def test_setup_adds_the_finish_only_where_it_was_tried(self):
+        hooks = {a: json.loads(appconfig.hook_text(a, ["/x/amoire", "hook"]))["hooks"] for a in ("claude", "codex")}
+        self.assertNotIn("Stop", hooks["codex"])
+        self.assertGreater(hooks["claude"]["Stop"][0]["hooks"][0]["timeout"], enforce.TIME)
 
     def test_the_hook_can_hide_the_users_words(self):
         """The server kept them from an app with --hide-said, and the hook then sent them there."""

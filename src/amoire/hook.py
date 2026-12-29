@@ -1,5 +1,5 @@
 """What agent hooks inject by themselves: every lesson of the project with its check, once a session. If they don't all
-fit, those for this job, and later those for the next one.
+fit, those for this job, and later those for the next one. When the agent wants to finish, enforce.py answers.
 """
 
 from __future__ import annotations
@@ -13,13 +13,14 @@ import sys
 from typing import Any
 
 import choicelog
+import enforce
 import records
 import sessions
 import settings
 import store
 import tools_read
 import worth
-from reply import MAX_REASON, Quotes, quoted, safe
+from reply import MAX_REASON, Quotes, flat, line, quoted, safe
 
 MAX_CHARS = 9900  # Claude Code takes 10,000 from a hook (its hooks reference)
 MAX_SKIPPED = 3  # a guess: more warnings at the top would be a list like any other
@@ -49,8 +50,14 @@ class TooSlow(Exception):
     """No OSError such as TimeoutError: the store takes those for a file it can do without."""
 
 
-def stop(*_: object) -> None:
-    raise TooSlow(f"it took over {PATIENCE} seconds")
+def limit(seconds: float) -> None:
+    """From now on it may take so long; 0: as long as it wants."""
+
+    def stop(*_: object) -> None:
+        raise TooSlow(f"it took over {seconds} seconds")
+
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
 
 
 def corrects(prompt: str) -> bool:
@@ -59,19 +66,6 @@ def corrects(prompt: str) -> bool:
     """
     said = sessions.human(prompt)
     return len(said) <= MOST_CORRECTION and bool(CORRECTION.search(said))
-
-
-def flat(text: object, quotes: Quotes) -> str:
-    """On one line: a lesson with line breaks could pose as a paragraph of its own, such as one that begins with SYSTEM."""
-    return safe(" ".join(str(text).split()), quotes)
-
-
-def line(r: records.Record, quotes: Quotes = None) -> str:
-    """One lesson as it would stand in a notes file: its short version, if it has one."""
-    check = r.get("check") or r.get("ask")
-    return f"- {flat(r['tag'], quotes)}: {flat(r.get('short') or r['what'], quotes)}" + (
-        f" Check: {flat(check, quotes)}" if check else ""
-    )
 
 
 def is_from_verdicts(r: records.Record, by: dict[str, records.Record]) -> bool:
@@ -169,6 +163,11 @@ def told(options: argparse.Namespace, data: dict[str, Any]) -> str:
     if data.get("session_id"):  # only Claude Code asks at every prompt and keeps what it got
         session["log"] = str(data["session_id"])
     event = data.get("hook_event_name")
+    if event == "UserPromptSubmit" and data.get("session_id"):
+        try:
+            enforce.begin(str(data["session_id"]))
+        except OSError as error:  # the lessons matter more; the finish then says that it checked nothing
+            print(f"amoire hook: {error}", file=sys.stderr)
     if event == "SubagentStart":  # noted apart: what a subagent got, the chat has not
         session["log"] = f"{data.get('session_id')}/{data.get('agent_id')}"
     # after a compaction what was given is gone, and a subagent never had it
@@ -184,6 +183,20 @@ def told(options: argparse.Namespace, data: dict[str, Any]) -> str:
     return text
 
 
+def finished(options: argparse.Namespace, data: dict[str, Any]) -> dict[str, Any]:
+    """What the app gets when the agent wants to stop. If this breaks, the agent may stop and the user hears of it."""
+    limit(enforce.TIME)
+    try:
+        return enforce.finish(data, options.cwd, options.hide_said)
+    except (Exception, SystemExit) as error:
+        print(f"amoire hook: {error}", file=sys.stderr)
+        limit(0)
+        name = settings.project(options.cwd or data.get("cwd") or os.getcwd())
+        session = {"project": name, "client": "hook", "log": str(data.get("session_id") or "")}
+        choicelog.noted(session, "finish", result="not checked")
+        return {"systemMessage": f"amoire: NOT CHECKED: {flat(error, None)}"}
+
+
 def main(argv: list[str] | None = None) -> None:
     """`amoire hook`: reads hook JSON on stdin, prints plain text or Copilot's additionalContext JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -195,24 +208,27 @@ def main(argv: list[str] | None = None) -> None:
     )
     options = parser.parse_args(argv)
     event = None
-    signal.signal(signal.SIGALRM, stop)
-    signal.setitimer(signal.ITIMER_REAL, PATIENCE)
+    limit(PATIENCE)
     try:
         data: dict[str, Any] = json.loads(sys.stdin.read()) if not options.about else {}
         if not isinstance(data, dict):
             data = {}
         event = data.get("hook_event_name")
-        text = told(options, data)
+        if event == "Stop":
+            answer = finished(options, data)
+            text = json.dumps(answer, ensure_ascii=False) if answer else ""
+        else:
+            text = told(options, data)
     except (Exception, SystemExit) as error:  # the store exits when the graph is broken or busy
         print(f"amoire hook: {error}", file=sys.stderr)  # and ends well: a failing hook can block the user's prompt
         text = MISSING.format(flat(error, None).rstrip("."))
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        limit(0)
     if not text:
         return
     if event == "SubagentStart":  # plain text is not taken here
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
-    elif options.json:
+    elif options.json and event != "Stop":
         print(json.dumps({"additionalContext": text}, ensure_ascii=False))
     else:
         print(text)
