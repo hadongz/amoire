@@ -33,6 +33,7 @@ MAX_CHARS = 9900  # as hook.MAX_CHARS
 MAX_FILES = 10  # changed files named to the agent
 MAX_OUTPUT = 500  # letters of what a failed script printed, the last ones
 SKIPPED_FOLDERS = {"node_modules", "__pycache__", "venv"}  # where there is no git to say what is not the user's
+SENT_BACK = "amoire, before you finish."  # the plugin for OpenCode knows its own message by it
 CHECK_BY_HAND = """The user wants the lessons below checked on the finished work, not from memory. Open what you made again. For each lesson that fits it, write one line: the lesson, and the exact place that meets its check (file and line, or what you measured). Where the check fails, fix the work first and look again. Name those that don't fit in one line."""
 SCRIPTS_FAILED = "These checks, which the user approved, failed. Fix the work, never the script, then finish again:"
 
@@ -182,7 +183,7 @@ def level(project: str) -> str:
 def back(files: list[str], failed: list[str], by_hand: list[str]) -> str:
     """What the agent reads when it is sent back."""
     more = f" and {len(files) - MAX_FILES} more" if len(files) > MAX_FILES else ""
-    lines = [f"amoire, before you finish. Changed since the user's prompt: {', '.join(files[:MAX_FILES])}{more}."]
+    lines = [f"{SENT_BACK} Changed since the user's prompt: {', '.join(files[:MAX_FILES])}{more}."]
     if failed:
         lines += [SCRIPTS_FAILED, *failed]
     if by_hand:
@@ -201,7 +202,7 @@ def finish(data: Json, cwd: str | None = None, hide: bool = False) -> Json:
     name = settings.project(folder)
     if not name or not store.has_graph() or (chosen := level(name)) == "off":
         return {}
-    if any(task.get("type") == "subagent" for task in data.get("background_tasks") or []):
+    if any("subagent" in (task.get("type"), task.get("kind")) for task in data.get("background_tasks") or []):
         return {}  # it waits for them, and will stop again
     chat = str(data.get("session_id") or "")
     try:

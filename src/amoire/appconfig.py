@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import codex_toml
+import enforce
 import settings
 
 Json = dict[str, Any]
@@ -560,7 +561,7 @@ def hook_paths(home: Path, app: str, env: Env | None = None) -> Path:
 
 # at a prompt; after a compaction, which drops the lessons; and for a subagent, which gets nothing of the chat
 CLAUDE_EVENTS = ("UserPromptSubmit", "SessionStart", "SubagentStart")
-# and when it wants to finish. Only in Claude Code until tests/levels.py shows that it helps
+# and when it wants to finish. OpenCode asks through its plugin; the others follow if tests/levels.py shows that it helps
 FINISH = "Stop"
 FINISH_TIME = 75  # seconds: a little over enforce.TIME, so that amoire itself says when it took too long
 
@@ -587,7 +588,7 @@ def hook_text(app: str, command: list[str]) -> str:
         handler = {"type": "command", "bash": shlex.join([*command, "--json"]), "timeoutSec": 5}
         return as_json({"version": 1, "hooks": {"sessionStart": [handler]}})
     plugin = (
-        'import { spawnSync } from "node:child_process"\n\n'
+        'import { spawn, spawnSync } from "node:child_process"\n\n'
         f"const COMMAND = {json.dumps(command)}\n"
         "const CACHE = new Map()\n\n"
         "function recall(session, turn, cwd, prompt) {\n"
@@ -608,13 +609,38 @@ def hook_text(app: str, command: list[str]) -> str:
         "  if (typeof said === 'string') return said.trim()\n"
         "  return said.filter((p) => p?.type === 'text').map((p) => p.text).join(' ').trim()\n"
         "}\n\n"
+        f"const SENT_BACK = {json.dumps(enforce.SENT_BACK)}\n\n"
+        "// what amoire answers to an event of this session; {} if it could not be asked: the agent then goes on as without it\n"
+        "function ask(event, sessionID, more = {}) {\n"
+        "  return new Promise((resolve) => {\n"
+        "    let out = ''\n"
+        "    const run = spawn(COMMAND[0], COMMAND.slice(1), { stdio: ['pipe', 'pipe', 'ignore'] })\n"
+        f"    const late = setTimeout(() => run.kill(), {FINISH_TIME * 1000})\n"
+        "    const done = () => { clearTimeout(late); try { resolve(JSON.parse(out || '{}')) } catch { resolve({}) } }\n"
+        "    run.on('error', done)\n"
+        "    run.on('close', done)\n"
+        "    run.stdin.on('error', () => {})\n"
+        "    run.stdout.on('data', (part) => { out += part })\n"
+        "    run.stdin.end(JSON.stringify({ hook_event_name: event, session_id: sessionID, ...more }))\n"
+        "  })\n"
+        "}\n\n"
         "export default {\n"
         '  id: "amoire",\n'
         "  async setup(ctx) {\n"
         '    await ctx.session.hook("context", (event) => {\n'
-        "      const asked = (event.messages || []).filter((m) => m?.role === 'user')\n"
+        "      const asked = (event.messages || []).filter((m) => m?.role === 'user' && !words(m).startsWith(SENT_BACK))\n"
         "      const text = recall(event.sessionID, asked.length, ctx.location.directory, words(asked.at(-1)))\n"
         '      if (text) event.system.push({ type: "text", text })\n'
+        "    })\n"
+        '    await ctx.session.hook("prompt", (event) => ask("TurnStart", event.sessionID))\n'
+        "    // OpenCode waits for this before a turn ends, and goes on if a message came (read and tried in 2.6.7)\n"
+        '    await ctx.session.hook("experimental.idle", async ({ sessionID, background }) => {\n'
+        "     try {\n"
+        "      const session = await ctx.session.get({ sessionID })\n"
+        "      if (session?.parentID) return // a subagent: its work is checked when the chat finishes\n"
+        '      const answer = await ask("Stop", sessionID, { cwd: ctx.location.directory, background_tasks: background })\n'
+        '      if (answer.decision === "block") await ctx.session.synthetic({ sessionID, text: answer.reason })\n'
+        "     } catch (error) { console.error('amoire: nothing was checked', error) } // never in the way of the agent\n"
         "    })\n"
         "  },\n"
         "}\n"

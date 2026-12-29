@@ -214,7 +214,10 @@ def main(argv: list[str] | None = None) -> None:
         if not isinstance(data, dict):
             data = {}
         event = data.get("hook_event_name")
-        if event == "Stop":
+        if event == "TurnStart":  # OpenCode's plugin: its lessons are asked for apart from this
+            enforce.begin(str(data["session_id"]))
+            text = ""
+        elif event == "Stop":
             answer = finished(options, data)
             text = json.dumps(answer, ensure_ascii=False) if answer else ""
         else:
