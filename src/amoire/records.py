@@ -84,7 +84,7 @@ def when(r: Record) -> str:
 
 
 def is_in(r: Record, part: str) -> bool:
-    """Whether a record is about this piece of work, or about a phase of it: film finds film/animation too."""
+    """Whether a record is about this piece of work, or about a phase of it: checkout finds checkout/design too."""
     own = r.get("part") or ""
     return own == part or own.startswith(f"{part}/")
 

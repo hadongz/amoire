@@ -148,7 +148,7 @@ TOOLS = [
                 "seen": ids("For a trait the user did not say: at least two verdicts that show it, as project:id."),
                 "area": text("Side of the work. Empty: all."),
                 "part": text(
-                    "Required for a verdict: the piece of work (a feature, a page), or a phase of it: film/animation."
+                    "Required for a verdict: the piece of work (a feature, a page), or a phase of it: checkout/design."
                 ),
                 "shared": {
                     "type": "boolean",

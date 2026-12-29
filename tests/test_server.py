@@ -1853,7 +1853,7 @@ class Memory(unittest.TestCase):
 
     # ---- complaints: open until the user closes them ----
 
-    def complain(self, c, said, *each, part="film/animation", **more):
+    def complain(self, c, said, *each, part="shop/checkout", **more):
         """A verdict with these complaints, as an agent sends it."""
         v = {"kind": "verdict", "title": f"t{said[:9]}", "what": f"The user saw it and said {said}", "gist": "g"}
         v |= {"part": part, "said": said, "felt": 5, "felt_why": "w", "outcome": "edited", "still_true": []}
@@ -1861,44 +1861,44 @@ class Memory(unittest.TestCase):
 
     def test_a_complaint_stays_open_until_the_user_closes_it(self):
         c = self.cc("a")
-        said = "The text runs out of the box; and  the hand looks stiff!"
-        self.assertIn("p001, p002", self.complain(c, said, "text runs out of the box", "the hand looks stiff"))
+        said = "The price is cut off; and  the icons look old!"
+        self.assertIn("p001, p002", self.complain(c, said, "price is cut off", "the icons look old"))
         verdict = store.load("a")[0]
         self.assertNotIn("complaints", verdict)  # the verdict is kept as it always was
         new = self.cc("a")  # another session, another day
         for reply in (server.recall(new, {"about": "render"}), server.recall(new, {"full": True})):
             self.assertIn("p001", reply)
-            self.assertIn("film/animation (e001): the hand looks stiff", reply)
+            self.assertIn("shop/checkout (e001): the icons look old", reply)
             self.assertIn(complaints.BEFORE_SHOWING, reply)
-        claim = {"kind": "claim", "complaints": ["p001"], "what": "card was too narrow, now wider"}
+        claim = {"kind": "claim", "complaints": ["p001"], "what": "column was too narrow, now wider"}
         with self.assertRaisesRegex(ValueError, "a claim needs measured, left"):
             server.remember(new, claim)
-        reply = server.remember(new, {**claim, "measured": "text 402 px in 448", "left": "other cards not looked at"})
+        reply = server.remember(new, {**claim, "measured": "price 62 px in 80", "left": "other columns not looked at"})
         self.assertIn("Still open", reply)
         self.assertIn("without a claim: p002", reply)
         reply = server.recall(self.cc("a"), {"about": "render"})
         self.assertIn(
-            "claimed fixed, not confirmed. Changed: card was too narrow, now wider Measured: text 402 px", reply
+            "claimed fixed, not confirmed. Changed: column was too narrow, now wider Measured: price 62 px", reply
         )
         with self.assertRaisesRegex(ValueError, "only the user closes"):
             server.remember(new, {"kind": "close", "complaints": ["p001"]})
-        server.remember(new, {"kind": "close", "complaints": ["p001"], "said": "text is fine now"})
+        server.remember(new, {"kind": "close", "complaints": ["p001"], "said": "price is fine now"})
         self.assertNotIn("p001", server.recall(self.cc("a"), {"about": "render"}))
-        self.assertIn("p001", server.feedback(self.cc("a"), {"said": "the text again"}))  # so that a return is seen
+        self.assertIn("p001", server.feedback(self.cc("a"), {"said": "the price again"}))  # so that a return is seen
         with self.assertRaisesRegex(ValueError, "closed p001 already"):
             server.remember(new, {**claim, "measured": "m", "left": "nothing"})
 
     def test_a_complaint_that_returns_is_the_same_one(self):
         c = self.cc("a")
-        self.complain(c, "text go out of bound", "text go out of bound")
+        self.complain(c, "total is missing", "total is missing")
         server.remember(c, {"kind": "claim", "complaints": "p001", "what": "w", "measured": "m", "left": "nothing"})
         server.remember(c, {"kind": "close", "complaints": "p001", "said": "good"})
-        reply = self.complain(c, "L8 clips the box again", "p001: L8 clips the box again", part="film/final")
+        reply = self.complain(c, "no total on the receipt", "p001: no total on the receipt", part="shop/receipt")
         self.assertIn("p001 came back, 2 times said now", reply)
         one = complaints.read("a")["p001"]
         self.assertEqual((one["back"], one["closed"], one["claim"], len(one["claims"])), (1, None, None, 1))
         reply = server.recall(self.cc("a"), {"about": "x"})
-        self.assertIn("L8 clips the box again [came back: said 2 times, first in film/animation]", reply)
+        self.assertIn("no total on the receipt [came back: said 2 times, first in shop/checkout]", reply)
 
     def test_only_words_of_the_user_become_a_complaint(self):
         c = self.cc("a")
@@ -1921,11 +1921,11 @@ class Memory(unittest.TestCase):
         asks()
         c = self.cc("a")
         self.complain(c, "too dark, 5", "too dark")
-        reply = self.complain(c, "still too dark here", part="film/final")
+        reply = self.complain(c, "still too dark here", part="shop/receipt")
         self.assertRegex(reply, "(?s)^NOT SAVED YET.*Send complaints.*p001.*too dark")
         reply = server.remember(c, {"kind": "verdict", "draft": "d1", "complaints": ["p001: still too dark"]})
         self.assertIn("came back", reply)
-        self.assertIn("saved e003", self.complain(c, "not my taste at all", "none", part="film/final"))
+        self.assertIn("saved e003", self.complain(c, "not my taste at all", "none", part="shop/receipt"))
         self.assertEqual(len(complaints.read("a")), 1)
 
     def test_the_user_is_asked_once_what_happens_to_open_ones_at_an_approval(self):
@@ -1969,11 +1969,11 @@ class Memory(unittest.TestCase):
             self.assertIn("NOT KEPT", self.complain(c, "and more", "and more"))
 
     def test_a_returning_complaint_is_not_cut_from_the_list(self):
-        """Replayed on real reviews: a round with eleven new ones pushed the one that had come back out of the ten."""
+        """A round with eleven new ones pushed the one that had come back out of the ten."""
         c = self.cc("a")
-        self.complain(c, "text go out of bound", "text go out of bound")
+        self.complain(c, "total is missing", "total is missing")
         words = [f"fault number {n}" for n in range(11)]
-        self.complain(c, "text is out again; " + "; ".join(words), "p001: text is out again", *words)
+        self.complain(c, "total is gone again; " + "; ".join(words), "p001: total is gone again", *words)
         reply = server.recall(self.cc("a"), {"about": "x"})
         self.assertRegex(reply, re.escape(complaints.HEAD) + r"\np001 ")
 
@@ -2024,7 +2024,7 @@ class Memory(unittest.TestCase):
 
         def one(n):
             session = {"client": "x", "project": "a", "hide": False}
-            done.append(complaints.noted(session, [("", f"w{n}")], "film", "e001"))
+            done.append(complaints.noted(session, [("", f"w{n}")], "shop", "e001"))
 
         threads = [threading.Thread(target=one, args=(n,)) for n in range(8)]
         [t.start() for t in threads]

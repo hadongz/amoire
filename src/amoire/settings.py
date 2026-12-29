@@ -131,7 +131,7 @@ CONTRADICTS = (
 )
 NO_TITLE = "title is missing: at most 8 words that name this"
 NEW_PART = (
-    'part "{0}" is new here. Known: {1}. Send part again: one of these, a phase of one as film/animation, or the same if it is '
+    'part "{0}" is new here. Known: {1}. Send part again: one of these, a phase of one as checkout/design, or the same if it is '
     "new work. Asked once a session"
 )
 CAME_BACK = (
