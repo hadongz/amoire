@@ -6,13 +6,15 @@
   import Side from "./Side.svelte"
   import Choice from "./Choice.svelte"
   import Choices from "./Choices.svelte"
+  import Complaint from "./Complaint.svelte"
+  import Complaints from "./Complaints.svelte"
   import Lessons from "./Lessons.svelte"
   import Memories from "./Memories.svelte"
   import Page from "./Page.svelte"
   import Record from "./Record.svelte"
   import Scan from "./Scan.svelte"
   import Scores from "./Scores.svelte"
-  import { KINDS, choices, metrics, newer, perProject, watch } from "./memory.js"
+  import { KINDS, choices, complaints, metrics, newer, perProject, watch } from "./memory.js"
   import { calm, change } from "./motion.js"
 
   let graph = $state.raw({ nodes: [], links: [] })
@@ -26,6 +28,7 @@
     map: "Map",
     memories: "Memories",
     choices: "Choices",
+    complaints: "Complaints",
     lessons: "Lessons",
     scores: "Scores",
     scan: "Scan",
@@ -79,8 +82,12 @@
   const asked = $derived(choices(graph, project, by, words))
   const choice = $derived((sel && asked.all.find((c) => c.key === sel)) || null)
   const toJudge = $derived(asked.all.filter((c) => c.state === "judge").length)
+  const wanted = $derived(complaints(graph, project, words))
+  const complaint = $derived((sel && wanted.all.find((c) => c.key === sel)) || null)
   const finding = $derived(
     {
+      complaints:
+        "What you wanted changed, in your words. An agent can only claim that it is fixed: it stays open until you close it.",
       choices: toJudge
         ? `${toJudge} ${toJudge === 1 ? "choice has" : "choices have"} judged work, but you haven't said whether the choice itself was good.`
         : "What agents asked before a costly step, what they did, and what you said of it.",
@@ -155,7 +162,11 @@
   /** The map moves by itself: its side bar slides, and it flies to what was picked */
   const move = (key, update) => (page === "map" || key === sel ? update() : change(beside(key), update))
   const nameOf = (key) => {
-    const name = by.get(key)?.title || asked.all.find((c) => c.key === key)?.choosing || "Back"
+    const name =
+      by.get(key)?.title ||
+      asked.all.find((c) => c.key === key)?.choosing ||
+      wanted.all.find((c) => c.key === key)?.last.words ||
+      "Back"
     return name.length > 40 ? name.slice(0, 40).trimEnd() + " ..." : name
   }
   function pick(key, go) {
@@ -184,7 +195,7 @@
     const stop = watch(
       (next, first) => {
         if (!first) for (const n of next.nodes) if (n.group !== "hub" && !by.has(n.key)) fresh.add(n.key)
-        const keys = new Set([...next.nodes, ...(next.choices || [])].map((x) => x.key))
+        const keys = new Set([...next.nodes, ...(next.choices || []), ...(next.complaints || [])].map((x) => x.key))
         for (const k of fresh) if (!keys.has(k)) fresh.delete(k)
         graph = next
         isLoaded = true
@@ -219,7 +230,7 @@
 
 <div class="grid h-full grid-rows-[auto_minmax(0,1fr)] max-md:block max-md:h-auto">
   <header
-    class="flex items-center gap-x-5 px-6 py-1.5 max-lg:gap-x-3.5 max-md:flex-wrap max-md:gap-x-4 max-md:px-4 max-md:py-1"
+    class="flex items-center gap-x-5 px-6 py-1.5 max-lg:flex-wrap max-lg:gap-x-3.5 max-md:gap-x-4 max-md:px-4 max-md:py-1"
   >
     <h1 class="text-2xl leading-tight font-medium max-md:-order-2 max-md:text-[21px]">amoire</h1>
     <!-- as wide as the name in it, so that the arrow stays beside it; older browsers keep the full width -->
@@ -232,8 +243,9 @@
           {p}
         </option>{/each}
     </select>
+    <!-- seven names and their numbers need a line of their own in a narrower window -->
     <nav
-      class="flex flex-wrap gap-x-5.5 max-lg:flex-none max-lg:flex-nowrap max-lg:gap-x-3.5 max-md:w-full max-md:flex-wrap max-md:justify-between max-md:gap-x-2.25 max-md:text-sm"
+      class="flex flex-wrap gap-x-5.5 max-lg:order-last max-lg:w-full max-md:order-none max-md:gap-x-4 max-md:text-sm"
       aria-label="Pages"
     >
       {#each Object.entries(PAGES) as [k, name]}<a
@@ -244,6 +256,8 @@
           {#if page === k}<i class="absolute inset-x-0 bottom-0 h-0.5 bg-lesson [view-transition-name:mark]"
             ></i>{/if}{name}{#if k === "choices" && toJudge}<b class="text-xs font-medium text-lesson">
               {toJudge}<i class="sr-only"> to judge</i>
+            </b>{/if}{#if k === "complaints" && wanted.left}<b class="text-xs font-medium text-lesson">
+              {wanted.left}<i class="sr-only"> open</i>
             </b>{/if}{#if k === "memories" && fresh.size}<b class="text-xs font-medium text-lesson">
               {fresh.size}<i class="sr-only"> new</i>
             </b>{/if}
@@ -393,18 +407,20 @@
   {:else}{#key page}<Page
         title={PAGES[page]}
         {finding}
-        sel={node || choice ? sel : null}
+        sel={node || choice || complaint ? sel : null}
         onclose={() => open(null)}
         back={trail.length ? nameOf(trail.at(-1)) : ""}
         onback={back}
       >
         {#if page === "choices"}<Choices {asked} {sel} {now} onpick={open} />
+        {:else if page === "complaints"}<Complaints {wanted} {sel} {now} onpick={open} />
         {:else if page === "lessons"}<Lessons {scope} {found} {m} {traits} {near} {sel} onpick={open} />
         {:else if page === "scores"}<Scores {scope} {found} {m} {sel} onpick={open} />
         {:else if page === "scan"}<Scan bind:found={scanned} {project} {by} onpick={open} />
         {:else}<Memories {scope} {found} {m} {near} {sel} {now} onpick={open} />{/if}
         {#snippet detail()}
           {#if choice}{#key sel}<Choice {choice} {now} onpick={(key) => open(key, true)} />{/key}
+          {:else if complaint}{#key sel}<Complaint {complaint} {by} {now} onpick={(key) => open(key, true)} />{/key}
           {:else if node}<Record
               {node}
               {near}

@@ -16,8 +16,8 @@ import worth
 from records import Record, linked
 
 DETAILS = (  # the fields show() prints, in this order
-    "date at what chose gist ask said lesson source test where score felt felt_why seen check not_followed did_not_fit unused titles "
-    "opened corrects core general when only_here fails changes used sample decided guess retired into short"
+    "date at what chose gist ask said lesson source test where score felt felt_why seen check not_followed did_not_fit cant_tell why unused titles "
+    "opened corrects remarks unsaid core general when only_here fails changes used sample decided guess retired into short"
 ).split()
 
 
@@ -43,7 +43,7 @@ def ideas(recs: list[Record], area: str | None = None, examples: int = 4, once: 
             continue
         cases = sorted((by[i] for i in records.cases(r, by)), key=lambda case: case["date"], reverse=True)
         near = [case for case in cases if not area or area in case["for"]] or cases
-        right = [case for case in near if case.get("case") == "right"]
+        right = [c for c in near if c.get("case") == "right" or not c.get("case") and worth.ended(c) == "right"]
         wrong = [case for case in near if case not in right]
         print(f"- {r['id']} **{r['tag']}** {r['what']}\n  Ask: {r['ask']}")
         print(f"  Seen {len(cases)}x. Missed: {tell(wrong) or '-'}")
@@ -194,10 +194,11 @@ def brief(recs: list[Record], options: argparse.Namespace) -> None:
     print_or((f"- {r['id']} {r['what']}" for r in rules), "- none approved yet")
     print("\n## Facts")
     for r in mine:
-        if r["kind"] == "fact" and not any(to.startswith("i") for to in linked(r, "about")):
+        # what only corrects a verdict's marks is counted, not read
+        if r["kind"] == "fact" and not r.get("remarks") and not any(to.startswith("i") for to in linked(r, "about")):
             later = f" Corrected since by: {r['later']}" if r.get("later") else ""
             print(f"- {r['id']} {r['what']} ({r['source']}){later}")
-    said = [r for r in mine if part and r.get("type") in ("verdict", "test") and r.get("part") == part]
+    said = [r for r in mine if part and r.get("type") in ("verdict", "test") and records.is_in(r, part)]
     if said:
         print("\n## Said about this part")
     for r in said:
@@ -207,10 +208,11 @@ def brief(recs: list[Record], options: argparse.Namespace) -> None:
 # ---- the numbers ----
 
 
-def stats(recs: list[Record], project: str | None = None) -> None:
+def stats(recs: list[Record], project: str | None = None, raw: list[Record] | None = None) -> None:
+    """raw: also the records that are no longer shown, for what became of a lesson before it was said better."""
     part_stats(recs)
     rule_stats(recs)
-    lesson_stats(recs)
+    lesson_stats(recs, raw or recs)
     compliance(project)
 
 
@@ -244,7 +246,8 @@ def part_stats(recs: list[Record]) -> None:
         print(
             row.format(
                 part,
-                " > ".join(f"{r['score']:g}" for r in mine if r.get("score") is not None) or "-",
+                " > ".join(f"{r['score']:g}" for r in mine if r.get("score") is not None and not r.get("unsaid"))
+                or "-",
                 len(verdicts),
                 sum(r["outcome"] == "rejected" for r in verdicts),
                 len(reviews) or "-",
@@ -273,27 +276,25 @@ def rule_stats(recs: list[Record]) -> None:
     print("proposals that survived: " + survived)
 
 
-def lesson_stats(recs: list[Record]) -> None:
+def lesson_stats(recs: list[Record], raw: list[Record]) -> None:
     """Whether lessons are followed, and what following them led to."""
     verdicts = [r for r in recs if r.get("type") == "verdict"]
-    total: collections.Counter[str] = collections.Counter()
-    accounted = 0
-    for r in verdicts:
-        links = set(map(tuple, r.get("links", [])))
-        own = collections.Counter(rel for rel, _ in links if rel in ("helped_by", "misled_by"))
-        own.update({field: len(r.get(field, [])) for field in ("not_followed", "did_not_fit", "unused")})
-        accounted += any(own.values())
-        total += own
+    placed = worth.placed(raw)
+    total = collections.Counter(became for _, _, became in placed)
+    accounted = len({r["id"] for r, _, _ in placed if r.get("type") == "verdict"})
     unused = f", unused {total['unused']} (from before those two were told apart)" if total["unused"] else ""
-    print(
-        f"\nlessons accounted for: helped {total['helped_by']}, misled {total['misled_by']}, fitted but not followed "
-        f"{total['not_followed']}, did not fit {total['did_not_fit']}{unused}, in {accounted} of {len(verdicts)} verdicts"
+    unsure = (
+        f", can't tell {total['cant_tell']} ({total['cant_tell'] / total.total():.0%})" if total["cant_tell"] else ""
     )
-    results = worth.results(recs).values()
+    print(
+        f"\nlessons accounted for: helped {total['helped']}, misled {total['misled']}, fitted but not followed "
+        f"{total['not_followed']}, did not fit {total['did_not_fit']}{unused}{unsure}, in {accounted} of {len(verdicts)} verdicts"
+    )
+    results = worth.results(raw).values()
     print(
         f"  as results: helped {sum(helped for helped, _ in results)}, misled {sum(misled for _, misled in results)}; "
         "a help counts for nothing where the verdict says the work missed it. "
-        f"As proof that lessons work, the helps are {worth.cases(recs)} cases: several verdicts on one piece of work are one"
+        f"As proof that lessons work, the helps are {worth.cases(raw)} cases: several verdicts on one piece of work are one"
     )
     check_stats(recs)
     listed = [r for r in recs if r.get("titles")]
@@ -303,8 +304,10 @@ def lesson_stats(recs: list[Record]) -> None:
             f"none opened before {sum(not r['opened'] for r in listed)} of {len(listed)} verdicts"
         )
     by = {r["id"]: r for r in recs}
-    ignored = "; ".join(f"{i} {by[i]['tag']} ({', '.join(why)})" for i, why in worth.ignored(recs).items() if i in by)
+    ignored = "; ".join(f"{i} {by[i]['tag']} ({', '.join(why)})" for i, why in worth.ignored(raw).items() if i in by)
     print("  shown, not followed, and the work missed it: " + (ignored or "none"))
+    back = "; ".join(f"{i} {len(why)}x ({', '.join(why)})" for i, why in worth.returns(raw).items() if i in by)
+    print("  came back after the lesson was saved: " + (back or "none"))
 
 
 def check_stats(recs: list[Record]) -> None:

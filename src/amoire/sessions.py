@@ -29,7 +29,7 @@ OPENCODE_PREFIX = "ses_"  # every id of OpenCode begins with it, so it tells not
 NOBODY = (
     settings.SHARED
 )  # sessions opened outside a project: only what is true of the user everywhere can come from them
-MACHINE = r"command-name|command-message|command-args|local-command-\w+|bash-(?:input|stdout|stderr)|task-notification|system-reminder|agent-message|user-prompt-submit-hook"
+MACHINE = r"command-name|command-message|command-args|local-command-\w+|bash-(?:input|stdout|stderr)|task-notification|system-reminder|agent-message|teammate-message|user-prompt-submit-hook"
 DENIED = "The user doesn't want to proceed with this tool use"
 DENIED_SAID = "the user said:"
 

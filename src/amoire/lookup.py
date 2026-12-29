@@ -99,7 +99,7 @@ def settled(
                 f"not saved: {i} holds the user's own words, and only something they said replaces those. "
                 f"If it is wrong on this point, use {corrects}"
             )
-    if r["kind"] == "event":
+    if r["kind"] == "event" or r.get("remarks"):  # what corrects a verdict's marks makes no fact outdated
         return
     left = [x for x in close(name, r, links, every) if x["id"] not in named]
     if left:
@@ -137,7 +137,7 @@ def pick(recs: list[Record], options: argparse.Namespace) -> list[Record]:
             (not area or area in r["for"] or "all" in r["for"])
             and (not kind or r["kind"] == kind)
             and (not type_ or r.get("type") == type_)
-            and (not part or r.get("part") == part)
+            and (not part or records.is_in(r, part))
             and all(any(cue in text for text in places) for cue in cues)
         )
 

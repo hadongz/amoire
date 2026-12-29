@@ -146,6 +146,7 @@ A project is recognised by the name of its git repository, so two repositories w
 |---|---|
 | Map | what is there, and what belongs together; the newest memories stand beside it |
 | Memories | everything in one table: sort it, or keep one kind |
+| Complaints | what you wanted changed, each in your own words. An agent can only claim that it is fixed: it stays open, and agents see it before they work, until you close it with a click here or in your own words to an agent. If you say it again, the same one opens again and counts how often |
 | Choices | what agents asked before a costly step, which way they went, and how the work ended. Whether the choice itself was good or bad is yours to say, with a click here or in your own words to an agent |
 | Lessons | which lessons helped, which misled, and which fitted but were not followed |
 | Scores | how good you found the work, and whether later rounds of one piece got better |
@@ -193,13 +194,17 @@ amoire has no model of its own. The agent does the thinking; amoire gives it the
 
 **Following.** Reading a lesson is not following it; papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, a yes/no question about the finished work. The agent is told to answer it before it shows you the work, and after your verdict it has to say what became of each lesson: it helped, misled, was not followed or did not fit. amoire can't tell whether a check was really done. A tool that had agents report their checks first was removed: they nearly always reported success, and invented jobs went as well without it.
 
-**Judging.** Your verdict outranks the agent's word: a lesson the work missed did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down.
+**Judging.** Your verdict outranks the agent's word: a lesson the work missed did not help. If you give no score, the agent reads your reply and saves its own reading, marked as such. Results are shown beside a lesson but don't move it up or down. A score that is not in your words, or a help on work you found bad, is asked about before it is saved; "can't tell" is an answer too.
+
+A verdict is never rewritten. If it says something wrong of a lesson, a correction counts instead: `amoire mark e002 l001 did_not_fit --said "..."`. For a score you never gave: `amoire mark e002 score not_said --why "..."`. When a fault comes back after its lesson was saved, the agent is told how often and asked to propose a check that can fail.
+
+A phase of a larger work is written `film/animation`. Asking for `film` finds it, and as proof that a lesson works the film counts once, whatever its phases and rounds.
 
 **Tidying.** When a new record is close to an older one, the agent has to say whether the older one is replaced, corrected or still true. Until then the new record waits as a draft in that session, and the reply says it is not saved yet. A replaced record is no longer shown, but nothing is deleted and nothing fades because it is old. Your own words give way only to something you said. An idea needs two cases or your word, and only you approve or reject a rule.
 
 **Between projects.** Projects stay apart, except for lessons and ideas marked as general, which are written without the project's words. Another project sees at most two of those per `recall`, and only when they fit the job. How you tend to react to work is kept for all projects.
 
-**Storage.** The memory is a graph in [Relate](https://pypi.org/project/relate-db/), a database that needs no server. Many programs can read at once; writers wait for each other. A save counts only after it is read back the same; anything that looks like a password or key is refused before it is written. After each save amoire also writes a plain copy to `projects`, and keeps one a day in `backup`. A `schema.json` beside the graph names the format version, so an older amoire refuses to write to a newer memory. If the graph ever breaks for good, `amoire rebuild` makes it again from the copies.
+**Storage.** The memory is a graph in [Relate](https://pypi.org/project/relate-db/), a database that needs no server. Many programs can read at once; writers wait for each other. A save counts only after it is read back the same; anything that looks like a password or key is refused before it is written. After each save amoire also writes a plain copy to `projects`, and keeps one a day in `backup`. The log of choices, with what you said of them, is one file, `choices.jsonl`, and has its daily copies in `backup/choices`. A `schema.json` beside the graph names the format version, so an older amoire refuses to write to a newer memory. If the graph ever breaks for good, `amoire rebuild` makes it again from the copies.
 
 **The folder `~/.amoire` (or `data/`) is your memory.** Back it up yourself, and don't share it. If you have a `settings.json`, include it: the copies can't be read right without it.
 
@@ -234,7 +239,7 @@ Four tools answer different questions about a change:
 - `tests/bench.py`: does `recall` find the right record, and how long are the replies? It compares the code as it is now with the last commit, on a frozen copy of your memory. It calls no model and takes about 40 seconds for a version it has not seen. It can't tell whether an agent then does better work.
 - `tests/trial.py`: does the memory make the work better? An agent does past jobs again, with and without amoire, and you judge the results without knowing which is which. Each job costs two agent runs. With 20 jobs, a fall from 50 to 20% of repeated complaints would show in 90 of 100 tries, one to 35% in only 30 (simulated).
 - `tests/follow.py`: does an agent act on the lessons it is shown? An agent does invented jobs with two versions of amoire, and a program checks each lesson. `follow.py house` compares amoire with a plain notes file. It also costs agent runs, and says nothing about taste or about your real work.
-- `tests/placebo.py`: do the words `recall` adds before a costly step help, or only the pause? The same invented jobs with the old words, the new ones and general questions of the same length. A program checks whether the riskiest part was made first. It costs agent runs, so nothing starts without `--go`.
+- `tests/placebo.py`: do the words `recall` adds before a costly step help, or only the pause? The same invented jobs with the old words, the new ones, general questions of the same length, and three short questions about evidence. A program checks whether the riskiest part was made first. It costs agent runs, so nothing starts without `--go`, and it stops at $4 unless you say otherwise.
 
 The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`. `EVAL.md` collects the measured results, the commands that produced them, and what is still unproven.
 

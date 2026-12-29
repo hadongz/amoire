@@ -77,25 +77,6 @@ export function metrics(nodes, now = new Date()) {
   }
 }
 
-/** What following each lesson led to, best first; those without a result yet apart. Only for the user to see, recall doesn't go by it. The + 2: one result moves a lesson only a little */
-export function ranking(nodes) {
-  const all = nodes
-    .filter((n) => n.group !== "hub")
-    .map((node) => ({ node, helped: node.helped || 0, misled: node.misled || 0 }))
-    .map((x) => ({
-      ...x,
-      uses: x.helped + x.misled,
-      trust: 1 + (0.5 * (x.helped - x.misled)) / (x.helped + x.misled + 2),
-    }))
-  return {
-    ranked: all.filter((x) => x.uses).sort((a, b) => b.trust - a.trust || b.uses - a.uses || newer(a.node, b.node)),
-    waiting: all
-      .filter((x) => !x.uses && x.node.group === "lesson")
-      .map((x) => x.node)
-      .sort(newer),
-  }
-}
-
 /** Where a choice stands: what the user called it, or else what it still waits for */
 export const STATES = {
   judge: "Not judged",
@@ -160,15 +141,35 @@ export function choices(g, project = "", nodes = new Map(), words = []) {
     sessions: sessions.length,
     recalled: sessions.filter((s) => s.recall).length,
     asked: sessions.filter((s) => s.asked).length,
-    hooks: Object.entries(g.hooks || {}).reduce((sum, [p, n]) => sum + (mine({ project: p }) ? n : 0), 0),
     good: all.filter((c) => c.was === "good").length, // only what the user said; the work's mark is no judgement of the choice
     bad: all.filter((c) => c.was === "bad").length,
   }
 }
 
+/** Where a complaint stands. An agent can only claim that it is fixed: that one is still open */
+export const STANDS = { open: "Open", claimed: "Claimed fixed", closed: "Closed" }
+
+/** What the user wanted changed, in this project or all. last: how they said it the last time */
+export function complaints(g, project = "", words = []) {
+  const all = (g.complaints || [])
+    .filter((c) => !project || c.project === project)
+    .map((c) => ({
+      ...c,
+      last: c.said.at(-1),
+      times: c.said.length,
+      state: c.closed ? "closed" : c.claim ? "claimed" : "open",
+    }))
+  const list = all.filter((c) => {
+    const t = [c.id, ...c.said.flatMap((x) => [x.words, x.part])].join(" ").toLowerCase()
+    return words.every((w) => t.includes(w))
+  })
+  return { all, list, left: all.filter((c) => !c.closed).length }
+}
+
 /** The mark of a verdict in words: the user's number, or with ~ what an agent read from their reply */
 export function marked(n) {
   if (n.score != null) return `${n.score} of 10`
+  if (n.unsaid != null) return `${n.unsaid} of 10, but not your words`
   return n.felt != null ? `~${n.felt} of 10` : "no mark"
 }
 

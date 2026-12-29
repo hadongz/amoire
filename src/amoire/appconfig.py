@@ -580,32 +580,30 @@ def hook_text(app: str, command: list[str]) -> str:
         'import { spawnSync } from "node:child_process"\n\n'
         f"const COMMAND = {json.dumps(command)}\n"
         "const CACHE = new Map()\n\n"
-        "function recall(cwd, prompt) {\n"
-        "  const key = cwd + '\\0' + prompt\n"
+        "function recall(session, turn, cwd, prompt) {\n"
+        "  const key = [session, turn, cwd, prompt].join('\\0')\n"
         "  if (CACHE.has(key)) return CACHE.get(key)\n"
-        "  const run = spawnSync(COMMAND[0], [...COMMAND.slice(1), '--json', '--cwd', cwd, '--about', prompt], {\n"
+        "  const run = spawnSync(COMMAND[0], [...COMMAND.slice(1), '--json'], {\n"
         "    input: JSON.stringify({ cwd, prompt }), encoding: 'utf8', timeout: 5000,\n"
         "  })\n"
         '  let text = ""\n'
         "  try { text = JSON.parse(run.stdout || '{}').additionalContext || '' } catch {}\n"
+        "  if (!text || run.error || run.status || run.stderr) return text // empty or failed: ask again next time\n"
+        "  if (CACHE.size >= 20) CACHE.clear()\n"
         "  CACHE.set(key, text)\n"
-        "  if (CACHE.size > 20) CACHE.clear()\n"
         "  return text\n"
         "}\n\n"
-        "function lastPrompt(messages) {\n"
-        "  for (let i = messages.length - 1; i >= 0; i--) {\n"
-        "    const m = messages[i]\n"
-        '    if (m?.role !== "user") continue\n'
-        '    const parts = m.parts ?? (typeof m.content === "string" ? [{ type: "text", text: m.content }] : [])\n'
-        "    return parts.filter((p) => p?.type === 'text').map((p) => p.text).join(' ').trim()\n"
-        "  }\n"
-        '  return ""\n'
+        "function words(message) {\n"
+        "  const said = message?.parts ?? message?.content ?? []\n"
+        "  if (typeof said === 'string') return said.trim()\n"
+        "  return said.filter((p) => p?.type === 'text').map((p) => p.text).join(' ').trim()\n"
         "}\n\n"
         "export default {\n"
         '  id: "amoire",\n'
         "  async setup(ctx) {\n"
         '    await ctx.session.hook("context", (event) => {\n'
-        "      const text = recall(ctx.location.directory, lastPrompt(event.messages || []))\n"
+        "      const asked = (event.messages || []).filter((m) => m?.role === 'user')\n"
+        "      const text = recall(event.sessionID, asked.length, ctx.location.directory, words(asked.at(-1)))\n"
         '      if (text) event.system.push({ type: "text", text })\n'
         "    })\n"
         "  },\n"

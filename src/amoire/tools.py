@@ -7,7 +7,8 @@ from typing import Any
 import settings
 
 Schema = dict[str, Any]
-KINDS = ("verdict", "fact", "lesson", "idea", "trait")
+KINDS = ("verdict", "fact", "lesson", "idea", "trait")  # each a record
+STEPS = ("claim", "close")  # what happens to a complaint, see complaints.py
 
 
 def text(description: str) -> Schema:
@@ -46,16 +47,14 @@ TOOLS = [
                     'What you are about to do, in a few concrete words. Empty: the newest records. Only ids, such as "e012 l003": those records whole, with their links.'
                 ),
                 "choosing": text(
-                    "The step most costly to redo, such as building the whole once a part was liked: what you are about to do. Brings similar earlier choices."
+                    "What you are about to do, if it is costly to redo, such as building the whole once a part was liked. Brings similar earlier choices."
                 ),
-                "instead": text("With choosing, needed: the other ways you could take, and why not."),
+                "instead": text("Required with choosing: the other ways, and why not."),
                 "full": {
                     "type": "boolean",
                     "description": "True: all general ideas, rules and facts.",
                 },
-                "area": text(
-                    "With full: only this side of the work, such as design or tests. If a project needs one, the reply lists them."
-                ),
+                "area": text("With full: only this side of the work, such as design or tests."),
                 "part": text("With full: also what was said about this part."),
                 "project": text("To look into another project."),
             },
@@ -63,7 +62,7 @@ TOOLS = [
     },
     {
         "name": "feedback",
-        "description": "Call this when the user comments on work, before you fix anything. Gives the general ideas behind earlier feedback, each with a question to ask of the whole work, the closest cases and the steps to follow. Saves nothing.",
+        "description": "Call this when the user comments on work, before you fix anything. Gives the general ideas behind earlier feedback, each with a question for the whole work, the closest cases and the steps. Saves nothing.",
         "annotations": {"readOnlyHint": True},
         "inputSchema": {
             "type": "object",
@@ -81,15 +80,20 @@ TOOLS = [
             "properties": {
                 "kind": {
                     "type": "string",
-                    "enum": list(KINDS),
-                    "description": "verdict: the user judged something. fact: stays true. lesson: what to do differently, and why. idea: the general truth behind at least two verdicts (links), or one the user said, with a question (ask). trait: how the user tends to react to work; kept for all projects. Only about giving feedback and deciding, never private matters such as health.",
+                    "enum": [*KINDS, *STEPS],
+                    "description": "verdict: the user judged something. fact: stays true. lesson: what to do differently, and why. idea: the general truth behind at least two verdicts (links), or one the user said, with a question (ask). trait: how the user tends to react to work; kept for all projects. Only about giving feedback and deciding, never private matters such as health. claim: you fixed complaints (what: cause and change). close: the user settled them (said).",
                 },
-                "what": text("One or two sentences that make sense without this conversation."),
-                "draft": text("Only to answer NOT SAVED YET: the id it gave, with no more than it asks."),
+                "what": text("One or two sentences, clear without this conversation."),
+                "draft": text("To answer NOT SAVED YET: the id it gave, with only what it asks."),
                 "said": text(
                     "The user's exact words. Required for a verdict, and for any kind if they said it; not quoted in what."
                 ),
                 "title": text("At most 8 words."),
+                "complaints": ids(
+                    'Verdict: each thing the user wants changed, by itself, in their exact words; if it came back, "p003: words"; or none. Claim, close: the ids.'
+                ),
+                "measured": text("For a claim: what you looked at, and what came out."),
+                "left": text("For a claim: what may still be wrong or was unclear."),
                 "outcome": {
                     "type": "string",
                     "enum": settings.OUTCOMES,
@@ -97,26 +101,30 @@ TOOLS = [
                 },
                 "score": number("For a verdict: the number from 0 to 10 the user gave. Never your own."),
                 "felt": number(
-                    "For a verdict without the user's number: how good they found it, read from their reply. Delighted 9, moves on content 7 to 8, good enough 7, wants changes 6 to 7, calls it bad or not to be done 1 to 5."
+                    "For a verdict without the user's number: how good they found it, by their reply. Delighted 9, moves on content 7 to 8, good enough 7, wants changes 6 to 7, calls it bad 1 to 5."
                 ),
                 "felt_why": text(
-                    "With felt: the words or behaviour it rests on. Without felt: why the reply holds no judgement, such as a bare choice."
+                    "With felt: the words or behaviour it rests on. Alone: why the reply holds no judgement, such as a bare choice."
                 ),
                 "helped": ids(
-                    "For a verdict: ids of lessons, ideas, rules or facts you followed and the result bears out (from elsewhere: project:id). Every lesson recall showed goes here or in the next three."
+                    "For a verdict, or a fact that corrects one: ids of lessons, ideas, rules or facts you followed and the result bears out (elsewhere: project:id). Every lesson recall showed goes here or in the next four."
                 ),
                 "misled": ids("Ids you followed that made the result worse."),
                 "not_followed": ids(
-                    "Ids that fitted this work, but it was done without them. Be honest: these are what we look for."
+                    "Ids that fitted, but the work was done without them. Be honest: we look for these."
                 ),
-                "did_not_fit": ids("Ids that had nothing to do with this work."),
+                "did_not_fit": ids("Ids that have nothing to do with it."),
+                "cant_tell": ids("Ids of which nothing shows what became of them. Needs why."),
+                "why": text(
+                    "The reason for cant_tell, for a help on work that ended badly (their words), or for an outcome that contradicts the mark."
+                ),
                 "case": {
                     "type": "string",
                     "enum": ["right", "wrong"],
-                    "description": "For a verdict linked to an idea: did the work go right or wrong on that idea?",
+                    "description": "For a verdict linked to an idea: how did the work do on it?",
                 },
                 "gist": text(
-                    "Required for a verdict: what failed or worked, without naming the part or the object. No reason given: say so."
+                    "For a verdict: what failed or worked, without naming the part or the object. No reason given: say so."
                 ),
                 "chose": text(
                     'For a verdict, if you asked recall with choosing: "planned: ", "instead: " or "mix: ", then what you did and why.'
@@ -127,32 +135,32 @@ TOOLS = [
                 ),
                 "ask": text("For an idea: the question to ask of the whole work."),
                 "check": text(
-                    'For a lesson, needed: one yes/no question about the finished work that shows whether it was followed, such as "Is every source named?"'
+                    "Required for a lesson: a yes/no question about the finished work that shows whether it was followed"
                 ),
                 "short": text(
-                    f"For a lesson or idea whose what is over {settings.LONG} letters: what to do and why, in at most that many."
+                    f"For a lesson or idea whose what is over {settings.LONG} letters: the same in at most that many."
                 ),
                 "general": text(
-                    "For a lesson or idea that would change a step in a different kind of work: said without this project's words."
+                    "For a lesson or idea that holds in a different kind of work: said without this project's words."
                 ),
-                "when": text("With general: the sign that it applies, in the words such a job would use."),
-                "only_here": text("For any other lesson or idea: why it stays in this project."),
-                "seen": ids(
-                    "For a trait: at least two verdicts that show it, as project:id, unless the user said it (said)."
-                ),
+                "when": text("With general: the sign that it applies, in such a job's words."),
+                "only_here": text("Without general: why it stays in this project."),
+                "seen": ids("For a trait the user did not say: at least two verdicts that show it, as project:id."),
                 "area": text("Side of the work. Empty: all."),
-                "part": text("Required for a verdict: the piece of work (a feature, a page)."),
+                "part": text(
+                    "Required for a verdict: the piece of work (a feature, a page), or a phase of it: film/animation."
+                ),
                 "shared": {
                     "type": "boolean",
-                    "description": "True only for something about the user that holds in every project.",
+                    "description": "True only for what holds of the user in every project.",
                 },
                 "replaces": ids(
-                    "Ids of older records this one makes outdated. They are no longer shown, so carry over what still holds."
+                    "Ids of older records this one makes outdated. They are hidden, so carry over what still holds."
                 ),
                 "corrects": ids("Ids of older records wrong only on this point. They stay, shown with this one."),
                 "still_true": ids("Ids of older records that hold beside this one."),
                 "links": ids(
-                    "Ids of records this one rests on: the verdicts a lesson or fact comes from, or the ideas a verdict shows. For a fact or lesson also another project's verdict, as project:id."
+                    "Ids this one rests on: the verdicts a lesson or fact comes from (also project:id), or the ideas a verdict shows."
                 ),
             },
         },

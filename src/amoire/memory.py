@@ -38,6 +38,9 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
   memory.py link eNNN misled_by ID                    we followed ID and this went wrong: the only good reason to retire it
   memory.py link eNNN helped_by ID                    we followed ID and the user liked the result. Both are shown with the lesson. A help is also one more way to find it; being misled by it is not
   memory.py link ID corrects OLDER                    the newer record settles a point of the older one, which stays: every lookup then names what corrects it
+  memory.py mark eNNN LESSON helped|misled|not_followed|did_not_fit|cant_tell --said "the user's words" | --why W     a verdict says something else of a lesson than
+                                                      was true: this counts instead, the verdict stays as it is. The newest one counts
+  memory.py mark eNNN score not_said --said "..." | --why W     the user never gave that number: it stays, marked so, and counts for nothing
   memory.py retire ID --said "the user's words" [--into ID]     hide it from every lookup; --into: a true duplicate, its links move to the one kept
   memory.py restore ID --said "the user's words"      undo
         Age or lack of use is no reason: that did worse than deleting nothing, retiring what led to bad results did better (Xiong et al., arXiv 2505.16067, agents, strict judge).
@@ -191,6 +194,12 @@ def arguments() -> argparse.ArgumentParser:
     restore = commands.add_parser("restore")
     restore.add_argument("id")
     restore.add_argument("--said", required=True)
+    mark_parser = commands.add_parser("mark")
+    mark_parser.add_argument("id")
+    mark_parser.add_argument("about")
+    mark_parser.add_argument("became", choices=[*settings.MARKS, "not_said"])
+    mark_parser.add_argument("--said")
+    mark_parser.add_argument("--why")
     commands.add_parser("rebuild")
     commands.add_parser("ask").add_argument("question")
     return parser
@@ -291,7 +300,7 @@ def check(options: Namespace, name: str, recs: list[Record], raw: list[Record]) 
 
 
 def stats(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
-    report.stats(recs, name)
+    report.stats(recs, name, raw)
 
 
 def sleep(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
@@ -473,6 +482,21 @@ def retire(options: Namespace, r: Record, recs: list[Record], name: str) -> None
     records.retire(recs, r, one(recs, options.into) if options.into else None, options.said)
 
 
+def mark(options: Namespace, r: Record, recs: list[Record], name: str) -> None:
+    """A new record that says what became of a lesson after all, for the verdict itself is never altered."""
+    if not options.said and not options.why:
+        sys.exit("not saved: give --said, the user's words, or --why")
+    if r.get("type") != "verdict":
+        sys.exit(f"{r['id']} is not a verdict")
+    if (options.about == "score") != (options.became == "not_said") or options.about == "score" and "score" not in r:
+        sys.exit("not saved: not_said is for a score, and the verdict must have one. A lesson takes one of the others")
+    if options.about != "score" and not settings.FAR.fullmatch(options.about):
+        one(recs, options.about)
+    i = records.next_id(recs, "fact")
+    recs.append(records.remarking(i, r, [[r["id"], options.about, options.became]], options.why, options.said))
+    print(i)
+
+
 READ = {
     "brief": brief,
     "feedback": feedback,
@@ -492,6 +516,7 @@ CHANGE = {
     "rule": rule,
     "restore": restore,
     "retire": retire,
+    "mark": mark,
 }
 
 
