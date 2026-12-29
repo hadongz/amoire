@@ -142,7 +142,7 @@ def approve(project: str, lesson: str, script: str, said: str) -> str:
 def tried(entry: Json, top: Path, files: list[str]) -> tuple[str, str]:
     """(passed, failed or unsure; what it printed, or why it could not be asked). The script runs in the project's
     folder and gets the changed files on stdin, one a line. It ends with 0 if the work is right and 1 if it is not;
-    everything else means that it could not tell.
+    everything else means that it could not tell, a crash in Python too, which also ends with 1.
     """
     script = Path(entry["script"])
     try:
@@ -160,7 +160,10 @@ def tried(entry: Json, top: Path, files: list[str]) -> tuple[str, str]:
         return "unsure", f"the script took over {SCRIPT_TIME} seconds"
     except OSError as error:
         return "unsure", f"the script can't be run: {error}"
-    printed = run.stdout.decode("utf-8", "replace").strip()[-MAX_OUTPUT:]
+    whole = run.stdout.decode("utf-8", "replace").strip()
+    printed = whole[-MAX_OUTPUT:]
+    if run.returncode == 1 and "Traceback (most recent call last)" in whole and "\nAssertionError" not in whole:
+        return "unsure", f"the script crashed: {whole.splitlines()[-1][-MAX_OUTPUT:]}"
     if run.returncode in (0, 1):
         return ("failed" if run.returncode else "passed"), printed
     return "unsure", f"the script ended with {run.returncode}: {printed}"

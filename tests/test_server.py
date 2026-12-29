@@ -1049,7 +1049,8 @@ class Memory(unittest.TestCase):
         self.assertIn(enforce.CHECK_BY_HAND, ask("Stop")["reason"])
         self.assertIn("NOT CHECKED: glaze (l001), the script changed", ask("Stop")["systemMessage"])
         self.assertFalse(ran.exists())
-        for body, why in (("exit 3", "ended with 3"), ("exec sleep 5", "took over")):
+        crash = "echo 'Traceback (most recent call last):'; echo 'KeyError: 1'; exit 1"
+        for body, why in (("exit 3", "ended with 3"), ("exec sleep 5", "took over"), (crash, "crashed: ")):
             self.script(body)
             with mock.patch.object(enforce, "SCRIPT_TIME", 0.2):
                 self.assertIn(why, ask("Stop")["systemMessage"])
@@ -1057,6 +1058,12 @@ class Memory(unittest.TestCase):
             self.cmd("a", "approve", "l001", str(folder / "bowl.txt"), "--said", "yes")  # can't be run
         self.assertIn("no script any more", self.cmd("a", "approve", "l001", "", "--said", "no"))
         self.assertEqual(enforce.approved("a"), {})
+
+    def test_a_failed_assert_of_a_script_is_no_crash(self):
+        folder, ask = self.turn("high", ("glaze",))
+        self.script("echo 'Traceback (most recent call last):'; echo 'AssertionError: too dull'; exit 1")
+        (folder / "bowl.txt").write_text("grey")
+        self.assertIn("too dull", ask("Stop")["reason"])
 
     def test_a_broken_finish_lets_the_agent_go_and_says_so(self):
         folder, ask = self.turn("medium")
@@ -4287,6 +4294,14 @@ print(json.dumps({"type": "result", "is_error": False, "num_turns": 3, "total_co
         self.assertEqual(run("high", bad, bad, good), (2, True, "passed", False, 0, False))
         self.assertEqual(run("high", bad), (3, True, "not passed", True, 0, False))
         self.assertEqual(run("high"), (0, False, None, None, 0, False))  # nothing written
+        # a script called numbers.py hid Python's own module, and all scripts of that job crashed
+        module = {**levels.jobs(False)[-1], "rules": ["numbers", "small", "width"]}
+        folder, data = Path(self.d.name) / "scripts", Path(self.d.name)
+        (data / module["file"]).write_text("def total(x):\n    return x + 7\n")
+        with mock.patch.object(levels, "scripted", lambda job: job["rules"]):
+            made = levels.write_scripts(module, levels.follow.memory(module), folder, data)
+        ends = {p.stem: enforce.tried({"script": str(p), "sha": sha}, data, [])[0] for p, sha in made.items()}
+        self.assertEqual(sorted(ends.values()), ["failed", "passed", "passed"], ends)
 
     def test_the_levels_trial_decides_by_its_rules(self):
         from tests import levels

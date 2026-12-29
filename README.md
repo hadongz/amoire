@@ -228,7 +228,7 @@ All optional, in `settings.json` in the memory folder, by project name:
 - `enforce`: how hard the lessons are enforced when an agent wants to finish. Only in Claude Code so far, and not yet proven to help.
   - `off`, as without the setting: the agent reads the lessons and checks itself.
   - `medium`: if files changed since your prompt, it is sent back once, to open the finished work and name the place that meets each check.
-  - `high`: scripts you approved must pass (`amoire approve l003 checks/width.sh --said "yes"`). If one fails, the agent is sent back, at most 3 times; then it may stop, and you see NOT PASSED. Lessons without a script are checked as in `medium`. A script runs in the project's folder with your rights, gets the changed files on stdin, and ends with 0 if the work is right, 1 if not. Once changed, it doesn't run until you approve it again; what it imports is not watched.
+  - `high`: scripts you approved must pass (`amoire approve l003 checks/width.sh --said "yes"`). If one fails, the agent is sent back, at most 3 times; then it may stop, and you see NOT PASSED. Lessons without a script are checked as in `medium`. A script runs in the project's folder with your rights, gets the changed files on stdin, and ends with 0 if the work is right, 1 if not; anything else, or a crash in Python, counts as not checked. Once changed, it doesn't run until you approve it again; what it imports is not watched.
 
   If the check itself breaks, the agent may finish, and you see NOT CHECKED. Files that git ignores don't count as changed.
 
