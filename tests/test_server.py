@@ -30,6 +30,7 @@ os.environ["AMOIRE_DATA"] = SAFE.name
 import app
 import appconfig
 import choicelog
+import complaints
 import hook
 import installer
 import sessions
@@ -1825,6 +1826,23 @@ class Memory(unittest.TestCase):
             + len(json.dumps(ask("tools/list")["tools"], ensure_ascii=False)),
             8100,
         )  # every session pays for this text
+
+    # ---- complaints: open until the user closes them ----
+
+    def test_two_sessions_never_share_a_complaint(self):
+        done = []
+
+        def one(n):
+            session = {"client": "x", "project": "a", "hide": False}
+            done.append(complaints.noted(session, [("", f"w{n}")], "film", "e001"))
+
+        threads = [threading.Thread(target=one, args=(n,)) for n in range(8)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        every = complaints.read("a")
+        self.assertEqual(
+            (len(every), {x["said"][0]["words"] for x in every.values()}), (8, {f"w{n}" for n in range(8)})
+        )
 
     def test_only_general_lessons_travel(self):
         c, G = self.cc("film"), {"kind": "lesson", "check": "Seen?", "what": "Scene 4 bug: e001 again", "area": "all"}
