@@ -81,7 +81,7 @@ TOOLS = [
                 "kind": {
                     "type": "string",
                     "enum": [*KINDS, *STEPS],
-                    "description": "verdict: the user judged something. fact: stays true. lesson: what to do differently, and why. idea: the general truth behind at least two verdicts (links), or one the user said, with a question (ask). trait: how the user tends to react to work; kept for all projects. Only about giving feedback and deciding, never private matters such as health. claim: you fixed complaints (what: cause and change). close: the user settled them (said).",
+                    "description": "verdict: the user liked or disliked something. fact: stays true. lesson: what to do differently, and why. idea: the general truth behind at least two verdicts (links), or one the user said, with a question (ask). trait: how the user reacts to work; for all projects. Only about giving feedback and deciding, never private matters such as health. claim: you fixed complaints (what: cause and change). close: the user settled them (said).",
                 },
                 "what": text("One or two sentences, clear without this conversation."),
                 "draft": text("To answer NOT SAVED YET: the id it gave, with only what it asks."),

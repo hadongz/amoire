@@ -215,7 +215,7 @@ amoire has no model of its own. The agent does the thinking; amoire gives it the
 
 `recall` searches your past verdicts, then follows their links to the lessons they taught, because a lesson rarely uses the words of the job. The two best past events come in full and up to ten more as titles, which the agent can open. So a title has to hold the point in at most eight words; `amoire title e002 "..."` changes one. Once a session it also gets the project's other lessons, up to 30.
 
-Before a costly step, `recall` gives up to three similar choices. Those you judged yourself come first, and one place is kept for a warning. A mark for the work never counts as a mark for the choice: "good choice, bad result" is saved as both.
+Before a costly step, `recall` gives up to three similar choices. Those you judged yourself come first, and one place is kept for a warning. A mark for the work never counts as a mark for the choice: "good choice, bad result" is saved as both. The agent is told to save a verdict when you say something positive or negative, and it may ask you if a choice was good. If it saves your words only as a fact, `remember` reminds it that its choice is still open.
 
 ### What the hook sends
 

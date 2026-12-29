@@ -230,6 +230,8 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
             out += complaints.noted(session, found, r["part"], r["id"])
         elif here and r["outcome"] in ("approved", "liked") and not alone:
             out += ask_to_close(session)
+    elif here and kind == "fact" and r["said"]:
+        out += own_open(session)
     if r["short"]:
         out += f"\nEvery session will read the short version, so show it to the user: {r['short']}"
     untaught = worth.untaught(was, now)
@@ -446,6 +448,18 @@ def ask_elsewhere(session: Session) -> None:
     quotes = quoted(session, store.load_all())
     lines = [choicelog.line(choice, quotes) for choice in left]
     raise lookup.Unsettled("\n".join([settings.WHICH_ELSEWHERE, *lines]))
+
+
+def own_open(session: Session) -> str:
+    """The choices this session asked about that are still open: a fact can hold the user's judgement of one, and only a
+    verdict reaches it. It comes after the save, so an agent that sends feedback and remember in one go reads it too.
+    """
+    mine = session.get("choices") or []
+    left = [choice for choice in choicelog.still_open(session["project"]) if choice["id"] in mine]
+    if not left:
+        return ""
+    quotes = quoted(session, store.load_all())
+    return "\n" + settings.STILL_OPEN.format("\n".join(choicelog.line(choice, quotes) for choice in left))
 
 
 def close_session(session: Session, r: Record, chosen: list[str], took: str) -> None:
