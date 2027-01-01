@@ -699,9 +699,9 @@ class Memory(unittest.TestCase):
         self.assertIn("about the zeppelin", full)
         self.assertRegex(full, r"\d+ more did not fit here: call recall")
         self.assertEqual(ask("s3", "ok, commit it"), "")
-        more = ask("s3", "tell me about w9x1 w9x2 w9x3")  # it knew that others exist, not what they say
-        self.assertEqual(re.findall(r"^- (\w+):", more, re.M), ["t9"])
-        self.assertEqual(ask("s3", "tell me about w9x1 w9x2 w9x3"), "")
+        more = ask("s3", "tell me about w12x1 w12x2 w12x3")  # it knew that others exist, not what they say
+        self.assertEqual(re.findall(r"^- (\w+):", more, re.M), ["t12"])
+        self.assertEqual(ask("s3", "tell me about w12x1 w12x2 w12x3"), "")
         self.assertRegex(ask("s3", event="SessionStart"), r"\d+ more did not fit here: call recall")
 
     def test_the_hook_chooses_when_not_all_lessons_fit(self):
@@ -1494,7 +1494,7 @@ class Memory(unittest.TestCase):
             (bench.ids(t), bench.ids(t, False)), (there[: tools_read.MAX_FULL], there[tools_read.MAX_FULL :])
         )  # the benchmark tells the two apart
         self.assertEqual(
-            server.recall(c, {"about": " ".join(there[-3:])}).count("what: story "), 3
+            server.recall(c, {"about": " ".join(there[-3:])}).count("story "), 3
         )  # several at once, as the reply says
         self.assertEqual(server.recall(c, {"about": ""}).count("story "), tools_read.MAX_EVENTS)
         self.assertNotIn("only the titles", server.recall(c, {"about": "amber"}))
@@ -2815,6 +2815,119 @@ class Memory(unittest.TestCase):
             "must be an object",
         )
         self.assertEqual(len(store.load("a")), 2)
+
+    def test_the_hook_says_when_a_lesson_was_corrected(self):
+        """recall said it, the start of a session did not, so an agent followed the lesson as it was."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+        lesson = {"kind": "lesson", "title": "Look full size", "what": "Look at text full size", "check": "Seen?"}
+        server.remember(self.cc("a"), {**lesson, "only_here": "w"})
+        before, sent, _ = hook.context(str(folder))
+        self.assertNotIn("Corrected", before)
+        fact = {"kind": "fact", "title": "Half size is enough", "what": "Half size shows it too", "corrects": ["l001"]}
+        server.remember(self.cc("a"), fact)
+        text, again, _ = hook.context(str(folder), before={"lessons": sent, "left": {}})  # the same chat hears of it
+        line = next(part for part in text.splitlines() if part.startswith("- Look full size"))
+        self.assertIn("Corrected since by f001 Half size is enough", line)
+        self.assertNotEqual(sent, again)
+
+    def film_folder(self, lessons: int = 1) -> str:
+        """A project with a lesson, the case it came from, and facts for several kinds of work."""
+        folder = Path(self.d.name) / "a"
+        folder.mkdir()
+
+        def rec(i: str, kind: str, tag: str, area: str = "picture", **more: object) -> dict[str, object]:
+            about = {"id": i, "kind": kind, "date": "2026-01-01", "for": [area], "tag": tag, "what": f"{tag}, in full"}
+            return about | {"source": "ours"} | more
+
+        said = {"type": "verdict", "part": "film", "source": "user"}
+        recs = [
+            rec("e001", "event", "Stills liked", said="nice", outcome="liked", score=9, **said),
+            rec("e002", "event", "Arm in body", said="his arm is in his body", outcome="edited", score=7, **said),
+            rec("f001", "fact", "Arm program", links=[["about", "e002"]]),
+            rec("f002", "fact", "One clip a line", "voice"),
+            rec("f003", "fact", "Stills were two", "picture", corrects=["e001"]),
+            rec("f004", "fact", "Show it in a browser", "all"),
+        ]
+        recs[1]["gist"] = "The check covered contact, not overlap"
+        recs += [rec(f"f{n:03d}", "fact", f"Old story {n}", "story") for n in range(5, 13)]
+        fill = "so that nobody has to ask about it again when the next one is due " * 5
+        rests = [["proven_by", "e001"], ["proven_by", "e002"]]
+        recs += [
+            rec(f"l{n:03d}", "lesson", f"Clear path {n}", check="Is it?", only_here="w", links=rests)
+            | {"what": f"Keep the path clear {fill if lessons > 1 else ''}".strip()}
+            for n in range(1, lessons + 1)
+        ]
+        store.write(settings.file("a"), "".join(json.dumps(r) + "\n" for r in recs))
+        store.adopt("a")
+        return str(folder)
+
+    def test_the_hook_names_the_facts_for_each_kind_of_work(self):
+        """A prompt such as "go ahead" has no words to search with, so a program that finds the fault stayed unknown."""
+        text, _, _ = hook.context(self.film_folder(), "good plan, go ahead")
+        self.assertIn(hook.ALSO, text)
+        self.assertIn("\nPICTURE: f001 Arm program\n", text)  # not f003: it is shown with what it corrects
+        self.assertIn("\nVOICE: f002 One clip a line\n", text)
+        story = next(line for line in text.splitlines() if line.startswith("STORY: "))
+        self.assertTrue(story.startswith("STORY: f012 Old story 12; "))
+        self.assertTrue(story.endswith("f007 Old story 7; 2 older: recall with full and area"))
+        self.assertGreater(text.index("\nALL: f004"), text.index("\nVOICE: "))
+        self.assertLess(text.index("- Clear path 1:"), text.index(hook.ALSO))
+
+    def test_the_hook_gives_one_reason_once(self):
+        """Three lessons stood first, each with the same reason of the same review."""
+        folder = self.film_folder(3)
+        review = {"kind": "verdict", "title": "Film round 1", "what": "First round", "part": "film", "said": "redo it"}
+        more = {"gist": "The arm went through the body", "outcome": "rejected", "score": 3}
+        server.remember(
+            self.cc("a"), review | more | {"not_followed": ["l001", "l002", "l003"], "complaints": ["none"]}
+        )
+        text, _, _ = hook.context(folder)
+        self.assertEqual(text.count("The arm went through the body"), 1)
+        self.assertEqual(text.count("Skipped last time too, in the same work."), 2)
+
+    def test_the_hook_names_lessons_that_did_not_fit(self):
+        text, sent, left = hook.context(self.film_folder(60), "go ahead")
+        self.assertLessEqual(len(text), hook.MAX_CHARS)
+        self.assertIn("PICTURE: f001 Arm program", text)
+        line = next(line for line in text.splitlines() if "more did not fit here" in line)
+        named = re.findall(r"l\d{3}", line)
+        self.assertGreater(len(named), 3)
+        self.assertLessEqual(set(named), set(left))
+        self.assertEqual(len(sent) + len(left), 60)
+
+    def test_an_opened_lesson_reads_as_a_page(self):
+        """The user saw every field and 22 lines of links, and would not have followed it."""
+        self.film_folder()
+        text = server.recall(self.cc("a"), {"about": "l001"})
+        self.assertIn("l001 lesson: Clear path 1\n  Keep the path clear", text)
+        self.assertIn(
+            "- Arm in body: The check covered contact, not overlap\n    user said: his arm is in his body", text
+        )
+        self.assertIn("1 more past cases: e001", text)
+        self.assertIn("belongs with it: f001 Arm program", text)  # through the case they share
+        self.assertNotIn("2026-01-01", text)
+        self.assertNotIn("proven_by", text)
+        hidden = server.recall({**self.cc("a"), "hide": True}, {"about": "l001 e002"})
+        self.assertNotIn("his arm is", hidden)
+        self.assertIn("2026-01-01", self.cmd("a", "get", "l001"))  # the command still prints it all
+
+    def test_an_opened_record_says_that_it_was_replaced(self):
+        """Without the list of links, nothing would tell an agent that what it opened is outdated."""
+        self.film_folder()
+        new = {"kind": "fact", "title": "New arm program", "what": "Use the new one", "replaces": ["f001"]}
+        server.remember(self.cc("a"), new)
+        text = server.recall(self.cc("a"), {"about": "f001"})
+        self.assertIn("f001 fact: Arm program\n  OUTDATED, replaced by f013 New arm program", text)
+
+    def test_a_long_record_is_cut_only_beside_others(self):
+        self.film_folder()
+        long = "One step after another. " * 60 + "The last step."
+        server.remember(self.cc("a"), {"kind": "fact", "title": "Long steps", "what": long})
+        two = server.recall(self.cc("a"), {"about": "f013 f001"})
+        self.assertIn("(cut: open f013 alone for the rest)", two)
+        self.assertNotIn("The last step.", two)
+        self.assertIn("The last step.", server.recall(self.cc("a"), {"about": "f013"}))
 
     def test_a_lesson_stays_on_its_line_in_the_hook(self):
         """With line breaks a lesson could pose as a paragraph from the system."""

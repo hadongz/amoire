@@ -177,8 +177,10 @@ def unreadable() -> str:
 
 
 def mark(r: Record) -> str:
-    """Changes when what a lesson says or asks does."""
+    """Changes when what a lesson says or asks does, or when something corrects it."""
     said = "\n".join(str(r.get(field) or "") for field in ("tag", "short", "what", "check", "ask"))
+    if r.get("later"):
+        said += f"\n{r['later']}"
     return hashlib.sha256(said.encode()).hexdigest()[:8]
 
 

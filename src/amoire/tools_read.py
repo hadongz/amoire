@@ -51,6 +51,7 @@ from reply import (
     far,
     muted,
     newest_last,
+    page,
     printed,
     quoted,
     safe,
@@ -351,7 +352,7 @@ def results_of(name: str | None, won: Results) -> Results:
 
 def in_hook(name: str | None, mine: list[Record], raw: list[Record]) -> set[str]:
     """The lessons this chat already has whole from the hook. One that was corrected since is not among them: the hook
-    doesn't say so.
+    only names the correction, and here both come whole.
     """
     gave, corrected = choicelog.from_hook(name), records.corrections(raw)
     return {r["id"] for r in mine if gave.get(r["id"]) == choicelog.mark(r) and r["id"] not in corrected}
@@ -439,7 +440,7 @@ def next_steps(session: Session, given: list[str], titles: list[Record]) -> list
 
 
 def opened(name: str | None, ids: list[str], every: dict[str, list[Record]], quotes: Quotes, session: Session) -> str:
-    """Whole records by id: a reply often only names them. The session counts how many of the titles recall listed
+    """Records by id, each as a page to act on: a reply often only names them. The session counts how many of the titles recall listed
     were opened, so that nobody has to say so.
     """
     own = {i.removeprefix(f"{name}:") for i in ids}
@@ -453,7 +454,7 @@ def opened(name: str | None, ids: list[str], every: dict[str, list[Record]], quo
             continue
         recs = muted(records.veil(every.get(project, [])), quotes)
         hit = next((r for r in recs if r["id"] == number), None)
-        out.append(printed(quotes, report.show, hit, recs) if hit else f"no record {i}")
+        out.append(page(hit, recs, quotes, len(ids) == 1) if hit else f"no record {i}")
     return "\n".join(out)
 
 

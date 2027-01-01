@@ -232,7 +232,9 @@ The hook gives the agent every lesson of the project with its check:
 
 Up to three lessons come first if the agent skipped them last time and the work then failed. They stay there until an agent follows them again.
 
-There is room for about 9,650 characters. If the lessons need more, those that fit the prompt go first, then those that rest on three or more pieces of work, then the newest, and the agent is told to call `recall` for the rest. In Claude Code, Codex and Copilot, a later prompt about something else brings up to ten more; in OpenCode the first choice stays for the whole chat. A lesson longer than 250 characters has a short version for the hook; `recall` gives the whole.
+Below the lessons stand the facts, by id and title, a line for each kind of work. A prompt such as "go ahead" has no words to search with, but the agent knows what it is working on and opens that line with one `recall`. What it opens comes as a page: what to do, where it went wrong before in your words, and what belongs with it. `amoire get` still prints every field and link.
+
+There is room for about 9,650 characters. If the lessons need more, those that fit the prompt go first, then those that rest on three or more pieces of work, then the newest, and the agent gets the first of the others by title, to open with `recall`. In Claude Code, Codex and Copilot, a later prompt about something else brings up to ten more; in OpenCode the first choice stays for the whole chat. A lesson longer than 250 characters has a short version for the hook; `recall` gives the whole.
 
 ### Following
 
