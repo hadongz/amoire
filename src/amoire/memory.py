@@ -50,7 +50,7 @@ Tidy up after each part. Nothing is deleted, and nothing changes without the use
 Look after it:
   memory.py check     every record complete, no broken link, no committed verdict altered (exit 1 on a problem)
   repair.py           (installed: amoire repair) older records with empty fields: an agent proposes what to fill in, the user chooses
-  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; lessons that were shown, not followed, and right; whether checks before showing held; how many titles were opened
+  memory.py stats     per part: scores, reviews, faults our checks found and missed; per check: misses; lessons that were shown, not followed, and right; whether checks before showing held; how many titles were opened; how many fixes called checked came back
   memory.py adopt     take over a copy (data/projects, or the project's own) that something else changed, if it holds everything we have
   memory.py mirror    write our records over those copies
   memory.py rebuild   Relate's files are broken: set them aside and build the graph again from the copies, all projects
@@ -78,6 +78,7 @@ import sys
 from argparse import Namespace
 from collections.abc import Iterable, Iterator
 
+import complaints
 import lookup
 import records
 import report
@@ -305,6 +306,13 @@ def check(options: Namespace, name: str, recs: list[Record], raw: list[Record]) 
 
 def stats(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:
     report.stats(recs, name, raw)
+    held = complaints.checked_fixes()
+    if held:
+        in_a_row = [*reversed(held), False].index(False)
+        print(
+            f"\nfixes called checked, in all projects: {len(held)} judged by the user, {held.count(False)} came back, "
+            f"the last {in_a_row} held"
+        )
 
 
 def sleep(options: Namespace, name: str, recs: list[Record], raw: list[Record]) -> None:

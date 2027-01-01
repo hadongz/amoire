@@ -8,6 +8,8 @@
 ![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 [![License: MIT](https://img.shields.io/pypi/l/amoire)](https://github.com/hadongz/amoire/blob/master/LICENSE)
 
+![](https://raw.githubusercontent.com/hadongz/amoire/master/docs/dashboard.png)
+
 A memory for AI agents that stays on your computer. It keeps what you said about their work, the lessons from it, and facts that stay true. Every agent app you connect uses the same memory, and each project has its own part of it.
 
 Agents forget what you told them last week, and they easily ignore a note even when they can read it. So amoire also tells them when to use what it keeps:
@@ -15,6 +17,7 @@ Agents forget what you told them last week, and they easily ignore a note even w
 - Before a job, the agent gets the lessons that fit, and what happened when they were learned.
 - Before a step that is costly to redo, it sees how similar choices ended and has to tell you what is different this time.
 - Before it shows you work, it sees your open complaints and is told to check each lesson on the result.
+- When it claims a fix, it has to say whether a check saw the fault before and no longer does, or whether you have to look yourself.
 - After your verdict, it has to say which lessons helped, which misled and which it ignored. The next agent sees that beside the lesson.
 
 You need no account and no API key. amoire itself sends nothing anywhere, but what an agent looks up goes to the model your app uses.
@@ -167,7 +170,7 @@ A project is recognised by the name of its git repository, so two repositories w
 |---|---|
 | Map | what is there, and what belongs together; the newest memories stand beside it |
 | Memories | everything in one table: sort it, or keep one kind |
-| Complaints | what you wanted changed, in your own words. An agent can only claim a fix: a complaint stays open until you close it, here or by telling an agent. If you say it again, it opens again and counts how often |
+| Complaints | what you wanted changed, in your own words. An agent can only claim a fix: a complaint stays open until you close it, here or by telling an agent. **Checked** means that a check saw the fault in the version you turned down and no longer does; for the rest **you have to look**. If you say it again, it opens again and counts how often |
 | Choices | what agents asked before a costly step, which way they went, and how the work ended. Only you say whether the choice itself was good or bad, here or by telling an agent |
 | Lessons | which lessons helped, which misled, and which fitted but were not followed |
 | Scores | how good you found the work, and whether later rounds of one piece got better |
@@ -183,7 +186,7 @@ On the map every project is a cluster. Lessons are blue circles, verdicts orange
 |---|---|
 | `amoire list` | your memories, newest first. `--oldest` turns it around, `--all` takes every project |
 | `amoire feedback "your words"` | the general ideas behind your feedback, and the closest past cases |
-| `amoire stats` | scores and faults per piece of work, and which lessons were shown but not followed |
+| `amoire stats` | scores and faults per piece of work, which lessons were shown but not followed, and how many fixes an agent called checked came back |
 | `amoire sleep` | a report of look-alikes, cases that taught nothing yet, and memories that led to bad results. It changes nothing |
 | `amoire ask "MATCH (l:Lesson) RETURN l.title"` | your own question to the graph, in Cypher, read only |
 | `amoire --help` | everything else: search, general ideas, rules, tidying up |

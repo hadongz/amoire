@@ -1,7 +1,7 @@
 <script>
   import Item from "./Item.svelte"
   import Settle from "./Settle.svelte"
-  import { STANDS, ago, day } from "./memory.js"
+  import { STANDS, ago, claimKind, day } from "./memory.js"
   let { complaint: c, by, now, onpick } = $props()
   const LABEL = "mt-4.5 mb-1 text-xs text-ink2"
   const since = (at) => ago({ at, date: day(new Date(at)) }, now)
@@ -29,7 +29,9 @@
 
 <h3 class={LABEL}>What agents said they fixed</h3>
 {#each c.claims.toReversed() as x, i (i)}<div class="border-t border-line py-2">
-    <p class="text-xs text-ink2">{since(x.at)}{isBroken(x) ? ", but you said it again after this" : ""}</p>
+    <p class="text-xs text-ink2">
+      {STANDS[claimKind(x)]}, {since(x.at)}{isBroken(x) ? ", but you said it again after this" : ""}
+    </p>
     <dl>
       {#each Object.entries(CLAIM) as [field, name] (field)}<dt class="mt-1.5 text-xs text-ink2">{name}</dt>
         <dd>{x[field]}</dd>{/each}

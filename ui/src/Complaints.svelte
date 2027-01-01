@@ -7,7 +7,7 @@
   let only = $state("left")
   const FILTERS = {
     left: ["Open", (c) => !c.closed],
-    claimed: ["Claimed fixed", (c) => c.state === "claimed"],
+    claimed: ["Claimed fixed", (c) => c.claim && !c.closed],
     back: ["Came back", (c) => c.times > 1],
     closed: ["Closed", (c) => c.closed],
     all: ["All", () => true],

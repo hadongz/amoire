@@ -73,6 +73,11 @@ def title(r: Record, quotes: Quotes, where: str = "") -> str:
     return f"{where}{r['id']} {r.get('type') or r['kind']} {records.when(r)} [{safe(r['tag'], quotes)}]"
 
 
+def with_title(r: Record, quotes: Quotes) -> str:
+    """For a line the agent has to pass on: the user knows no ids, and an agent told by the hook has seen only titles."""
+    return f"{r['id']} [{safe(r['tag'], quotes)}]"
+
+
 def titled(r: Record, quotes: Quotes) -> str:
     """The title of a past event and, on the same line, why it ended so: a title alone did not tell an agent what it
     would learn from opening it (29 of 211 were opened, measured). Only verdicts have a reason. The first words of the

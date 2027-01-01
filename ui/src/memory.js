@@ -147,7 +147,16 @@ export function choices(g, project = "", nodes = new Map(), words = []) {
 }
 
 /** Where a complaint stands. An agent can only claim that it is fixed: that one is still open */
-export const STANDS = { open: "Open", claimed: "Claimed fixed", closed: "Closed" }
+export const STANDS = {
+  open: "Open",
+  look: "You have to look",
+  claimed: "Claimed fixed",
+  checked: "Checked",
+  closed: "Closed",
+}
+
+/** What an agent said of its fix: whether its check had seen the fault in the version you turned down. Older claims don't say */
+export const claimKind = (claim) => (claim.checked == null ? "claimed" : claim.checked ? "checked" : "look")
 
 /** What the user wanted changed, in this project or all. last: how they said it the last time */
 export function complaints(g, project = "", words = []) {
@@ -157,7 +166,7 @@ export function complaints(g, project = "", words = []) {
       ...c,
       last: c.said.at(-1),
       times: c.said.length,
-      state: c.closed ? "closed" : c.claim ? "claimed" : "open",
+      state: c.closed ? "closed" : c.claim ? claimKind(c.claim) : "open",
     }))
   const list = all.filter((c) => {
     const t = [c.id, ...c.said.flatMap((x) => [x.words, x.part])].join(" ").toLowerCase()
