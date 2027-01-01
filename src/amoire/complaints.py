@@ -23,8 +23,14 @@ Complaint = dict[str, Any]
 ID = re.compile(r"p\d{3,}")
 AGAIN = re.compile(r"(p\d{3,})\s*:\s*(\S.*)", re.DOTALL)  # one that came back: its id, then what the user says now
 NONE = "none"  # the answer of an agent to the question which complaints a verdict holds
+NOTHING = "nothing"  # what an agent sends as measured if it looked at nothing
 MOST = 10  # shown in one reply; the user agreed to it
+MOST_BESIDE = 30  # beside a new comment: one that is left out can't be recognised as back
 MOST_CLOSED = 5  # closed ones shown beside a new comment, so that a return is recognised; a guess
+
+# what an agent said of its fix, see claim; one from before it had to say has no kind
+KIND = {True: " [checked]", False: " [the user has to look]", None: ""}
+HELD = {"closed": True, "again": False, "reopened": None}  # what the user's answer says of the fix; None: nothing yet
 
 HEAD = (
     "Complaints of the user that are still open: those that came back first, then the newest. Only the user closes one:"
@@ -37,6 +43,15 @@ CLOSED_HEAD = "Closed before. If the user names one of these again, it came back
 SPLIT = (
     "The user wants changes. Send complaints: each thing they want changed by itself, in their exact words. If one of the open "
     'or closed ones is back, lead it with its id, as "p003: their words now". If they named nothing to change: complaints: none'
+)
+CLAIMED = (
+    "These were claimed fixed and the user has not confirmed them. Is one of the complaints you sent the same fault again, also in "
+    'another place? Then send complaints again with its id in front, as "p003: their words now". If none is: send complaints as before. '
+    "Asked once for each claim:"
+)
+APART = (
+    "In your answer, keep the two apart: what you checked and how, and what the user has to look at, because no check of yours sees "
+    "the fault:"
 )
 ASK_USER = (
     "The user approved this while these complaints are open. Ask them once, in one line, whether to close those that belong to "
@@ -110,12 +125,16 @@ def gathered(entries: list[dict[str, Any]], project: str | None) -> dict[str, Co
             continue
         one = out[i]
         one["at"] = entry.get("at")
+        if one["claim"] and what in HELD:
+            one["claim"]["held"] = HELD[what]
         if what in ("opened", "again"):
             one["said"].append({field: entry.get(field) for field in ("words", "part", "verdict", "at")})
             one["back"] += what == "again"
             one["claim"] = one["closed"] = None
         elif what == "claimed":
-            one["claim"] = {field: entry.get(field) for field in ("changed", "measured", "left", "at")}
+            one["claim"] = {
+                field: entry.get(field) for field in ("checked", "changed", "measured", "left", "at", "held")
+            }
             one["claims"].append(one["claim"])  # those that did not hold stay too
         elif what == "closed":
             one["closed"] = {field: entry.get(field) for field in ("words", "at", "client")}
@@ -141,6 +160,14 @@ def of_all() -> list[Complaint]:
     projects = dict.fromkeys(entry["project"] for entry in entries)
     found = [{**c, "project": project} for project in projects for c in gathered(entries, project).values()]
     return sorted(found, key=lambda c: (c["at"] or "", c["id"]), reverse=True)
+
+
+def checked_fixes() -> list[bool]:
+    """Each fix an agent called checked and the user has judged since, in every project, oldest first: did it hold? Of those
+    claimed together the ones that came back are last, so that the number that held in a row is never too high.
+    """
+    claims = [x for c in of_all() for x in c["claims"] if x["checked"] and x["held"] is not None]
+    return [x["held"] for x in sorted(claims, key=lambda x: (x["at"] or "", not x["held"]))]
 
 
 def settle(project: str, i: str, is_closed: bool) -> None:
@@ -212,7 +239,7 @@ def split(project: str | None, value: object, said: str) -> list[tuple[str, str]
     return out
 
 
-def noted(session: Session, found: list[tuple[str, str]], part: str, verdict: str) -> str:
+def noted(session: Session, found: list[tuple[str, str]], part: str, verdict: str, quotes: Quotes) -> str:
     """Writes the complaints of a verdict, and says how they are kept."""
 
     def make(every: dict[str, Complaint]) -> list[dict[str, Any]]:
@@ -224,35 +251,68 @@ def noted(session: Session, found: list[tuple[str, str]], part: str, verdict: st
             out.append({**entry, "words": records.safe(words), "part": part, "verdict": verdict})
         return out
 
+    before = read(session["project"])
     try:
         ids = write(session, make)
     except OSError as error:
         return f"\nNOT KEPT: the {len(found)} complaints of this verdict, {path()} could not be written: {error}. Tell the user"
     every = read(session["project"])
-    back = [f"{i} came back, {every[i]['back'] + 1} times said now" for i, _ in found if i]
-    out = f"\nopen complaints from this: {', '.join(ids)}. They stay open until the user closes them"
-    return out + (f". {'; '.join(back)}: the last fix did not hold, so look for the cause first" if back else "")
+    out = f"\nopen complaints from this: {', '.join(dict.fromkeys(ids))}. They stay open until the user closes them"
+    back = dict.fromkeys(i for i, _ in found if i)
+    if not back:
+        return out
+    times = "; ".join(f"{i} came back, {every[i]['back'] + 1} times said now" for i in back)
+    return f"{out}. {times}: the last fix did not hold, so look for the cause first{passed([before[i] for i in back], quotes)}"
 
 
-def claim(session: Session, args: dict[str, Any]) -> str:
-    """An agent says that it fixed something. That closes nothing."""
-    ids = as_list(args.get("complaints"))
+def passed(back: list[Complaint], quotes: Quotes) -> str:
+    """The checks that had passed although the fault was there: run again, they would pass again."""
+    claims = [c["claim"] for c in back if c["claim"] and c["claim"]["checked"] is not False]
+    checks = dict.fromkeys(flat(x["measured"], quotes) for x in claims if not is_nothing(x["measured"]))
+    if not checks:
+        return ""
+    return f". Find another check than this, which had passed and so can't see the fault: {' | '.join(checks)}"
+
+
+def is_nothing(measured: object) -> bool:
+    return str(measured).strip(" .").lower() == NOTHING
+
+
+def claim(session: Session, args: dict[str, Any], quotes: Quotes) -> str:
+    """An agent says that it fixed something. That closes nothing. Checked are only those whose fault its check had seen in the
+    version the user turned down; one it names under look too is not.
+    """
+    look = as_list(args.get("look"))
+    checked = [i for i in as_list(args.get("complaints")) if i not in look]
+    ids = [*checked, *look]
     every = named(session["project"], ids)
     told = {"changed": args.get("what"), "measured": args.get("measured"), "left": args.get("left")}
     told = {field: str(value or "").strip() for field, value in told.items()}
     if missing := [{"changed": "what"}.get(field, field) for field, value in told.items() if not value]:
         raise ValueError(
-            f"not saved: a claim needs {', '.join(missing)}. what: the cause and what you changed; measured: what you looked at or "
-            'measured in the finished work, and what came out, or "nothing"; left: where the same can still happen, or what you did '
+            f"not saved: a claim needs {', '.join(missing)}. what: the cause and what you changed; measured: the check, what it "
+            'said of the version the user turned down and what it says now, or "nothing"; left: where the same can still happen, or what you did '
             'not understand, or "nothing"'
         )
     if closed := [i for i in ids if every[i]["closed"]]:
         raise ValueError(f"not saved: the user closed {', '.join(closed)} already")
+    if checked and is_nothing(told["measured"]):
+        raise ValueError(
+            f"not saved: nothing was measured, so {', '.join(checked)} belong under look, not under complaints"
+        )
     records.check_no_secret(told)
-    write(session, lambda now: [{"what": "claimed", "id": i, **told} for i in ids])
+    write(session, lambda now: [{"what": "claimed", "id": i, "checked": i in checked, **told} for i in ids])
     left = [c["id"] for c in still_open(read(session["project"])) if not c["claim"]]
     others = f" Open without a claim: {', '.join(left)}." if left else ""
-    return f"noted: {', '.join(ids)} claimed fixed. Still open: the user decides, so show them the place.{others}"
+    kinds = [
+        f"{', '.join(some)} {how}"
+        for some, how in ((checked, "fixed and checked"), (look, "changed, not checked"))
+        if some
+    ]
+    out = f"noted: {'; '.join(kinds)}. Still open: the user decides, so show them the place.{others}"
+    if not look:
+        return out
+    return "\n".join([out, APART, *(line(every[i], quotes) for i in look)])
 
 
 def close(session: Session, args: dict[str, Any]) -> str:
@@ -275,8 +335,23 @@ def line(c: Complaint, quotes: Quotes) -> str:
     out = f"{c['id']} {str(last['at'])[:10]} {last['part']} ({last['verdict']}): {words}"
     if c["back"]:
         out += f" [came back: said {c['back'] + 1} times, first in {c['said'][0]['part']}]"
-    if c["claim"]:
-        out += f" [claimed fixed, not confirmed. Changed: {flat(c['claim']['changed'], quotes)} Measured: {flat(c['claim']['measured'], quotes)}]"
+    return out
+
+
+def claimed(c: Complaint, quotes: Quotes) -> str:
+    return f"[claimed fixed, not confirmed. Changed: {flat(c['claim']['changed'], quotes)} Measured: {flat(c['claim']['measured'], quotes)}]"
+
+
+def grouped(found: list[Complaint], quotes: Quotes) -> list[str]:
+    """One line each, with the kind of its claim; a claim made for several stands once, after the last of them."""
+    out: list[str] = []
+    for n, c in enumerate(found):
+        out.append(line(c, quotes) + (KIND[c["claim"]["checked"]] if c["claim"] else ""))
+        if c["claim"]:
+            text = claimed(c, quotes)
+            following = found[n + 1] if n + 1 < len(found) else None
+            if not following or not following["claim"] or claimed(following, quotes) != text:
+                out.append(f"  {text}")
     return out
 
 
@@ -289,7 +364,7 @@ def listed(project: str | None, quotes: Quotes, most: int | None = MOST) -> list
     left = still_open(read(project))
     shown = left[:most]
     more = [f"and {len(left) - len(shown)} more: recall with full: true lists all"] if len(left) > len(shown) else []
-    return [line(c, quotes) for c in shown] + more
+    return grouped(shown, quotes) + more
 
 
 def before_work(project: str | None, quotes: Quotes, most: int | None = MOST) -> list[str]:
@@ -300,9 +375,24 @@ def before_work(project: str | None, quotes: Quotes, most: int | None = MOST) ->
 
 def beside_comment(project: str | None, quotes: Quotes) -> list[str]:
     """What an agent needs to see whether a new comment is an old one: open and lately closed complaints."""
-    found = listed(project, quotes)
+    found = listed(project, quotes, MOST_BESIDE)
     closed = sorted((c for c in read(project).values() if c["closed"]), key=lambda c: c["at"] or "", reverse=True)
     out = ["\n" + "\n".join([HEAD, *found])] if found else []
     if closed:
         out.append("\n" + "\n".join([CLOSED_HEAD, *(line(c, quotes) for c in closed[:MOST_CLOSED])]))
     return out
+
+
+def unconfirmed(session: Session, sent: object, quotes: Quotes) -> str:
+    """The question whether a claim did not hold. The words of the user are all amoire has, so it compares those and no work."""
+    named_now = {m[1] for text in as_list(sent) if (m := AGAIN.fullmatch(text))}
+    asked = session.setdefault("asked_claims", set())
+    left = [
+        c
+        for c in still_open(read(session["project"]))
+        if c["claim"] and c["id"] not in named_now and (c["id"], c["claim"]["at"]) not in asked
+    ]
+    if not left or [text.lower() for text in as_list(sent)] == [NONE]:
+        return ""
+    asked.update((c["id"], c["claim"]["at"]) for c in left)
+    return "\n".join([CLAIMED, *grouped(left, quotes)])
