@@ -18,7 +18,7 @@ import store
 import tools
 import worth
 from records import Record
-from reply import OUTSIDE, Session, printed, quoted, show
+from reply import OUTSIDE, Session, printed, quoted, show, with_title
 from settings import SHARED
 from tools_read import ID
 
@@ -74,7 +74,9 @@ def remember(session: Session, args: dict[str, Any]) -> str:
     if args.get("kind") in tools.STEPS:
         if not session["project"]:
             raise ValueError(OUTSIDE)
-        return (complaints.claim if args["kind"] == "claim" else complaints.close)(session, args)
+        if args["kind"] == "close":
+            return complaints.close(session, args)
+        return complaints.claim(session, args, quoted(session, store.load_all()))
     drafts = session.setdefault("drafts", {})
     i = text(args, "draft")
     if i:
@@ -214,7 +216,7 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
 
     warnings = saved(name, save)
     if is_verdict:
-        warnings += came_back(name, r["id"])
+        warnings += came_back(session, name, r["id"])
     unlogged: list[str] = []
     if here:
         close_session(session, r, chosen, took)
@@ -222,12 +224,12 @@ def save_record(session: Session, args: dict[str, Any]) -> str:
             choicelog.noted(session, "rated", choices=rated, was=judged_as, why=why, by=r["id"])
         unlogged = not_logged(name, r["id"], chosen, rated, judged_as)
     now = records.live(store.load(name))
-    out = saved_line(r, name, older, taught, now)
+    out = saved_line(session, r, name, older, taught, was, now)
     if is_verdict:
         out += judged(session, r, marks, taught, now)
         out += about_choice(chosen, rated, "" if unlogged else judged_as)
         if found:
-            out += complaints.noted(session, found, r["part"], r["id"])
+            out += complaints.noted(session, found, r["part"], r["id"], quoted(session, store.load_all()))
         elif here and r["outcome"] in ("approved", "liked") and not alone:
             out += ask_to_close(session)
     elif here and kind == "fact" and r["said"]:
@@ -271,6 +273,10 @@ def open_points(
     if r["outcome"] in ("rejected", "edited") and not given(args, "complaints") and name == session["project"]:
         near = complaints.beside_comment(name, quoted(session, store.load_all()))
         out.append("\n".join([complaints.SPLIT, *(text.strip() for text in near)]))
+    elif r["outcome"] in ("rejected", "edited") and name == session["project"]:
+        question = complaints.unconfirmed(session, args.get("complaints"), quoted(session, store.load_all()))
+        if question:
+            out.append(question)
     recs = store.load(name)
     known = list(dict.fromkeys(x["part"] for x in recs[::-1] if x.get("part") and x.get("type") == "verdict"))
     if (
@@ -385,14 +391,16 @@ def not_logged(name: str, i: str, chosen: list[str], rated: list[str], was: str)
     return [f"NOT KEPT: {' and '.join(lost)}, for {settings.choices()} could not be written. Tell the user"]
 
 
-def came_back(name: str, i: str) -> list[str]:
+def came_back(session: Session, name: str, i: str) -> list[str]:
     """The lessons whose fault this verdict shows again: the memory had answered each time with the same reminder."""
     out = []
-    for lesson, verdicts in worth.returns(store.load(name)).items():
+    recs = store.load(name)
+    for lesson, verdicts in worth.returns(recs).items():
         if i in verdicts:
             times = len(verdicts)
             nth = f"{times}{'th' if times % 100 in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(times % 10, 'th')}"
-            out.append(settings.CAME_BACK.format(lesson, nth, ", ".join(verdicts)))
+            named = with_title(next(r for r in recs if r["id"] == lesson), quoted(session, store.load_all()))
+            out.append(settings.CAME_BACK.format(named, nth, ", ".join(verdicts)))
     return out
 
 
@@ -497,8 +505,8 @@ def check_fields(args: dict[str, Any], kind: str) -> None:
     if kind != "verdict":
         if kind != "fact" and given(args, *settings.MARKS):
             raise ValueError(f"{', '.join(settings.MARKS)} belong to a verdict, or to a fact that corrects one")
-        if given(args, "complaints", "measured", "left"):
-            raise ValueError("complaints belongs to a verdict, a claim or a close; measured and left to a claim")
+        if given(args, "complaints", "look", "measured", "left"):
+            raise ValueError("complaints belongs to a verdict, a claim or a close; look, measured and left to a claim")
         if given(args, *ONLY_VERDICT):
             raise ValueError(f"{', '.join(ONLY_VERDICT)} belong to a verdict")
         if given(args, "chose"):
@@ -635,12 +643,22 @@ def add(
 # ---- what remember answers ----
 
 
-def saved_line(r: Record, name: str, older: dict[str, list[str]], taught: list[str], now: list[Record]) -> str:
+def saved_line(
+    session: Session,
+    r: Record,
+    name: str,
+    older: dict[str, list[str]],
+    taught: list[str],
+    was: list[Record],
+    now: list[Record],
+) -> str:
     out = f"saved {r['id']} in {name}"
     replaced, corrected = older["replaces"], older["corrects"]
     if replaced:
-        are = "is" if len(replaced) == 1 else "are"
-        out += f"; {', '.join(replaced)} {are} kept but no longer shown: say so to the user in a few words"
+        are, by = "is" if len(replaced) == 1 else "are", {x["id"]: x for x in was}
+        quotes = quoted(session, store.load_all())
+        titles = [with_title(by[i], quotes) if i in by else i for i in replaced]
+        out += f"; {', '.join(titles)} {are} kept but no longer shown: say so to the user in a few words"
     if corrected:
         out += f"; {', '.join(corrected)} now show{'s' if len(corrected) == 1 else ''} this as a correction"
     if taught:

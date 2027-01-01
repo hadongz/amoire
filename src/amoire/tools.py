@@ -29,6 +29,7 @@ Call recall before a task whose outcome the user will judge, or when earlier wor
 While planning, ask recall with choosing and instead about the step most costly to redo: how similar choices ended.
 When the user comments on work, call feedback with their words before you fix anything. Call remember when they judge work (their exact words), state a lasting fact or preference, or a lesson is proven. Not for what the code or git shows, nor for this conversation only.
 If they give no number and just move on, read their reply and save your reading as felt. When something changed, save how it is now; remember asks about close older records.
+When you answer the user, name a memory by its title or in a few words, never by its id.
 Rules and tidying up are for the user to decide, with the command: """
     + settings.COMMAND
     + """ --help
@@ -90,9 +91,10 @@ TOOLS = [
                 ),
                 "title": text("The point in 8 words. No status."),
                 "complaints": ids(
-                    'Verdict: each thing the user wants changed, by itself, in their exact words; if it came back, "p003: words"; or none. Claim, close: the ids.'
+                    'Verdict: each thing the user wants changed, by itself, in their exact words; if it came back, "p003: words"; or none. Claim: ids whose fault a check saw in the turned-down version and no longer sees. Close: the ids.'
                 ),
-                "measured": text("For a claim: what you looked at, and what came out."),
+                "look": ids("For a claim: ids changed without such a check; the user has to look."),
+                "measured": text("For a claim: the check, what it said of the turned-down version and says now."),
                 "left": text("For a claim: what may still be wrong or was unclear."),
                 "outcome": {
                     "type": "string",

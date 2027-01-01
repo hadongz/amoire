@@ -1869,7 +1869,10 @@ class Memory(unittest.TestCase):
         self.assertLess(
             len(ask("initialize")["instructions"].replace(settings.COMMAND, ""))
             + len(json.dumps(ask("tools/list")["tools"], ensure_ascii=False)),
-            8650,  # 533 of it for open complaints: three fields and two kinds (2026-12-29, the user's choice)
+            # 533 of it for open complaints: three fields and two kinds (2026-12-29, the user's choice). 89 for naming a
+            # memory in words: 43% of the ids agents said came from files or an earlier session, where no reply tells them.
+            # 244 for a claim that has to say which faults its check had seen: 2 of 13 claimed fixes were back in the next round
+            8985,
         )  # every session pays for this text
 
     # ---- complaints: open until the user closes them ----
@@ -1920,6 +1923,85 @@ class Memory(unittest.TestCase):
         self.assertEqual((one["back"], one["closed"], one["claim"], len(one["claims"])), (1, None, None, 1))
         reply = server.recall(self.cc("a"), {"about": "x"})
         self.assertIn("no total on the receipt [came back: said 2 times, first in shop/checkout]", reply)
+
+    def claim(self, c, *checked, **more):
+        """An agent says what it fixed; look: those no check of it can see."""
+        told = {"what": "glued anew", "measured": "each leg pulled once: holds", "left": "nothing"}
+        return server.remember(c, {"kind": "claim", "complaints": list(checked), **told, **more})
+
+    def test_an_agent_is_asked_once_whether_a_claimed_fix_is_back(self):
+        """Two of 13 claimed fixes were back in the next round, and were saved as new complaints."""
+        asks()
+        c = self.cc("a")
+        words = [f"chair {n} wobbles" for n in range(12)]
+        self.complain(c, "; ".join(words), *words)
+        self.claim(c, *(f"p{n:03d}" for n in range(1, 13)))
+        reply = server.feedback(self.cc("a"), {"said": "chair 3 is loose again"})
+        self.assertEqual(len(re.findall(r"^p\d+ ", reply, re.M)), 12)  # one that is cut off can't be recognised
+        self.assertEqual(reply.count("each leg pulled once"), 1)  # and a claim for twelve is told once
+        reply = self.complain(c, "chair 3 is loose again", "chair 3 is loose again")
+        self.assertRegex(reply, "(?s)^NOT SAVED YET.*" + re.escape(complaints.CLAIMED) + ".*p004")
+        reply = server.remember(c, {"kind": "verdict", "draft": "d1", "complaints": ["p004: chair 3 is loose again"]})
+        self.assertIn("p004 came back, 2 times said now", reply)
+        self.assertIn("saved e003", self.complain(c, "the table is too dark", "the table is too dark"))
+
+    def test_a_fix_is_checked_only_if_its_check_had_seen_the_fault(self):
+        c = self.cc("a")
+        self.complain(c, "the chair wobbles; the seat squeaks", "the chair wobbles", "the seat squeaks")
+        reply = self.claim(c, "p001", "p002", look=["p001"])  # named as both: the one that promises less
+        self.assertIn("p002 fixed and checked; p001 changed, not checked", reply)
+        self.assertRegex(reply, re.escape(complaints.APART) + r"\np001 .*: the chair wobbles$")  # in the user's words
+        reply = server.recall(self.cc("a"), {"about": "x"})
+        self.assertIn("the seat squeaks [checked]\n", reply)
+        self.assertIn("the chair wobbles [the user has to look]\n", reply)
+        with self.assertRaisesRegex(ValueError, "p001 belong under look"):
+            self.claim(c, "p001", measured="Nothing.")
+        self.assertNotIn("wobbles", self.claim(self.oc("a"), look="p001"))  # an app that may not see the user's words
+        old = {"project": "a", "what": "claimed", "id": "p001", "changed": "w", "measured": "m", "left": "l"}
+        with open(complaints.path(), "a", encoding="utf-8") as log:  # from before a claim had to say
+            log.write(json.dumps(old) + "\n")
+        reply = server.recall(self.cc("a"), {"about": "x"})
+        self.assertIn("the chair wobbles\n  [claimed fixed, not confirmed. Changed: w Measured: m]", reply)
+
+    def test_a_returning_fault_brings_the_check_that_had_passed(self):
+        """Run again it would pass again. Where nothing had been checked there is none to warn of."""
+        c = self.cc("a")
+        self.complain(c, "it wobbles; it squeaks; too heavy", "it wobbles", "it squeaks", "too heavy")
+        self.claim(c, "p001", "p002", look=["p003"])
+        said = "it wobbles again, squeaks too, and the back squeaks as well"
+        each = ["p001: it wobbles again", "p002: squeaks too", "p002: the back squeaks as well"]
+        reply = self.complain(c, said, *each)
+        self.assertRegex(
+            reply, "p001 came back, 2 times said now; p002 came back, 3 times said now: .*can't see the fault"
+        )
+        self.assertEqual((reply.count("came back"), reply.count("each leg pulled once")), (2, 1))
+        reply = self.complain(c, "still too heavy", "p003: still too heavy")
+        self.assertIn("p003 came back", reply)
+        self.assertNotIn("each leg pulled once", reply)
+
+    def test_stats_tells_how_many_checked_fixes_came_back(self):
+        """The one number that shows whether "checked" means anything."""
+        for name in "ab":
+            server.remember(self.cc(name), {"kind": "fact", "what": "Oak is hard"})
+
+        def happens(project, minute, what, *ids, **more):
+            session = {"client": "x", "project": project, "hide": False}
+            at = f"2026-01-01T10:0{minute}:00+00:00"
+            complaints.write(session, lambda every: [{"what": what, "id": i, "at": at, **more} for i in ids])
+
+        happens("a", 1, "opened", "p001", "p002", "p003", words="w", part="v")
+        happens("a", 2, "claimed", "p001", "p002", checked=True)
+        happens("a", 2, "claimed", "p003", checked=False)
+        self.assertNotIn("called checked", self.cmd("a", "stats"))  # the user has judged none of them
+        happens("a", 3, "closed", "p002")
+        happens("a", 3, "again", "p001", "p003", words="w", part="v")  # of p003 no check had said anything
+        self.assertIn("in all projects: 2 judged by the user, 1 came back, the last 0 held", self.cmd("a", "stats"))
+        happens("b", 4, "opened", "p001", words="w", part="v")
+        happens("b", 5, "claimed", "p001", checked=True)
+        happens("b", 6, "closed", "p001")
+        self.assertIn("in all projects: 3 judged by the user, 1 came back, the last 1 held", self.cmd("a", "stats"))
+        happens("b", 7, "reopened", "p001")
+        self.assertIn("in all projects: 2 judged by the user", self.cmd("a", "stats"))
 
     def test_only_words_of_the_user_become_a_complaint(self):
         c = self.cc("a")
@@ -2045,7 +2127,7 @@ class Memory(unittest.TestCase):
 
         def one(n):
             session = {"client": "x", "project": "a", "hide": False}
-            done.append(complaints.noted(session, [("", f"w{n}")], "shop", "e001"))
+            done.append(complaints.noted(session, [("", f"w{n}")], "shop", "e001", None))
 
         threads = [threading.Thread(target=one, args=(n,)) for n in range(8)]
         [t.start() for t in threads]
@@ -3214,7 +3296,7 @@ class Memory(unittest.TestCase):
         server.remember(self.cc("a"), {**lesson, "links": ["e001"]})  # learned from it: that is no return
         self.assertEqual(worth.returns(store.load("a")), {})
         reply = server.remember(self.cc("a"), {**v, "what": "w2", "not_followed": ["l001"]})
-        self.assertIn("l001 came back, 1st time since it was saved (e002)", reply)
+        self.assertIn("l001 [Look at the text] came back, 1st time since it was saved (e002)", reply)
         liked = {**v, "felt": 8, "outcome": "liked", "what": "w3"}
         self.assertNotIn("came back", server.remember(self.cc("a"), {**liked, "not_followed": ["l001"]}))
         reply = server.remember(self.cc("a"), {**v, "what": "w4", "case": "wrong", "links": ["l001"]})
@@ -3223,11 +3305,37 @@ class Memory(unittest.TestCase):
         server.remember(self.cc("a"), better)
         reply = server.remember(self.cc("a"), {**v, "what": "w5", "not_followed": ["l002"]})
         self.assertRegex(
-            reply, r"l002 came back, 3rd time since it was saved \(e002, e004, e005\).* a check that can fail"
+            reply,
+            r"l002 \[Look at the text full size\] came back, 3rd time since it was saved \(e002, e004, e005\).* a check that can fail",
         )
         self.assertIn("came back after the lesson was saved: l002 3x", self.cmd("a", "stats"))
         self.cmd("a", "mark", "e005", "l002", "cant_tell", "--why", "no part was named")
         self.assertEqual(worth.returns(store.load("a")), {"l002": ["e002", "e004"]})
+
+    def test_agents_name_a_memory_to_the_user_in_words(self):
+        """55 of 610 messages to the user named one by its bare id. 43% of those ids came from files or an earlier session, so
+        a rule in the replies alone would miss them (measured).
+        """
+        rule = "name a memory by its title or in a few words, never by its id"
+        c, hiding = self.cc("a"), self.oc("a")
+        told = {
+            "every session": server.initialize(dict(c), {})["instructions"],
+            "before a job": server.recall(self.cc("a"), {"about": "lamp"}),
+            "after a comment": server.feedback(self.cc("a"), {"said": "too dark"}),
+        }
+        for place, text in told.items():
+            with self.subTest(place):
+                self.assertIn(rule, text.lower())
+        # a line the agent has to pass on brings the title along, but not the user's words to an app that may not see them
+        v = {"kind": "verdict", "part": "lamp", "gist": "flicker", "what": "w", "outcome": "rejected", "score": 3}
+        server.remember(c, {**v, "said": "it flickers like a dying firefly, 3", "complaints": "none"})
+        server.remember(c, {"kind": "fact", "what": "The bulb is weak", "title": "It flickers like a dying firefly"})
+        server.remember(c, {"kind": "fact", "what": "Paint dries overnight", "title": "Paint needs a night"})
+        reply_ = server.remember(c, {"kind": "fact", "what": "Paint dries in an hour", "replaces": ["f002"]})
+        self.assertIn("f002 [Paint needs a night] is kept but no longer shown", reply_)
+        reply_ = server.remember(hiding, {"kind": "fact", "what": "The bulb was changed", "replaces": ["f001"]})
+        self.assertIn(f"f001 [{reply.HIDDEN}] is kept but no longer shown", reply_)
+        self.assertNotIn("dying firefly", reply_)
 
     def test_a_lesson_said_better_keeps_what_became_of_it(self):
         lesson = {"kind": "lesson", "what": "Paint it", "check": "Is it?", "only_here": "w"}
@@ -3886,7 +3994,7 @@ class Memory(unittest.TestCase):
             replaces="f005",
             still_true="f004",
         )
-        self.assertIn("f005 is kept but no longer shown", t)
+        self.assertIn("f005 [Render guard moved] is kept but no longer shown", t)
         t = server.recall(c, {"about": "render guard"})
         self.assertIn("corrected since by: f006 No render guard", t)
         self.assertNotIn("f005 fact", t)

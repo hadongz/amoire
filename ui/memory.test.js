@@ -71,6 +71,8 @@ test("complaints", () => {
       { key: "a:p001", id: "p001", project: "a", said: said("too dark", "still dark"), claim: null, closed: null },
       { key: "a:p002", id: "p002", project: "a", said: said("too loud"), claim: { changed: "x" }, closed: null },
       { key: "b:p001", id: "p001", project: "b", said: said("cut off"), claim: { changed: "x" }, closed: { at: "" } },
+      { key: "c:p001", id: "p001", project: "c", said: said("odd"), claim: { checked: true }, closed: null },
+      { key: "c:p002", id: "p002", project: "c", said: said("slow"), claim: { checked: false }, closed: null },
     ],
   }
   const x = complaints(g)
@@ -80,12 +82,14 @@ test("complaints", () => {
       ["open", 2, "still dark"],
       ["claimed", 1, "too loud"],
       ["closed", 1, "cut off"],
+      ["checked", 1, "odd"],
+      ["look", 1, "slow"],
     ],
   )
-  assert.equal(x.left, 2) // a claim closes nothing
+  assert.equal(x.left, 4) // a claim closes nothing
   assert.equal(complaints(g, "b").left, 0)
   const found = complaints(g, "", ["too", "dark"]) // also by how it was said first
-  assert.deepEqual([found.list.map((c) => c.key), found.left], [["a:p001"], 2])
+  assert.deepEqual([found.list.map((c) => c.key), found.left], [["a:p001"], 4])
   assert.deepEqual(complaints({}).all, [])
 })
 test("marked", () => {
