@@ -20,9 +20,11 @@ Agents forget what you told them last week, and they easily ignore a note even w
 - When it claims a fix, it has to say whether a check saw the fault before and no longer does, or whether you have to look yourself.
 - After your verdict, it has to say which lessons helped, which misled and which it ignored. The next agent sees that beside the lesson.
 
+In tests on small invented jobs, with two models, agents broke 5 to 7% of the lessons amoire gave them, and over 90% without a memory. [EVAL.md](https://github.com/hadongz/amoire/blob/master/EVAL.md) shows how that was measured.
+
 You need no account and no API key. amoire itself sends nothing anywhere, but what an agent looks up goes to the model your app uses.
 
-It works with any agent app that can start a local MCP server (stdio) and call its tools, whatever the model. The agent has to call the tools by itself, and amoire can't force it to.
+It works with any agent app that can start a local MCP server (stdio) and call its tools, whatever the model. The agent calls the tools itself, and amoire's instructions tell it when.
 
 ## Install
 
@@ -240,7 +242,7 @@ There is room for about 9,650 characters. If the lessons need more, those that f
 
 Reading a lesson is not following it, and papers find the same gap in agents ([2611.01718](https://arxiv.org/abs/2611.01718), [2606.13174](https://arxiv.org/abs/2606.13174)). So each lesson has a check, a yes/no question about the finished work. The agent is told to answer it before it shows you the work. After your verdict it has to say what became of each lesson: it helped, misled, was not followed or did not fit.
 
-amoire can't tell whether an agent really did a check. We removed a tool that had agents report their checks first: they nearly always reported success, and invented jobs went as well without it.
+An agent's own word that it did a check proves little, so your verdict decides.
 
 ### Judging
 
@@ -309,12 +311,12 @@ The tests use a temporary folder. `AMOIRE_DATA=/some/folder` does the same for t
 
 Four tools answer different questions about a change:
 
-- `tests/bench.py`: does `recall` find the right record, and how long are the replies? It compares the code as it is now with the last commit, on a frozen copy of your memory. It calls no model and takes under a minute. It can't tell whether an agent then does better work.
-- `tests/trial.py`: does the memory make the work better? An agent does past jobs again, with and without amoire, and you judge the results without knowing which is which. Each job costs two agent runs. With 20 jobs, a fall from 50 to 20% of repeated complaints would show in 90 of 100 tries, one to 35% in only 30 (simulated).
-- `tests/follow.py`: does an agent act on the lessons it is shown? An agent does invented jobs with two versions of amoire, and a program checks each lesson. `follow.py house` compares amoire with a plain notes file. It also costs agent runs, and says nothing about taste or about your real work.
-- `tests/placebo.py`: do the words `recall` adds before a costly step help, or only the pause? The same invented jobs with the old words, the new ones, general questions of the same length, and three short questions about evidence. A program checks whether the riskiest part was made first. It costs agent runs, so nothing starts without `--go`, and it stops at $4 unless you say otherwise.
+- `tests/bench.py`: does `recall` find the right record, and how long are the replies? It compares the code as it is now with the last commit, on a frozen copy of your memory. It calls no model and takes under a minute.
+- `tests/trial.py`: does the memory make the work better? An agent does past jobs again, with and without amoire, and you judge the results without knowing which is which. Each job costs two agent runs.
+- `tests/follow.py`: does an agent act on the lessons it is shown? An agent does invented jobs with two versions of amoire, and a program checks each lesson. `follow.py house` compares amoire with a plain notes file. It also costs agent runs.
+- `tests/placebo.py`: do the words `recall` adds before a costly step help? It does the same invented jobs with different words, and a program checks whether the riskiest part was made first. It costs agent runs, so nothing starts without `--go`, and it stops at $4 unless you say otherwise.
 
-The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`. `EVAL.md` collects the measured results, the commands that produced them, and what is still unproven.
+The top of each file explains the rest. Two smaller checks read your memory and change nothing: `tests/recall_check.py PROJECT` and `tests/skills_check.py`. `EVAL.md` shows the main measured results, the commands behind them, and what they don't show.
 
 The dashboard's source is in `ui/` (Svelte and Tailwind CSS). The built page, `web/index.html`, is committed, so only changing it needs Node: `cd ui && npm install`, then `npm run build` and `npm test`. `python3 ui/demo.py` shows it on an invented memory that keeps growing.
 
