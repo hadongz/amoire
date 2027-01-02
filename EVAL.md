@@ -257,7 +257,7 @@ One recall takes 19 to 55 ms (six runs, one version each).
 
 ## Tests
 
-All 225 Python tests pass (`.venv/bin/python -m unittest tests.test_server`), and all 17 of the page (`npm test` in `ui/`).
+All 232 Python tests pass (`.venv/bin/python -m unittest tests.test_server`), and all 17 of the page (`npm test` in `ui/`).
 
 ## Still open
 

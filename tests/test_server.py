@@ -4211,6 +4211,27 @@ class Memory(unittest.TestCase):
             self.assertNotIn("Name the source", server.recall(c, ask))
         self.assertNotIn("Name the source", server.recall(self.cc("a"), {**ask, "project": "b"}))
 
+    def test_ids_beside_a_choice_are_opened(self):
+        """In 14 of 50 invented jobs the ids the hook names came together with choosing, and no record was opened."""
+        for title, what in (("Ice rink hours", "The ice rink opens at nine"), ("Van", "The van is blue")):
+            server.remember(self.cc("a"), {"kind": "fact", "title": title, "what": what})
+        L = {"kind": "lesson", "check": "Is it so?", "only_here": "w"}
+        server.remember(self.cc("a"), {**L, "what": "Name the source of a number"})
+        ask = {"choosing": "Write the page with a number at once", "instead": "one paragraph"}
+        pages = "f001 fact: Ice rink hours\n  The ice rink opens at nine"
+        c = self.cc("a")
+        first = server.recall(c, {**ask, "about": "f001 f002 f009 all"})
+        self.assertIn(pages, first)
+        self.assertIn("f002 fact: Van", first)
+        self.assertIn("no record f009", first)
+        self.assertIn("Name the source", first)  # the lessons and the choice still come
+        self.assertIn("No verdict here on a similar choice", first)
+        self.assertEqual(len(c["choices"]), 1)
+        later = server.recall(c, {**ask, "about": "f001"})  # a session that has the lessons already
+        self.assertIn(pages, later)
+        self.assertNotIn("about was not looked up", later)
+        self.assertIn("about was not looked up", server.recall(c, {**ask, "about": "f001 a number"}))
+
     def test_a_correction_can_be_added_later(self):
         """The user raised a limit and only the fact built on the old one was replaced: the old verdict was still shown as if it held."""
         c = self.cc("a")

@@ -197,10 +197,17 @@ def recall(session: Session, args: dict[str, Any]) -> str:
         session["recalled"] = True
         choicelog.noted(session, "recall")
     if args.get("choosing") or args.get("instead"):
+        ids = [word for word in words if ID.fullmatch(word)]
+        words = [word for word in words if word not in ids]
+        if ids:  # the hook names facts by id, and 14 of 50 invented jobs asked for them together with a choice
+            pages = opened(name, ids, every, quotes, session if here else {}) + "\n\n"
+            args = {**args, "about": " ".join([*words, str(args.get("choosing") or "")])}  # an id is no word to search
+        else:
+            pages = ""
         if here and is_due(session, "taught"):
-            return lessons_and_choice(session, args, name, every, raw, quotes)
+            return pages + lessons_and_choice(session, args, name, every, raw, quotes)
         out = choice(session, args, name, records.shown(raw), quotes)
-        return out + (ABOUT_LEFT if words else "")
+        return pages + out + (ABOUT_LEFT if words else "")
     if args.get("full"):
         out = full(name, args, quotes, every)
         if not here:
