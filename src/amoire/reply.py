@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 import records
 import settings
+import worth
 from records import Record
 
 # What one connection knows: the app, its project, and what recall gave it. See server.new_session
@@ -19,6 +20,19 @@ Quotes = Optional[set[tuple[str, ...]]]  # the user's words in runs of RUN; None
 
 RUN = 5  # this many of the user's words in a row count as a quote
 HIDDEN = "[holds the user's own words, not shown in this app]"
+MAX_PAGE = 600  # letters of a long record when several are opened at once; a guess: half a screen. Alone it comes whole
+MAX_PAGE_CASES = 3  # past cases on the page of a lesson; a guess. With all of them it had 22 lines of links
+MAX_WORDS = 300  # letters of the reason, and of the user's words, for each of those
+PAGE_FIELDS = (  # what a page adds to what every reply shows; the last ones only older records have
+    ("gist", "why it ended so"),
+    ("chose", "done"),
+    ("why", "why"),
+    ("retired", "retired"),
+    ("test", "test"),
+    ("fails", "fails"),
+    ("guess", "guess"),
+    ("decided", "decided"),
+)
 MAX_REASON = 140  # letters beside a title: 10 to 15% of the reasons are cut; at 100, which saves 50 a reply, up to 58% (measured)
 OUTSIDE = "this session was opened outside a project"
 # general steps that come with a reply: reason before you act
@@ -90,7 +104,11 @@ def titled(r: Record, quotes: Quotes) -> str:
 
 
 def show(r: Record, quotes: Quotes, won: Results | None = None, where: str = "") -> str:
-    lines = [title(r, quotes, where), "  " + safe(r["what"], quotes)]
+    return "\n".join([title(r, quotes, where), *body(r, quotes, won)])
+
+
+def body(r: Record, quotes: Quotes, won: Results | None = None) -> list[str]:
+    lines = ["  " + safe(r["what"], quotes)]
     for field, label in (("lesson", "lesson"), ("ask", "ask yourself"), ("check", "check the finished work")):
         if r.get(field):
             lines.append(f"  {label}: {safe(str(r[field]), quotes)}")
@@ -109,6 +127,57 @@ def show(r: Record, quotes: Quotes, won: Results | None = None, where: str = "")
         lines.append(f"  corrected since by: {later} (if it isn't shown here, open it before you rely on this)")
     if r.get("said"):
         lines.append(f"  user said: {r['said'] if quotes is None else '[not shown in this app]'}")
+    return lines
+
+
+def cut(text: object, most: int) -> str:
+    """On one line, and when it is longer than that, up to the last whole word."""
+    line = " ".join(str(text or "").split())
+    return line if len(line) <= most else line[:most].rpartition(" ")[0] + " ..."
+
+
+def page(r: Record, raw: list[Record], quotes: Quotes, alone: bool = True) -> str:
+    """A record opened by its id: what to do, what the user said, and what belongs with it. Without dates and without
+    a list of every link: the user, shown that page, would not have followed it. `amoire get` still prints it all.
+    """
+    recs = records.shown(raw)  # these no longer say what they replaced
+    by = {x["id"]: x for x in recs}
+    now = {**r, "later": "; ".join(f"{x['id']} {x['tag']}" for x in records.corrections(recs).get(r["id"], []))}
+    if not alone and len(r["what"]) > MAX_PAGE:
+        now["what"] = f"{cut(r['what'], MAX_PAGE)} (cut: open {r['id']} alone for the rest)"
+    lines = [
+        f"{r['id']} {r.get('type') or r['kind']}: {safe(r['tag'], quotes)}",
+        *body(now, quotes, worth.results(recs)),
+    ]
+    newer = [f"{x['id']} {safe(x['tag'], quotes)}" for x in raw if r["id"] in records.linked(x, "replaces")]
+    if newer:
+        lines.insert(1, f"  OUTDATED, replaced by {'; '.join(newer)}: open that one instead")
+    for field, label in PAGE_FIELDS:
+        if r.get(field):
+            lines.append(f"  {label}: {safe(str(r[field]), quotes)}")
+    fixes = [f"{i} {safe(by[i]['tag'], quotes)}" for i in r.get("corrects", []) if i in by]
+    if fixes:
+        lines.append(f"  corrects: {'; '.join(fixes)}")
+    out = {to for rel, to in r.get("links", []) if rel in ("proven_by", "about") and to in by}
+    back = {x["id"] for x in recs if r["id"] in (records.linked(x, "proven_by") + records.linked(x, "about"))}
+    near = out | back
+    if r["kind"] in settings.LESSONS:
+        cases = [x for x in reversed(recs) if x["id"] in near and x.get("type") == "verdict"]
+        wrong = [x for x in cases if worth.missed(x) or x.get("outcome") in ("rejected", "edited")][:MAX_PAGE_CASES]
+        if wrong:
+            lines.append("  where it went wrong, newest first:")
+        for x in wrong:
+            lines.append(f"  - {safe(x['tag'], quotes)}: {safe(cut(x.get('gist') or x['what'], MAX_WORDS), quotes)}")
+            if x.get("said") and quotes is None:
+                lines.append(f"    user said: {cut(x['said'], MAX_WORDS)}")
+        rest = [x["id"] for x in cases if x not in wrong]
+        if rest:
+            lines.append(f"  {len(rest)} more past cases: {' '.join(rest)}")
+        # a fact about the same case, such as a program that finds the fault, has no link to the lesson itself
+        near |= {x["id"] for x in recs if x["kind"] == "fact" and {to for _, to in x.get("links", [])} & near}
+    others = [x for x in reversed(recs) if x["id"] in near - {r["id"]} and x.get("type") != "verdict"]
+    if others:
+        lines.append("  belongs with it: " + "; ".join(f"{x['id']} {safe(x['tag'], quotes)}" for x in others[:5]))
     return "\n".join(lines)
 
 

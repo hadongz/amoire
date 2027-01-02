@@ -45,7 +45,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "about": text(
-                    'What you are about to do, in a few concrete words. Empty: the newest records. Only ids, such as "e012 l003": those records whole, with their links.'
+                    'What you are about to do, in a few concrete words. Empty: the newest records. Only ids, such as "e012 l003": those records, each on one page.'
                 ),
                 "choosing": text(
                     "What you are about to do, if it is costly to redo, such as building the whole once a part was liked. Brings similar earlier choices."

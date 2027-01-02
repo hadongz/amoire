@@ -29,6 +29,10 @@ MAX_LATER = 10  # lessons added when the topic changes; a guess: 8 or 9 fitted e
 CORE = 3  # a lesson that rests on so many pieces of work comes before the newest (IBM, arXiv 2611.26361; to be tuned)
 # Tuned on the comments saved in one memory: it finds 17 of 70 criticisms, and 1 of 174 prompts from real sessions. Most criticism
 # has no fixed words ("flat", "awkward"), so this only reminds; the agent still has to judge.
+MAX_NAMED = 6  # facts named for one kind of work, the newest; a guess: a film project has 3 to 7
+MAX_NAMES = 1200  # letters of all those lines; a guess: about 25 titles, an eighth of what the lessons get
+MAX_MISSING = 300  # letters to name lessons that did not fit: about 6 titles
+ALSO = "ALSO CHECK THIS before you start: call recall once, with about set to the ids on the line for your kind of work, and on the line for all."
 CORRECTION = re.compile(
     r"""^\s*(?:no|nope)(?:\s*[,.!]+\s*(?!thank|problem|worries|need|that['’]?s\ (?:fine|ok|good|all))\w|\s+(?:that|this|it|you|i|not|dude)\b)
     | ^\s*wrong\b | \b(?:is|are|['’]s|still|looks?)\ (?:just\ |all\ |completely\ )?(?:wrong|incorrect)\b | \bstill\ (?:not|broken)\b
@@ -87,9 +91,11 @@ def flat(text: object, quotes: Quotes) -> str:
 
 def line(r: records.Record, quotes: Quotes = None) -> str:
     """One lesson as it would stand in a notes file: its short version, if it has one."""
-    check = r.get("check") or r.get("ask")
-    return f"- {flat(r['tag'], quotes)}: {flat(r.get('short') or r['what'], quotes)}" + (
-        f" Check: {flat(check, quotes)}" if check else ""
+    check, later = r.get("check") or r.get("ask"), r.get("later")
+    return (
+        f"- {flat(r['tag'], quotes)}: {flat(r.get('short') or r['what'], quotes)}"
+        + (f" Check: {flat(check, quotes)}" if check else "")
+        + (f" Corrected since by {flat(later, quotes)}: open that with recall before you follow this." if later else "")
     )
 
 
@@ -124,6 +130,40 @@ def later(name: str, recs: list[records.Record], prompt: str, given: dict[str, A
     return "\n".join([head, *(line(by[i], quotes) for i in more)])
 
 
+def named(recs: list[records.Record], quotes: Quotes) -> str:
+    """The facts by id and title, a line for each kind of work: a prompt such as "go ahead" has no words to search with,
+    but the agent knows what it is working on. A fact that corrects a record is left out: it is shown with that one.
+    """
+    groups: dict[str, list[records.Record]] = {}
+    for r in reversed(recs):
+        if r["kind"] == "fact" and not r.get("corrects"):
+            for area in r["for"]:
+                groups.setdefault(area, []).append(r)
+    lines, room = [], MAX_NAMES
+    for area, facts in sorted(groups.items(), key=lambda group: group[0] == "all"):  # the newest kind of work first
+        text = f"{flat(area, quotes).upper()}: " + "; ".join(
+            f"{r['id']} {flat(r['tag'], quotes)}" for r in facts[:MAX_NAMED]
+        )
+        if len(facts) > MAX_NAMED:
+            text += f"; {len(facts) - MAX_NAMED} older: recall with full and area"
+        if len(text) < room:
+            lines.append(text)
+            room -= len(text) + 1
+    return "\n".join([ALSO, *lines]) if lines else ""
+
+
+def missing(left: list[records.Record], quotes: Quotes) -> str:
+    """The lessons that did not fit, by id and title as far as there is room."""
+    names, room = [], MAX_MISSING
+    for r in left:
+        name = f"{r['id']} {flat(r['tag'], quotes)}"
+        if len(name) + 2 > room:
+            break
+        names.append(name)
+        room -= len(name) + 2
+    return "; ".join(names)
+
+
 def context(
     cwd: str | None, prompt: str = "", hide: bool = False, before: dict[str, Any] | None = None
 ) -> tuple[str, dict[str, str], dict[str, str]]:
@@ -147,14 +187,21 @@ def context(
     whose = ", from the user's verdicts" if all(is_from_verdicts(r, by) for r in lessons) else ""
     head = f"{tools_read.IN_HOOK.format(name)}{whose}. Follow every lesson that fits the job, and do its check on the finished work before you show it."
     own = {r["id"] for r in lessons}
-    costs = {i: cost(r, quotes) for i, r in worth.skipped(every.get(name, [])) if i in own}
+    costs: dict[str, str] = {}
+    for i, r in worth.skipped(every.get(name, [])):
+        if i in own:  # one review often skipped several: its reason once, not three times word for word
+            text = cost(r, quotes)
+            costs[i] = " Skipped last time too, in the same work." if text in costs.values() else text
     first = list(costs)[:MAX_SKIPPED]
     texts = {r["id"]: line(r, quotes) + (costs[r["id"]] if r["id"] in first else "") for r in lessons}
     if first:
         head += (
             " Those that were skipped last time, and the work missed them, come first: check them before anything else."
         )
-    if len(head) + sum(len(text) + 1 for text in texts.values()) > ROOM:
+    also = named(recs, quotes)
+    room = ROOM - len(also) - 1
+    if len(head) + sum(len(text) + 1 for text in texts.values()) > room:
+        room -= MAX_MISSING + 30
         # then those that fit the prompt go next, then the well proven, then the newest
         place = {i: n for n, i in enumerate(tools_read.fitting(name, recs, prompt))}
         proven = worth.proven(every.get(name, []))
@@ -164,13 +211,16 @@ def context(
     lines, sent, left = [head], {}, {}
     for r in lessons:
         text = texts[r["id"]]
-        if sum(map(len, lines)) + len(lines) + len(text) > ROOM:
+        if sum(map(len, lines)) + len(lines) + len(text) > room:
             left[r["id"]] = choicelog.mark(r)
         else:
             lines.append(text)
             sent[r["id"]] = choicelog.mark(r)
+    if also:
+        lines.append(also)
+    unfit = missing([r for r in lessons if r["id"] in left], quotes)
     lines.append(
-        f"{len(left)} more did not fit here: call recall for them, and for past cases."
+        f"{len(left)} more did not fit here: call recall for them, and for past cases. The first of them: {unfit}"
         if left
         else "These are all of them; recall is for past cases."
     )
